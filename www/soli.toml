@@ -2,4 +2,6 @@
 name = "zeus-www"
 version = "0.1.0"
 main = "app.sl"
-soli_version = "3.11.0"
+# Exactly this one, which the server runs: change both together. The workflow
+# reads it here too.
+soli_version = "=3.11.0"
