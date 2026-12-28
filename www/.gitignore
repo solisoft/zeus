@@ -1,0 +1,5 @@
+.soli/
+.env
+*.log
+coverage/
+tmp/

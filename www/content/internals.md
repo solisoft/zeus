@@ -1,0 +1,53 @@
+# Inside the compiler
+
+The compiler is about 4,300 lines of Rust without dependencies, and a runtime in C. A source file goes through these steps:
+
+| Step | File | Does |
+|---|---|---|
+| Lexer | `src/lexer.rs` | text to tokens |
+| Parser | `src/parser.rs` | tokens to the tree in `src/ast.rs`; stops at the first error |
+| Checker | `src/check.rs` | names, types and lifetimes; gives the typed tree in `src/ir.rs` |
+| Generator | `src/codegen.rs` | typed tree to LLVM IR, as text |
+| Build | `src/build.rs` | runs `clang -O2` on the IR and `src/runtime.c`; writes the header and the manifest |
+
+`src/context.rs` answers `zeus context`, `src/writes.rs` finds the arrays that a function may change, and `src/diag.rs` prints errors as text and as JSON.
+
+`--emit-ir` shows what the generator produced:
+
+```bash
+zeus build file.zs --emit-ir | less
+```
+
+## How lifetimes are checked
+
+Each value has a `Region`: two arena depths, where 0 is the program itself, 1 the caller's arena, and 2 and up the `arena` blocks around the code.
+
+- `hi` is the shortest-lived memory the value may reach. A value can only go somewhere that ends no later: that is `E0301`.
+- `lo` is the longest-lived array able to hold references that the value may reach. A reference can be stored through it only if it lives at least that long: that is `E0302`. Parameters have a `lo` of 0, as only the caller knows.
+
+A variable keeps the bounds of everything assigned to it. A call is assumed to return something that any of its arguments may reach. Nothing is annotated in the source, and the price is that some correct programs are refused.
+
+## Memory at run time
+
+An arena is a list of blocks, the first of 64 KB and each next one twice as large, up to 8 MB. Allocating moves a pointer. One block is kept for each thread, so an arena in a loop does not call `malloc`.
+
+An array is a header (address, length, capacity, arena) and its data. When it is the last thing allocated, it grows where it is; otherwise its data moves. A string is an address and a length, which is why `byteslice` copies nothing.
+
+## Failures
+
+A failed check calls a function that prints the message and exits. In a library, each exported function first sets a return point with `setjmp`. A failure closes the arenas opened since, then jumps back, and the call returns 1.
+
+## Tests
+
+```bash
+cargo test --release
+cargo fmt -- --check
+cargo clippy --all-targets -- -D warnings
+```
+
+The tests run the compiler on programs: the ones in `tests/bad` must be refused with a given error on a given line, the ones in `tests/fail` must stop with a given message, and the ones in `tests/soli` must print the same in Soli. A C program calls a library and checks that failed calls leave no memory behind, and another makes each allocation fail in turn.
+
+The Zeus examples on this site are compiled and run by the same tests, and their output compared. A code block goes in `www/content` as Markdown:
+
+- `zeus` has to compile, and with `run` after it, to print the `output` block that follows;
+- `zeus E0302` has to be refused with that code, and the `error` block that follows is the exact message.

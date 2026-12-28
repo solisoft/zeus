@@ -1,0 +1,17 @@
+# How soli-proxy runs this site on a workstation: https://zeus.solisoft.test
+# proxy/sites/zeus.solisoft.test is a symlink to this folder.
+name = "zeus.solisoft.test"
+domain = "zeus.solisoft.test"
+
+# The proxy adds --dev on a workstation, so pages reload while they are written.
+# --strict-port: the proxy checks the port it assigned.
+start_script = "soli serve . --port $PORT --workers $WORKERS --strict-port"
+workers = 1
+stop_script = ""
+
+# Provided by Soli, once the handlers are ready.
+health_check = "/up"
+graceful_timeout = 30
+
+port_range_start = 20000
+port_range_end = 30000

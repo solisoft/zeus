@@ -1,0 +1,83 @@
+# Zeus
+
+A compiled sibling of [Soli](https://github.com/solisoft/soli_lang) for low-level work. Soli keeps the web:
+routes, models, views, interfaces, calls to AI models. Zeus takes what has to be
+fast: loops over large arrays, parsers, codecs, numeric kernels.
+
+The syntax is Soli's. The rest is not: every type is known before the program
+runs, memory lives in arenas with no garbage collector, and LLVM produces the
+machine code.
+
+```ruby
+struct Point
+  x: Float
+  y: Float
+end
+
+def length(points: Point[]) -> Float
+  total = 0.0
+  for i in 1...points.length
+    dx = points[i].x - points[i - 1].x
+    dy = points[i].y - points[i - 1].y
+    total += (dx * dx + dy * dy).sqrt
+  end
+  total
+end
+
+print(length([Point.new(0.0, 0.0), Point.new(3.0, 4.0)]))   # 5
+```
+
+## Use it
+
+The compiler is Rust with no dependencies. It needs `clang` at run time.
+
+```bash
+cargo build --release             # target/release/zeus
+zeus run examples/tour.zs         # compile and run
+zeus build examples/tour.zs       # an executable
+zeus build examples/stats.zs --lib    # libstats.so, stats.h, stats.json
+zeus check file.zs --json         # errors, for a tool to read
+zeus fix file.zs                  # apply the corrections that are safe
+zeus context file.zs name         # what is needed to change one function
+```
+
+Zeus is young: version 0.1, tested on Linux only, and the language may still
+change. `Zeus.load`, which opens a library from Soli, is not in a released
+version of Soli yet.
+
+## Read more
+
+The documentation is plain Markdown, in `www/content`:
+
+- [Language](www/content/language.md), with the differences from Soli and what
+  is missing
+- [Memory](www/content/memory.md): arenas, and what the compiler refuses
+- [From Soli](www/content/soli.md) and [from C](www/content/c.md)
+- [Command line](www/content/command-line.md) and [errors](www/content/errors.md)
+- [Performance](www/content/performance.md): about the speed of C on arrays,
+  behind it on integer code while the overflow check is on
+- [Inside the compiler](www/content/internals.md)
+
+## Work on it
+
+```bash
+cargo test --release     # needs clang; also asks `soli` when it is installed
+cargo fmt -- --check && cargo clippy --all-targets -- -D warnings
+```
+
+Source goes through `lexer` → `parser` (`ast`) → `check` (`ir`) → `codegen` →
+clang, with `runtime.c` beside it.
+
+`cargo test` also compiles and runs the examples of the documentation. The site
+is a Soli application without a database:
+
+```bash
+cd www
+soli serve . --dev       # http://localhost:5011
+soli test --no-coverage
+```
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). The fonts in `www/public/fonts` are under the SIL
+Open Font License; their licences are beside them.

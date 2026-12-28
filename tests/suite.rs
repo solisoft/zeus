@@ -1,0 +1,323 @@
+//! Runs the `zeus` binary on the programs beside this file.
+//!
+//! - `bad/`: programs the checker refuses. A line that ends with `#! E0301`
+//!   must get exactly that error, and no other line may get one. Text between
+//!   backquotes after the code is the correction to suggest.
+//! - `fail/`: programs that stop while running, with the message on line 1.
+//! - `soli/`: programs that mean the same in Soli and in Zeus. The `.out` file
+//!   is the answer, and Soli is asked too when it is installed.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn zeus(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_zeus"))
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args(args)
+        .output()
+        .expect("zeus starts")
+}
+fn text(b: &[u8]) -> String {
+    String::from_utf8_lossy(b).into_owned()
+}
+fn root(p: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join(p)
+}
+fn read(p: impl AsRef<Path>) -> String {
+    std::fs::read_to_string(p.as_ref()).unwrap_or_else(|e| panic!("{}: {e}", p.as_ref().display()))
+}
+
+/// A folder for one test, removed with it.
+struct Temp(PathBuf);
+impl Temp {
+    fn new(name: &str) -> Temp {
+        let p = std::env::temp_dir().join(format!("zeus-test-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&p).unwrap();
+        Temp(p)
+    }
+    fn file(&self, name: &str) -> String {
+        self.0.join(name).display().to_string()
+    }
+}
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Runs `test` on every program of a folder, all at once, and reports every
+/// one that fails.
+fn each(dir: &str, test: impl Fn(&str) -> Result<(), String> + Sync) {
+    let mut files: Vec<String> = std::fs::read_dir(root(dir))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".zs"))
+        .map(|n| format!("{dir}/{n}"))
+        .collect();
+    files.sort();
+    assert!(!files.is_empty());
+    let failed: Vec<String> = std::thread::scope(|s| {
+        let runs: Vec<_> = files.iter().map(|f| (f, s.spawn(|| test(f)))).collect();
+        runs.into_iter().filter_map(|(f, r)| r.join().unwrap().err().map(|e| format!("{f}: {e}"))).collect()
+    });
+    assert!(failed.is_empty(), "\n{}", failed.join("\n"));
+}
+
+fn same(what: &str, got: &str, want: &str) -> Result<(), String> {
+    if got == want { Ok(()) } else { Err(format!("{what}\n--- got\n{got}\n--- expected\n{want}")) }
+}
+
+#[test]
+fn refuses_bad_programs() {
+    each("tests/bad", |f| {
+        let mut want: Vec<(usize, String)> = Vec::new();
+        let mut fixes: Vec<String> = Vec::new();
+        for (i, l) in read(root(f)).lines().enumerate() {
+            let codes = l.split_once("#! ").map_or("", |(_, c)| c);
+            let (codes, fix) = codes.split_once('`').unwrap_or((codes, ""));
+            fixes.extend(fix.strip_suffix('`').map(|f| format!("\"replacement\":\"{f}\"")));
+            want.extend(codes.split_whitespace().map(|c| (i + 1, c.to_string())));
+        }
+        let out = zeus(&["check", f, "--json"]);
+        let json = text(&out.stdout);
+        let mut got: Vec<(usize, String)> = Vec::new();
+        for d in json.split("{\"code\":\"").skip(1) {
+            let line = d.split("\"line\":").nth(1).and_then(|s| s.split(',').next()).unwrap_or("0");
+            got.push((line.parse().unwrap(), d[..5].to_string()));
+        }
+        got.sort();
+        want.sort();
+        if out.status.success() || want.is_empty() {
+            return Err("nothing was refused, or nothing was expected".into());
+        }
+        if let Some(f) = fixes.iter().find(|f| !json.contains(f.as_str())) {
+            return Err(format!("no {f} in {json}"));
+        }
+        same("errors differ", &format!("{got:?}"), &format!("{want:?}"))
+    });
+}
+
+#[test]
+fn stops_on_runtime_errors() {
+    each("tests/fail", |f| {
+        let src = read(root(f));
+        let want = src.lines().next().and_then(|l| l.strip_prefix("# fails: ")).ok_or("line 1 has no message")?;
+        let (msg, at) = want.rsplit_once(" at ").ok_or("line 1 has no position")?;
+        let out = zeus(&["run", f]);
+        same("message differs", &text(&out.stderr), &format!("error: {msg}\n  --> {f}:{at}\n"))?;
+        same("exit status differs", &format!("{:?}", out.status.code()), "Some(1)")
+    });
+}
+
+#[test]
+fn agrees_with_soli() {
+    let tmp = Temp::new("soli");
+    let soli = Command::new("soli").arg("--version").output().is_ok();
+    if !soli {
+        eprintln!("soli is not installed: compared with the recorded output only");
+    }
+    each("tests/soli", |f| {
+        let want = read(root(f).with_extension("out"));
+        for extra in [&[][..], &["--wrap"], &["--native"]] {
+            let out = zeus(&[&["run", f], extra].concat());
+            same(&format!("zeus {extra:?}"), &(text(&out.stdout) + &text(&out.stderr)), &want)?;
+        }
+        if soli {
+            let copy = tmp.file(&f.replace('/', "_").replace(".zs", ".sl"));
+            std::fs::copy(root(f), &copy).unwrap();
+            let out = Command::new("soli").arg(&copy).output().unwrap();
+            same("soli", &text(&out.stdout), &want)?;
+        }
+        Ok(())
+    });
+}
+
+#[test]
+fn runs_the_examples() {
+    for name in ["tour", "torture"] {
+        let out = zeus(&["run", &format!("examples/{name}.zs")]);
+        assert_eq!(text(&out.stdout) + &text(&out.stderr), read(root(&format!("examples/{name}.out"))));
+    }
+}
+
+#[test]
+fn applies_safe_fixes_only() {
+    let tmp = Temp::new("fix");
+    let f = tmp.file("push.zs");
+    std::fs::copy(root("tests/bad/escape_push.zs"), &f).unwrap();
+    let out = zeus(&["fix", &f]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(read(&f).contains("names.push_copy(\"line #{n}\")"));
+    assert_eq!(text(&zeus(&["run", &f]).stdout), "line 1\n");
+
+    // A guess is shown, never applied.
+    let g = tmp.file("guess.zs");
+    let src = "count = 1\nprint(cuont)\n";
+    std::fs::write(&g, src).unwrap();
+    let out = zeus(&["fix", &g]);
+    assert!(!out.status.success());
+    assert!(text(&out.stderr).contains("did you mean `count`?"));
+    assert_eq!(read(&g), src);
+}
+
+#[test]
+fn gives_the_context_of_a_function() {
+    let out = text(&zeus(&["context", "examples/tour.zs", "length"]).stdout);
+    for part in ["# effects: none", "# called by: main", "struct Point", "def length(points: Point[]) -> Float"] {
+        assert!(out.contains(part), "{part} is missing from\n{out}");
+    }
+    assert!(!out.contains("struct Person"), "{out}");
+    let json = text(&zeus(&["context", "examples/tour.zs", "split_lines", "--json"]).stdout);
+    assert!(json.contains("\"effects\":[\"allocates\"]"), "{json}");
+}
+
+#[test]
+fn builds_a_library_for_c() {
+    let tmp = Temp::new("lib");
+    let so = tmp.file("libstats.so");
+    let out = zeus(&["build", "examples/stats.zs", "--lib", "-o", &so]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(read(tmp.file("stats.json")).contains("\"symbol\": \"stats_summary\"".replace(": ", ":").as_str()));
+    let dir = tmp.0.display().to_string();
+    let host = tmp.file("host");
+    let cc = Command::new("clang")
+        .args(["-Wall", "-Werror", "tests/host/host.c", "-o", &host, "-lstats", "-lm"])
+        .args([format!("-I{dir}"), format!("-L{dir}"), format!("-Wl,-rpath,{dir}")])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .unwrap();
+    assert!(cc.status.success(), "{}", text(&cc.stderr));
+    let run = Command::new(&host).output().unwrap();
+    assert_eq!(text(&run.stdout) + &text(&run.stderr), "host ok\n");
+}
+
+#[test]
+fn knows_which_arrays_a_library_writes() {
+    let tmp = Temp::new("writes");
+    let out = zeus(&["build", "tests/lib/writes.zs", "--lib", "-o", &tmp.file("libwrites.so")]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let mut seen = 0;
+    for line in read(tmp.file("writes.json")).lines().filter(|l| l.contains("\"symbol\"")) {
+        let name = line.split('"').nth(3).unwrap();
+        let got: String =
+            line.split("\"writes\":").skip(1).map(|s| if s.starts_with("true") { 'w' } else { 'r' }).collect();
+        assert_eq!(name.rsplit('_').next().unwrap(), got, "{name}");
+        seen += 1;
+    }
+    assert_eq!(seen, 7);
+}
+
+/// Each allocation of a call fails in turn, and the library is used again after
+/// each failure: see `tests/host/oom.c`. A `clang` ahead of the real one on the
+/// PATH gives the library that allocator.
+#[test]
+fn recovers_when_memory_runs_out() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = Temp::new("oom");
+    let path = std::env::var("PATH").unwrap();
+    let shim = tmp.file("clang");
+    let script = format!("#!/bin/sh\nPATH='{path}' exec clang \"$@\" -Dmalloc=test_malloc -Dfree=test_free\n");
+    std::fs::write(&shim, script).unwrap();
+    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_zeus"))
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .env("PATH", format!("{}:{path}", tmp.0.display()))
+        .args(["build", "tests/host/oom.zs", "--lib", "-o", &tmp.file("liboom.so")])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let dir = tmp.0.display();
+    let out = Command::new("clang")
+        .args(["-rdynamic", "tests/host/oom.c", &format!("-I{dir}"), &format!("-L{dir}"), "-loom"])
+        .args([&format!("-Wl,-rpath,{dir}"), "-o", &tmp.file("host")])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let out = Command::new(tmp.file("host")).output().unwrap();
+    assert!(out.status.success(), "{}{}", text(&out.stdout), text(&out.stderr));
+}
+
+/// The code blocks of a page: the words after the fence, and the text.
+fn blocks(page: &str) -> Vec<(String, String)> {
+    let (mut out, mut open) = (Vec::new(), None::<(String, String)>);
+    for l in read(page).lines() {
+        match (l.strip_prefix("```"), &mut open) {
+            (Some(info), None) => open = Some((info.to_string(), String::new())),
+            (Some(_), Some(_)) => out.extend(open.take()),
+            (None, Some((_, text))) => *text += &format!("{l}\n"),
+            (None, None) => {}
+        }
+    }
+    assert!(open.is_none(), "{page}: a code block is never closed");
+    out
+}
+fn no_space(s: &str) -> String {
+    s.split_whitespace().collect()
+}
+
+/// What the documentation shows is what the compiler does.
+#[test]
+fn agrees_with_the_documentation() {
+    let tmp = Temp::new("docs");
+    let main = tmp.file("main.zs");
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_zeus")).current_dir(&tmp.0).args(args).output().expect("zeus starts")
+    };
+    let lib = zeus(&["build", "examples/stats.zs", "--lib", "-o", &tmp.file("libstats.so")]);
+    assert!(lib.status.success(), "{}", text(&lib.stderr));
+    let mut codes_shown = String::new();
+    let mut pages = 0;
+    for entry in std::fs::read_dir(root("www/content")).unwrap() {
+        let page = entry.unwrap().path();
+        let page = page.to_str().unwrap();
+        let mut last = String::new();
+        for (info, body) in blocks(page) {
+            let at = format!("{page}, in a `{info}` block:\n{body}");
+            let words: Vec<&str> = info.split_whitespace().collect();
+            match words.as_slice() {
+                ["zeus"] | ["zeus", "run"] => {
+                    std::fs::write(&main, &body).unwrap();
+                    let out = run(&[words.get(1).unwrap_or(&"check"), "main.zs"]);
+                    assert!(out.status.success(), "{at}\n{}", text(&out.stderr));
+                    last = text(&out.stdout);
+                }
+                ["zeus", kind, json @ ..] => {
+                    std::fs::write(&main, &body).unwrap();
+                    let cmd = if *kind == "stops" { "run" } else { "check" };
+                    let out = run(&[&[cmd, "main.zs"][..], if json.is_empty() { &[] } else { &["--json"] }].concat());
+                    assert_eq!(out.status.code(), Some(1), "{at}");
+                    last = text(if json.is_empty() { &out.stderr } else { &out.stdout });
+                    if *kind != "stops" {
+                        let all: Vec<_> = last.match_indices("E0").map(|(i, _)| &last[i..i + 5]).collect();
+                        assert_eq!(all, [*kind], "{at}\n{last}");
+                        codes_shown += kind;
+                    }
+                }
+                ["output"] => assert_eq!(body, last, "{at}"),
+                ["error"] => assert_eq!(body.trim(), last.replace("\n1 error\n", "").trim(), "{at}"),
+                ["json"] => assert_eq!(no_space(&body), no_space(&last), "{at}"),
+                ["help"] => assert_eq!(body, text(&run(&["--help"]).stdout), "{at}"),
+                ["context", file, name] => {
+                    let file = root("examples").join(file);
+                    assert_eq!(body, text(&run(&["context", file.to_str().unwrap(), name]).stdout), "{at}");
+                }
+                [_, file] => {
+                    let made = read(tmp.file(file));
+                    for l in body.lines() {
+                        assert!(made.contains(l), "{file} has no such line. {at}");
+                    }
+                }
+                ["bash" | "c" | "soli" | "text"] => {}
+                _ => panic!("nothing checks this. {at}"),
+            }
+        }
+        pages += 1;
+    }
+    assert!(pages >= 10, "{pages} pages");
+    let sources: String = ["lexer", "parser", "check"].iter().map(|f| read(root(&format!("src/{f}.rs")))).collect();
+    for (i, _) in sources.match_indices("\"E0") {
+        let code = &sources[i + 1..i + 6];
+        assert!(codes_shown.contains(code), "www/content/errors.md has no example of {code}");
+    }
+}

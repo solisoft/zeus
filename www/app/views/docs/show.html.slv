@@ -1,0 +1,10 @@
+<h1><%= @page["title"] %></h1>
+<%- @page["html"] %>
+<nav class="pager" aria-label="Previous and next page">
+  <% if @page["previous"] %>
+    <a rel="prev" href="<%= Pages.path(@page["previous"][0]) %>"><small>Previous</small><%= @page["previous"][1] %></a>
+  <% end %>
+  <% if @page["next"] %>
+    <a rel="next" href="<%= Pages.path(@page["next"][0]) %>"><small>Next</small><%= @page["next"][1] %></a>
+  <% end %>
+</nav>

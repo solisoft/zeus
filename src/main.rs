@@ -1,0 +1,171 @@
+mod ast;
+mod build;
+mod check;
+mod codegen;
+mod context;
+mod diag;
+mod ir;
+mod lexer;
+mod parser;
+mod writes;
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use diag::Diag;
+
+const USAGE: &str = "zeus — a compiled sibling of Soli for low-level work
+
+  zeus run FILE.zs                 compile and run
+  zeus build FILE.zs [-o OUT]      compile to an executable
+  zeus build FILE.zs --lib         compile to a shared library, with its C
+                                   header and a JSON manifest beside it
+  zeus check FILE.zs [--json]      report errors, without compiling
+  zeus fix FILE.zs                 apply the corrections that are safe
+  zeus context FILE.zs NAME [--json]
+                                   what is needed to change one function
+
+Options of run and build:
+  --wrap       integer overflow wraps instead of stopping the program
+  --native     use every instruction of this processor (not portable)
+  --emit-ir    print the LLVM IR and stop
+";
+
+fn front(src: &str) -> Result<ir::Module, Vec<Diag>> {
+    let prog = lexer::lex(src).and_then(parser::parse).map_err(|d| vec![d])?;
+    check::check(src, &prog)
+}
+
+fn report(path: &str, src: &str, diags: &[Diag]) {
+    for d in diags {
+        eprintln!("{}", diag::render(path, src, d));
+    }
+    let n = diags.len();
+    eprintln!("{n} error{}", if n == 1 { "" } else { "s" });
+}
+
+/// Applies the safe fixes of one pass, last one first so offsets stay true.
+fn apply(src: &str, diags: &[Diag]) -> (String, usize) {
+    let mut fixes: Vec<_> = diags.iter().filter_map(|d| d.fix.as_deref()).filter(|f| f.safe).collect();
+    fixes.sort_by_key(|f| std::cmp::Reverse(f.span.start));
+    let (mut out, mut limit, mut n) = (src.to_string(), usize::MAX, 0);
+    for f in fixes {
+        if f.span.end <= limit {
+            out.replace_range(f.span.start..f.span.end, &f.replacement);
+            limit = f.span.start;
+            n += 1;
+        }
+    }
+    (out, n)
+}
+
+fn run() -> Result<ExitCode, String> {
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let mut flag = |name: &str| {
+        let at = args.iter().position(|a| a == name);
+        at.map(|i| args.remove(i)).is_some()
+    };
+    let (json, wrap, native) = (flag("--json"), flag("--wrap"), flag("--native"));
+    let (lib, emit) = (flag("--lib"), flag("--emit-ir"));
+    let mut out = None;
+    if let Some(i) = args.iter().position(|a| a == "-o") {
+        if i + 1 >= args.len() {
+            return Err("`-o` needs a file name".into());
+        }
+        out = Some(PathBuf::from(args.remove(i + 1)));
+        args.remove(i);
+    }
+    if let Some(a) = args.iter().find(|a| a.starts_with('-') && !matches!(a.as_str(), "--help" | "-h" | "--version")) {
+        return Err(format!("unknown option `{a}`\n\n{USAGE}"));
+    }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (cmd, file, rest) = match args.as_slice() {
+        ["--version"] => {
+            println!("zeus {}", env!("CARGO_PKG_VERSION"));
+            return Ok(ExitCode::SUCCESS);
+        }
+        [] | ["--help" | "-h" | "help"] => {
+            print!("{USAGE}");
+            return Ok(ExitCode::SUCCESS);
+        }
+        [cmd @ ("run" | "build" | "check" | "fix" | "context"), file, rest @ ..] => (*cmd, *file, rest),
+        [cmd @ ("run" | "build" | "check" | "fix" | "context")] => return Err(format!("`zeus {cmd}` needs a file")),
+        [cmd, ..] => return Err(format!("unknown command `{cmd}`\n\n{USAGE}")),
+    };
+    if rest.len() != (cmd == "context") as usize {
+        return Err(format!("wrong number of arguments for `zeus {cmd}`\n\n{USAGE}"));
+    }
+    let path = Path::new(file);
+    let mut src = std::fs::read_to_string(path).map_err(|e| format!("cannot read {file}: {e}"))?;
+    let mut checked = front(&src);
+
+    if cmd == "fix" {
+        let mut total = 0;
+        while let Err(d) = &checked {
+            let (next, n) = apply(&src, d);
+            if n == 0 {
+                break;
+            }
+            total += n;
+            src = next;
+            checked = front(&src);
+        }
+        if total > 0 {
+            build::write(path, &src)?;
+        }
+        println!("{total} correction{} applied", if total == 1 { "" } else { "s" });
+    }
+    if cmd == "check" && json {
+        let diags = checked.as_ref().err().map_or(&[][..], |d| d);
+        println!("{}", diag::to_json(file, &src, diags));
+        return Ok(if diags.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE });
+    }
+    let module = match checked {
+        Ok(m) => m,
+        Err(d) => {
+            report(file, &src, &d);
+            return Ok(ExitCode::FAILURE);
+        }
+    };
+    let opts = build::Options { overflow: !wrap, native, lib };
+    match cmd {
+        "context" => {
+            let name = rest[0];
+            let text = context::context(&module, &src, name, json)
+                .ok_or_else(|| format!("there is no function `{name}` in {file}"))?;
+            println!("{}", text.trim_end());
+        }
+        "run" | "build" if emit => {
+            print!("{}", codegen::generate(&module, &src, file, &codegen::Options { overflow: !wrap }));
+        }
+        "run" => {
+            let dir = build::Scratch::new()?;
+            let exe = dir.0.join("program");
+            build::compile(&module, &src, path, &exe, &build::Options { lib: false, ..opts })?;
+            let status = std::process::Command::new(&exe).status().map_err(|e| format!("cannot run it: {e}"))?;
+            return Ok(match status.code() {
+                Some(c) => ExitCode::from(c as u8),
+                None => {
+                    eprintln!("error: the program was stopped by the system ({status})");
+                    ExitCode::FAILURE
+                }
+            });
+        }
+        "build" => {
+            let name = build::module_name(path);
+            let default = if lib { path.with_file_name(format!("lib{name}.so")) } else { path.with_extension("") };
+            let out = out.unwrap_or(default);
+            build::compile(&module, &src, path, &out, &opts)?;
+            println!("{}", out.display());
+        }
+        _ => {}
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn main() -> ExitCode {
+    run().unwrap_or_else(|e| {
+        eprintln!("zeus: {e}");
+        ExitCode::FAILURE
+    })
+}

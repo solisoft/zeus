@@ -1,0 +1,65 @@
+//! `zeus context`: what someone needs to change one function, and no more.
+
+use crate::build::effects_json;
+use crate::diag::json_str;
+use crate::ir::*;
+
+/// The structs a type is made of, in the order they are met.
+fn collect(m: &Module, t: &Ty, out: &mut Vec<usize>) {
+    match t {
+        Ty::Array(t) => collect(m, t, out),
+        Ty::Struct(i) if !out.contains(i) => {
+            out.push(*i);
+            for (_, t) in &m.structs[*i].fields {
+                collect(m, t, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+pub fn context(m: &Module, src: &str, name: &str, json: bool) -> Option<String> {
+    let last = m.fns.len() - 1;
+    let i = m.fns[..last].iter().position(|f| f.name == name)?;
+    let f = &m.fns[i];
+    let text = |s: crate::diag::Span| &src[s.start..s.end];
+    let mut structs = Vec::new();
+    let callees = f.calls.iter().map(|&c| &m.fns[c]);
+    for g in std::iter::once(f).chain(callees.clone()) {
+        g.params.iter().map(|(_, t)| t).chain([&g.ret]).for_each(|t| collect(m, t, &mut structs));
+    }
+    f.vars.iter().for_each(|v| collect(m, &v.ty, &mut structs));
+    let calls: Vec<String> = callees.map(|g| m.signature(g)).collect();
+    let callers: Vec<String> = m.fns.iter().filter(|g| g.calls.contains(&i)).map(|g| g.name.clone()).collect();
+    let structs: Vec<&str> = structs.iter().map(|&s| text(m.structs[s].span)).collect();
+    if json {
+        let list = |v: &[String]| v.iter().map(|s| json_str(s)).collect::<Vec<_>>().join(",");
+        let structs: Vec<String> = structs.iter().map(|s| s.to_string()).collect();
+        return Some(format!(
+            "{{\"function\":{},\"signature\":{},\"effects\":{},\"source\":{},\"calls\":[{}],\"called_by\":[{}],\"structs\":[{}]}}",
+            json_str(name),
+            json_str(&m.signature(f)),
+            effects_json(f.effects),
+            json_str(text(f.span)),
+            list(&calls),
+            list(&callers),
+            list(&structs)
+        ));
+    }
+    let e = f.effects;
+    let effects: Vec<&str> = [(e.prints, "prints"), (e.allocates, "allocates"), (e.calls_c, "calls C")]
+        .iter()
+        .filter(|(b, _)| *b)
+        .map(|(_, n)| *n)
+        .collect();
+    let or_none = |v: Vec<String>, sep: &str| if v.is_empty() { "nothing".to_string() } else { v.join(sep) };
+    let mut o = String::new();
+    o.push_str(&format!("# effects: {}\n", if effects.is_empty() { "none".into() } else { effects.join(", ") }));
+    o.push_str(&format!("# called by: {}\n", or_none(callers, ", ")));
+    o.push_str(&format!("# calls: {}\n\n", or_none(calls, "\n#        ")));
+    for s in structs {
+        o.push_str(&format!("{s}\n\n"));
+    }
+    o.push_str(&format!("{}\n", text(f.span)));
+    Some(o)
+}

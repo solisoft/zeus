@@ -1,0 +1,12 @@
+[package]
+name = "zeus"
+version = "0.1.0"
+edition = "2024"
+description = "A compiled, arena-allocated sibling of Soli for low-level work"
+license = "MIT"
+repository = "https://github.com/solisoft/zeus"
+
+[dependencies]
+
+[profile.release]
+lto = "thin"

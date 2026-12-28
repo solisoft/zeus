@@ -1,0 +1,143 @@
+# Memory
+
+Zeus has no garbage collector and no `free`. Memory is allocated in arenas, an arena is freed in one step, and the compiler checks that nothing uses it afterwards.
+
+## Arenas
+
+A function allocates in the arena of its caller, so it can return what it builds. An `arena` block opens a new one, freed when the block ends, however it ends: at its last line, with `return`, `break` or `next`.
+
+```zeus run
+def squares(n: Int) -> Int[]
+  let out: Int[] = []
+  for i in 0...n
+    out.push(i * i)
+  end
+  out
+end
+
+total = 0
+for round in 1..1000
+  arena
+    xs = squares(100)
+    total += xs[-1]
+  end
+end
+print(total)
+```
+
+```output
+9801000
+```
+
+The program uses the memory of one round, not of a thousand. Without the `arena` it would print the same number and keep every array until the end.
+
+On this site, code inside an `arena` is shaded, one shade darker for each level.
+
+What allocates: arrays, `push` when an array grows, strings built with `+` or `#{}`, and `bytes`. Numbers, structs and `byteslice` do not.
+
+## What the compiler refuses
+
+Each value has a depth: how long the memory behind it lasts. Text written in the program lasts for ever, then come the caller's arena and each `arena` block. Two rules follow.
+
+### A value cannot outlive its arena
+
+```zeus E0301
+def label(n: Int) -> String
+  arena
+    text = "n=#{n}"
+    return text
+  end
+end
+
+print(label(1))
+```
+
+```error
+error[E0301]: this value is freed when its `arena` ends, before the caller gets it
+ --> main.zs:4:12
+  |
+4 |     return text
+  |            ^^^^
+  = help: build what you return outside the `arena` block, and keep only the scratch work inside
+```
+
+### An array cannot hold something that dies before it
+
+```zeus E0302
+let kept: String[] = []
+for i in 0...3
+  arena
+    kept.push("line #{i}")
+  end
+end
+```
+
+```error
+error[E0302]: this value may be freed before `kept`, which would still point at it
+ --> main.zs:4:15
+  |
+4 |     kept.push("line #{i}")
+  |               ^^^^^^^^^^^
+  = help: `push_copy` copies the string to where the array lives
+  = `zeus fix` can apply this: `push_copy`
+```
+
+A function does not know how long its parameters live, so it cannot store something new in them either:
+
+```zeus E0302
+def keep(names: String[], n: Int)
+  names.push("line #{n}")
+end
+```
+
+```error
+error[E0302]: `names` belongs to the caller, and may live longer than this value
+ --> main.zs:2:14
+  |
+2 |   names.push("line #{n}")
+  |              ^^^^^^^^^^^
+  = help: `push_copy` copies the string to where the array lives
+  = `zeus fix` can apply this: `push_copy`
+```
+
+## Ways out
+
+The check works on bounds, not on what the program really does, so it also refuses some correct programs. These are the usual answers:
+
+- Copy a string with `push_copy`. It is made in the arena of the array.
+- Exchange two elements with `swap(xs, i, j)`: both already live in the array.
+- Build the value before the `arena` block, and keep only the scratch work inside.
+- Return numbers and structs of numbers. They hold no memory, so they leave an arena freely.
+
+```zeus run
+struct Range
+  low: Int
+  high: Int
+end
+
+def bounds(text: String) -> Range
+  arena
+    bytes = text.bytes
+    low = 255
+    high = 0
+    for b in bytes
+      low = b.to_i if b < low
+      high = b.to_i if b > high
+    end
+    return Range.new(low, high)
+  end
+end
+
+r = bounds("thunder")
+print(r.low, r.high)
+```
+
+```output
+100 117
+```
+
+## When to open an arena
+
+Open one around the body of a loop that allocates and runs many times, and around scratch work in a long function. Opening and closing one costs a few instructions, and an arena in a loop reuses its first 64 KB, so small rounds never ask the system for memory.
+
+A program that allocates little needs none: everything is freed when it ends.

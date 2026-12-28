@@ -1,0 +1,247 @@
+//! Source text to tokens. Newlines are tokens, except inside brackets and
+//! before a line that starts with `.method`.
+
+use crate::diag::{Diag, Span};
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Tok {
+    Int(i64),
+    Float(f64),
+    /// A string: literal text and the tokens of each `#{…}`.
+    Str(Vec<StrPart>),
+    Ident(String),
+    Kw(&'static str),
+    Op(&'static str),
+    Newline,
+    Eof,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum StrPart {
+    Lit(String),
+    Code(Vec<Token>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Token {
+    pub tok: Tok,
+    pub span: Span,
+}
+
+const KEYWORDS: &[&str] = &[
+    "def", "end", "return", "if", "elsif", "else", "unless", "while", "for", "in", "break", "next", "let", "const",
+    "struct", "arena", "export", "extern", "true", "false", "and", "or", "not",
+];
+
+// Longest first, so that `...` is not read as `..` and `.`.
+const OPS: &[&str] = &[
+    "...", "<<=", ">>=", "->", "..", "==", "!=", "<=", ">=", "&&", "||", "+=", "-=", "*=", "/=", "%=", "<<", ">>", "+",
+    "-", "*", "/", "%", "<", ">", "=", "!", "&", "|", "^", "(", ")", "[", "]", ",", ":", ".",
+];
+
+pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
+    Lexer { src, b: src.as_bytes(), i: 0, end: src.len(), out: Vec::new(), depth: 0 }.run()
+}
+
+struct Lexer<'a> {
+    src: &'a str,
+    b: &'a [u8],
+    i: usize,
+    end: usize,
+    out: Vec<Token>,
+    depth: usize,
+}
+
+impl Lexer<'_> {
+    fn at(&self, i: usize) -> u8 {
+        if i < self.end { self.b[i] } else { 0 }
+    }
+
+    fn push(&mut self, tok: Tok, start: usize) {
+        self.out.push(Token { tok, span: Span::new(start, self.i) });
+    }
+
+    fn run(mut self) -> Result<Vec<Token>, Diag> {
+        while self.i < self.end {
+            let start = self.i;
+            match self.at(self.i) {
+                b' ' | b'\t' | b'\r' => self.i += 1,
+                b'#' => {
+                    while self.i < self.end && self.at(self.i) != b'\n' {
+                        self.i += 1;
+                    }
+                }
+                b'\n' => {
+                    self.i += 1;
+                    let fresh = !matches!(self.out.last(), None | Some(Token { tok: Tok::Newline, .. }));
+                    if self.depth == 0 && fresh && !self.continues_with_dot() {
+                        self.push(Tok::Newline, start);
+                    }
+                }
+                b'0'..=b'9' => self.number()?,
+                b'"' => self.string()?,
+                c if c == b'_' || c.is_ascii_alphabetic() => {
+                    while self.at(self.i) == b'_' || self.at(self.i).is_ascii_alphanumeric() {
+                        self.i += 1;
+                    }
+                    let word = &self.src[start..self.i];
+                    let after_dot = matches!(self.out.last(), Some(Token { tok: Tok::Op("."), .. }));
+                    match KEYWORDS.iter().find(|k| **k == word) {
+                        Some(k) if !after_dot => self.push(Tok::Kw(k), start),
+                        _ => self.push(Tok::Ident(word.to_string()), start),
+                    }
+                }
+                _ => {
+                    let rest = &self.b[start..self.end];
+                    let Some(op) = OPS.iter().find(|o| rest.starts_with(o.as_bytes())) else {
+                        let c = self.src[start..].chars().next().unwrap_or('?');
+                        let span = Span::new(start, start + c.len_utf8());
+                        return Err(Diag::new("E0101", span, format!("unexpected character `{c}`")));
+                    };
+                    match *op {
+                        "(" | "[" => self.depth += 1,
+                        ")" | "]" => self.depth = self.depth.saturating_sub(1),
+                        _ => {}
+                    }
+                    self.i += op.len();
+                    self.push(Tok::Op(op), start);
+                }
+            }
+        }
+        let at = self.end;
+        self.i = at;
+        self.push(Tok::Newline, at);
+        self.push(Tok::Eof, at);
+        Ok(self.out)
+    }
+
+    fn continues_with_dot(&self) -> bool {
+        let mut j = self.i;
+        while matches!(self.at(j), b' ' | b'\t' | b'\r' | b'\n') {
+            j += 1;
+        }
+        self.at(j) == b'.' && self.at(j + 1).is_ascii_alphabetic()
+    }
+
+    fn number(&mut self) -> Result<(), Diag> {
+        let start = self.i;
+        let digits = |s: &mut Self| {
+            while s.at(s.i) == b'_' || s.at(s.i).is_ascii_digit() {
+                s.i += 1;
+            }
+        };
+        if self.at(self.i) == b'0' && matches!(self.at(self.i + 1), b'x' | b'b') {
+            let radix = if self.at(self.i + 1) == b'x' { 16 } else { 2 };
+            self.i += 2;
+            while self.at(self.i) == b'_' || self.at(self.i).is_ascii_alphanumeric() {
+                self.i += 1;
+            }
+            let text = self.src[start + 2..self.i].replace('_', "");
+            let span = Span::new(start, self.i);
+            // Bit patterns: 0xffffffffffffffff is -1, as the 64 bits say.
+            let v = u64::from_str_radix(&text, radix)
+                .map_err(|_| Diag::new("E0101", span, "this is not a 64-bit integer literal"))?;
+            self.push(Tok::Int(v as i64), start);
+            return Ok(());
+        }
+        digits(self);
+        let mut float = false;
+        if self.at(self.i) == b'.' && self.at(self.i + 1).is_ascii_digit() {
+            float = true;
+            self.i += 1;
+            digits(self);
+        }
+        if matches!(self.at(self.i), b'e' | b'E') {
+            let sign = matches!(self.at(self.i + 1), b'+' | b'-') as usize;
+            if self.at(self.i + 1 + sign).is_ascii_digit() {
+                float = true;
+                self.i += 1 + sign;
+                digits(self);
+            }
+        }
+        let text = self.src[start..self.i].replace('_', "");
+        let span = Span::new(start, self.i);
+        let bad = |_| Diag::new("E0101", span, "this number does not fit in an Int (64 bits)");
+        let tok = if float { Tok::Float(text.parse().unwrap_or(0.0)) } else { Tok::Int(text.parse().map_err(bad)?) };
+        self.push(tok, start);
+        Ok(())
+    }
+
+    fn string(&mut self) -> Result<(), Diag> {
+        let start = self.i;
+        let open = Diag::new("E0101", Span::new(start, start + 1), "this string is never closed");
+        self.i += 1;
+        let mut parts = Vec::new();
+        let mut lit = Vec::new();
+        loop {
+            if self.i >= self.end {
+                return Err(open);
+            }
+            match self.at(self.i) {
+                b'"' => break,
+                b'\\' => {
+                    self.i += 1;
+                    lit.push(match self.at(self.i) {
+                        b'n' => b'\n',
+                        b't' => b'\t',
+                        b'r' => b'\r',
+                        b'0' => 0,
+                        c @ (b'"' | b'\\' | b'#') => c,
+                        _ => {
+                            let span = Span::new(self.i - 1, self.i);
+                            return Err(Diag::new("E0101", span, "unknown escape in a string")
+                                .help("the escapes are \\n \\t \\r \\0 \\\" \\\\ \\#"));
+                        }
+                    });
+                    self.i += 1;
+                }
+                b'#' if self.at(self.i + 1) == b'{' => {
+                    let from = self.i + 2;
+                    let to = self.interpolation_end(from).ok_or(open.clone())?;
+                    if !lit.is_empty() {
+                        parts.push(StrPart::Lit(utf8(&mut lit)));
+                    }
+                    let inner = Lexer { src: self.src, b: self.b, i: from, end: to, out: Vec::new(), depth: 1 };
+                    parts.push(StrPart::Code(inner.run()?));
+                    self.i = to + 1;
+                }
+                c => {
+                    lit.push(c);
+                    self.i += 1;
+                }
+            }
+        }
+        self.i += 1;
+        if !lit.is_empty() || parts.is_empty() {
+            parts.push(StrPart::Lit(utf8(&mut lit)));
+        }
+        self.push(Tok::Str(parts), start);
+        Ok(())
+    }
+
+    /// The offset of the `}` that closes an interpolation, past nested strings.
+    fn interpolation_end(&self, from: usize) -> Option<usize> {
+        let (mut j, mut depth) = (from, 0usize);
+        while j < self.end {
+            match self.at(j) {
+                b'}' if depth == 0 => return Some(j),
+                b'}' => depth -= 1,
+                b'{' => depth += 1,
+                b'"' => {
+                    j += 1;
+                    while j < self.end && self.at(j) != b'"' {
+                        j += if self.at(j) == b'\\' { 2 } else { 1 };
+                    }
+                }
+                _ => {}
+            }
+            j += 1;
+        }
+        None
+    }
+}
+
+fn utf8(bytes: &mut Vec<u8>) -> String {
+    // The source is UTF-8 and escapes only add ASCII, so nothing is lost here.
+    String::from_utf8_lossy(&std::mem::take(bytes)).into_owned()
+}

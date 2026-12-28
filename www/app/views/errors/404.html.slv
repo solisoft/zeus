@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Page not found · Zeus</title>
+  <link rel="stylesheet" href="<%= public_path("css/site.css") %>">
+</head>
+<body>
+  <div class="frame"><main>
+    <h1>There is no such page</h1>
+    <p>Go back to the <a href="/">overview</a>.</p>
+  </main></div>
+</body>
+</html>

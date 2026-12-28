@@ -1,0 +1,943 @@
+//! The typed tree to LLVM IR, as text. Variables are stack slots, which LLVM
+//! turns into registers.
+
+use std::fmt::Write;
+
+use crate::ast::{BinOp, FnKind};
+use crate::diag::{Span, line_col};
+use crate::ir::*;
+
+pub struct Options {
+    /// Integer overflow stops the program, as in Soli. Without it, it wraps.
+    pub overflow: bool,
+}
+
+const HEADER: &str = "%str = type { ptr, i64 }
+%arr = type { ptr, i64, i64, ptr }
+%arena = type { ptr, ptr, ptr, ptr }
+
+declare void @zs_arena_open(ptr) nounwind
+declare void @zs_arena_close(ptr) nounwind
+declare noalias nonnull ptr @zs_array_new(ptr, i64, i64, i32, i32) nounwind
+declare void @zs_array_grow(ptr, i64) nounwind
+declare void @zs_concat(ptr, ptr, ptr, i64) nounwind
+declare i32 @zs_str_cmp(ptr, ptr) nounwind memory(read)
+declare i64 @zs_str_chars(ptr) nounwind
+declare void @zs_str_slice(ptr, ptr, i64, i64, i32, i32) nounwind
+declare noalias nonnull ptr @zs_str_bytes(ptr, ptr) nounwind
+declare void @zs_bytes_str(ptr, ptr, ptr) nounwind
+declare void @zs_int_str(ptr, ptr, i64) nounwind
+declare void @zs_float_str(ptr, ptr, double) nounwind
+declare void @zs_print_str(ptr) nounwind
+declare void @zs_print_int(i64) nounwind
+declare void @zs_print_float(double) nounwind
+declare void @zs_print_char(i32) nounwind
+declare double @zs_clock() nounwind
+declare void @zs_fail_index(i64, i64, i32, i32) cold noreturn nounwind
+declare void @zs_fail_overflow(i32, i32) cold noreturn nounwind
+declare void @zs_fail_zero(i32, i32) cold noreturn nounwind
+declare void @zs_fail_empty(i32, i32) cold noreturn nounwind
+declare void @zs_fail_assert(i32, i32) cold noreturn nounwind
+declare void @zs_fail_user(ptr, i32, i32) cold noreturn nounwind
+declare {i64, i1} @llvm.sadd.with.overflow.i64(i64, i64)
+declare {i64, i1} @llvm.ssub.with.overflow.i64(i64, i64)
+declare {i64, i1} @llvm.smul.with.overflow.i64(i64, i64)
+declare i64 @llvm.fptosi.sat.i64.f64(double)
+declare i64 @llvm.abs.i64(i64, i1)
+declare double @llvm.fabs.f64(double)
+declare double @llvm.sqrt.f64(double)
+declare double @llvm.floor.f64(double)
+declare double @llvm.ceil.f64(double)
+declare double @llvm.round.f64(double)
+";
+
+// An array's header is never written by a write to its elements. Telling LLVM
+// so lets it keep the length and the data pointer in registers inside a loop.
+const TBAA: &str = "
+!0 = !{!\"zeus\"}
+!1 = !{!\"header\", !0, i64 0}
+!2 = !{!\"data\", !0, i64 0}
+!3 = !{!\"int\", !2, i64 0}
+!4 = !{!\"float\", !2, i64 0}
+!5 = !{!\"byte\", !2, i64 0}
+!11 = !{!1, !1, i64 0}
+!12 = !{!2, !2, i64 0}
+!13 = !{!3, !3, i64 0}
+!14 = !{!4, !4, i64 0}
+!15 = !{!5, !5, i64 0}
+";
+const HDR: &str = ", !tbaa !11";
+
+pub fn generate(m: &Module, src: &str, file: &str, opts: &Options) -> String {
+    let mut g = Gen {
+        m,
+        src,
+        opts,
+        globals: String::new(),
+        strings: 0,
+        body: String::new(),
+        slots: String::new(),
+        next: 0,
+        done: false,
+        vars: Vec::new(),
+        var_types: Vec::new(),
+        arenas: Vec::new(),
+        loops: Vec::new(),
+        ret: Ty::Void,
+    };
+    let mut out = String::from(HEADER);
+    for s in &m.structs {
+        let fields: Vec<String> = s.fields.iter().map(|(_, t)| g.mem(t)).collect();
+        let _ = writeln!(out, "%S.{} = type {{ {} }}", s.name, fields.join(", "));
+    }
+    let _ = writeln!(out, "@zs_file = hidden constant [{} x i8] {}", file.len() + 1, bytes(file, true));
+    for (i, f) in m.fns.iter().enumerate() {
+        out.push_str(&g.function(f, i + 1 == m.fns.len()));
+    }
+    out.push_str("@.true = private unnamed_addr constant [4 x i8] c\"true\"\n");
+    out.push_str("@.false = private unnamed_addr constant [5 x i8] c\"false\"\n");
+    out.push_str(&g.globals);
+    out.push_str(TBAA);
+    out
+}
+
+fn bytes(s: &str, zero: bool) -> String {
+    let mut o = String::from("c\"");
+    for b in s.bytes().chain(zero.then_some(0)) {
+        if (32..127).contains(&b) && b != b'"' && b != b'\\' {
+            o.push(b as char);
+        } else {
+            let _ = write!(o, "\\{b:02X}");
+        }
+    }
+    o + "\""
+}
+
+struct Loop {
+    next: String,
+    stop: String,
+    arenas: usize,
+}
+
+struct Gen<'a> {
+    m: &'a Module,
+    src: &'a str,
+    opts: &'a Options,
+    globals: String,
+    strings: usize,
+    // The function being written.
+    body: String,
+    slots: String,
+    next: usize,
+    /// The current block already ended with a jump.
+    done: bool,
+    vars: Vec<String>,
+    var_types: Vec<Ty>,
+    arenas: Vec<String>,
+    loops: Vec<Loop>,
+    ret: Ty,
+}
+
+impl Gen<'_> {
+    /// The type of a value in a register.
+    fn reg(&self, t: &Ty) -> String {
+        match t {
+            Ty::Int => "i64".into(),
+            Ty::Float => "double".into(),
+            Ty::Bool => "i1".into(),
+            Ty::Byte => "i8".into(),
+            Ty::Str => "%str".into(),
+            Ty::Array(_) => "ptr".into(),
+            Ty::Struct(i) => format!("%S.{}", self.m.structs[*i].name),
+            Ty::Void | Ty::Error => "void".into(),
+        }
+    }
+    /// The type of a value in memory, where a Bool takes a byte.
+    fn mem(&self, t: &Ty) -> String {
+        if *t == Ty::Bool { "i8".into() } else { self.reg(t) }
+    }
+    fn size(&self, t: &Ty) -> String {
+        format!("ptrtoint (ptr getelementptr ({}, ptr null, i64 1) to i64)", self.mem(t))
+    }
+    fn tag(t: &Ty) -> &'static str {
+        match t {
+            Ty::Int => ", !tbaa !13",
+            Ty::Float => ", !tbaa !14",
+            Ty::Bool | Ty::Byte => ", !tbaa !15",
+            _ => ", !tbaa !12",
+        }
+    }
+
+    fn line(&mut self, s: &str) {
+        self.body.push_str("  ");
+        self.body.push_str(s);
+        self.body.push('\n');
+    }
+    fn tmp(&mut self, s: &str) -> String {
+        self.next += 1;
+        let t = format!("%t{}", self.next);
+        let _ = writeln!(self.body, "  {t} = {s}");
+        t
+    }
+    fn slot(&mut self, ty: &str) -> String {
+        self.next += 1;
+        let t = format!("%s{}", self.next);
+        let _ = writeln!(self.slots, "  {t} = alloca {ty}");
+        t
+    }
+    fn label(&mut self, name: &str) -> String {
+        self.next += 1;
+        format!("{name}{}", self.next)
+    }
+    fn open(&mut self, label: &str) {
+        let _ = writeln!(self.body, "{label}:");
+        self.done = false;
+    }
+    fn jump(&mut self, label: &str) {
+        if !self.done {
+            self.line(&format!("br label %{label}"));
+            self.done = true;
+        }
+    }
+    fn branch(&mut self, cond: &str, yes: &str, no: &str) {
+        self.line(&format!("br i1 {cond}, label %{yes}, label %{no}"));
+        self.done = true;
+    }
+    fn at(&self, s: Span) -> String {
+        let (l, c) = line_col(self.src, s.start);
+        format!("i32 {l}, i32 {c}")
+    }
+    /// Go on if `ok`, or call a function that does not come back.
+    fn guard(&mut self, ok: &str, fail: &str) {
+        let (good, bad) = (self.label("ok"), self.label("bad"));
+        self.branch(ok, &good, &bad);
+        self.open(&bad);
+        self.line(&format!("call void {fail}"));
+        self.line("unreachable");
+        self.open(&good);
+    }
+
+    fn load(&mut self, t: &Ty, ptr: &str, tag: &str) -> String {
+        let v = self.tmp(&format!("load {}, ptr {ptr}{tag}", self.mem(t)));
+        if *t == Ty::Bool { self.tmp(&format!("trunc i8 {v} to i1")) } else { v }
+    }
+    fn store(&mut self, t: &Ty, v: &str, ptr: &str, tag: &str) {
+        let v = if *t == Ty::Bool { self.tmp(&format!("zext i1 {v} to i8")) } else { v.to_string() };
+        self.line(&format!("store {} {v}, ptr {ptr}{tag}", self.mem(t)));
+    }
+    fn arena(&self) -> String {
+        self.arenas.last().cloned().unwrap_or_else(|| "%arena".into())
+    }
+    /// A string value in memory, for the runtime to read.
+    fn spill(&mut self, v: &str) -> String {
+        let p = self.slot("%str");
+        self.line(&format!("store %str {v}, ptr {p}"));
+        p
+    }
+
+    // ---- functions ----------------------------------------------------------
+
+    fn function(&mut self, f: &Func, is_main: bool) -> String {
+        let types: Vec<String> = f.params.iter().map(|(_, t)| self.reg(t)).collect();
+        let ret = self.reg(&f.ret);
+        if f.kind == FnKind::Extern {
+            let params: Vec<String> = types.iter().map(|t| c_reg(t)).collect();
+            let lead = if matches!(ret.as_str(), "i1" | "i8") { "zeroext " } else { "" };
+            return format!("declare {lead}{ret} @{}({}) nounwind\n", f.name, params.join(", "));
+        }
+        self.body.clear();
+        self.slots.clear();
+        self.next = 0;
+        self.done = false;
+        self.arenas.clear();
+        self.ret = f.ret.clone();
+        self.vars.clear();
+        self.var_types = f.vars.iter().map(|v| v.ty.clone()).collect();
+        for v in &f.vars {
+            let t = self.mem(&v.ty);
+            let s = self.slot(&t);
+            self.vars.push(s);
+        }
+        for (i, (_, t)) in f.params.iter().enumerate() {
+            let slot = self.vars[i].clone();
+            self.store(t, &format!("%a{i}"), &slot, "");
+        }
+        self.block(&f.body);
+        if !self.done {
+            self.line(if f.ret == Ty::Void { "ret void" } else { "unreachable" });
+        }
+        let params: String = types.iter().enumerate().map(|(i, t)| format!(", {t} %a{i}")).collect();
+        let head = if is_main {
+            "hidden void @zs_main(ptr %arena".to_string()
+        } else {
+            format!("internal fastcc {ret} @\"z.{}\"(ptr %arena{params}", f.name)
+        };
+        let mut out = format!("\ndefine {head}) nounwind {{\nentry:\n{}{}}}\n", self.slots, self.body);
+        if f.kind == FnKind::Export {
+            out.push_str(&self.bridge(f, &types));
+        }
+        out
+    }
+
+    /// The same function with the C calling convention and its result behind a
+    /// pointer, for the generated C wrapper.
+    fn bridge(&self, f: &Func, types: &[String]) -> String {
+        let mut p = String::new();
+        let mut code = String::new();
+        let mut args = String::new();
+        for (i, ((_, t), r)) in f.params.iter().zip(types).enumerate() {
+            match t {
+                Ty::Str => {
+                    let _ = write!(p, ", ptr %a{i}");
+                    let _ = writeln!(code, "  %v{i} = load %str, ptr %a{i}");
+                }
+                Ty::Bool => {
+                    let _ = write!(p, ", i8 zeroext %a{i}");
+                    let _ = writeln!(code, "  %v{i} = icmp ne i8 %a{i}, 0");
+                }
+                _ => {
+                    let _ = write!(p, ", {r}{} %a{i}", if *t == Ty::Byte { " zeroext" } else { "" });
+                }
+            }
+            let loaded = matches!(t, Ty::Str | Ty::Bool);
+            let _ = write!(args, ", {r} %{}{i}", if loaded { "v" } else { "a" });
+        }
+        let ret = self.reg(&f.ret);
+        let call = format!("call fastcc {ret} @\"z.{}\"(ptr %arena{args})", f.name);
+        if f.ret == Ty::Void {
+            let _ = writeln!(code, "  {call}");
+        } else {
+            let _ = writeln!(code, "  %r = {call}");
+            if f.ret == Ty::Bool {
+                let _ = writeln!(code, "  %b = zext i1 %r to i8\n  store i8 %b, ptr %out");
+            } else {
+                let _ = writeln!(code, "  store {ret} %r, ptr %out");
+            }
+        }
+        format!("define hidden void @\"zx_{}\"(ptr %arena{p}, ptr %out) nounwind {{\n{code}  ret void\n}}\n", f.name)
+    }
+
+    // ---- statements ---------------------------------------------------------
+
+    fn block(&mut self, b: &[TStmt]) {
+        for s in b {
+            if self.done {
+                return; // Nothing runs after a jump.
+            }
+            self.stmt(s);
+        }
+    }
+
+    fn close_arenas(&mut self, keep: usize) {
+        for i in (keep..self.arenas.len()).rev() {
+            let a = self.arenas[i].clone();
+            self.line(&format!("call void @zs_arena_close(ptr {a})"));
+        }
+    }
+
+    fn field_ptr(&mut self, mut ty: Ty, mut ptr: String, path: &[usize]) -> (Ty, String) {
+        for &i in path {
+            let Ty::Struct(s) = ty else { break };
+            ptr = self.tmp(&format!("getelementptr %S.{}, ptr {ptr}, i32 0, i32 {i}", self.m.structs[s].name));
+            ty = self.m.structs[s].fields[i].1.clone();
+        }
+        (ty, ptr)
+    }
+
+    fn stmt(&mut self, s: &TStmt) {
+        match s {
+            TStmt::Set { var, path, value } => {
+                let v = self.expr(value);
+                let slot = self.vars[*var].clone();
+                let (t, p) = self.field_ptr(self.var_types[*var].clone(), slot, path);
+                self.store(&t, &v, &p, "");
+            }
+            TStmt::Store { arr, idx, path, value } => {
+                let a = self.expr(arr);
+                let i = self.expr(idx);
+                let v = self.expr(value);
+                let Ty::Array(t) = &arr.ty else { return };
+                let p = self.elem(&a, idx, &i, t);
+                let (t, p) = self.field_ptr((**t).clone(), p, path);
+                self.store(&t, &v, &p, Self::tag(&t));
+            }
+            TStmt::Expr(e) => {
+                self.expr(e);
+            }
+            TStmt::If { cond, then, els } => {
+                let c = self.expr(cond);
+                let (yes, no, end) = (self.label("then"), self.label("else"), self.label("end"));
+                self.branch(&c, &yes, &no);
+                self.open(&yes);
+                self.block(then);
+                let a = self.done;
+                self.jump(&end);
+                self.open(&no);
+                self.block(els);
+                let b = self.done;
+                self.jump(&end);
+                if !(a && b) {
+                    self.open(&end);
+                }
+            }
+            TStmt::While { cond, body } => {
+                let (test, run, stop) = (self.label("while"), self.label("do"), self.label("end"));
+                self.jump(&test);
+                self.open(&test);
+                let c = self.expr(cond);
+                self.branch(&c, &run, &stop);
+                self.open(&run);
+                self.loop_body(body, &test, &stop);
+                self.jump(&test);
+                self.open(&stop);
+            }
+            TStmt::ForRange { var, from, to, inclusive, body } => {
+                let a = self.expr(from);
+                let b = self.expr(to);
+                let slot = self.vars[*var].clone();
+                let (run, step, stop) = (self.label("for"), self.label("next"), self.label("end"));
+                let first = self.tmp(&format!("icmp {} i64 {a}, {b}", if *inclusive { "sle" } else { "slt" }));
+                // The counter lives apart from the variable and stops on the
+                // last value, so `0..n` works up to the largest Int.
+                let last = if *inclusive { b } else { self.tmp(&format!("sub i64 {b}, 1")) };
+                self.line(&format!("store i64 {a}, ptr {slot}"));
+                self.branch(&first, &run, &stop);
+                self.open(&run);
+                self.loop_body(body, &step, &stop);
+                self.jump(&step);
+                self.open(&step);
+                let i = self.tmp(&format!("load i64, ptr {slot}"));
+                let n = self.tmp(&format!("add nsw i64 {i}, 1"));
+                let end = self.tmp(&format!("icmp eq i64 {i}, {last}"));
+                self.line(&format!("store i64 {n}, ptr {slot}"));
+                self.branch(&end, &stop, &run);
+                self.open(&stop);
+            }
+            TStmt::ForEach { var, arr, body } => {
+                let Ty::Array(t) = &arr.ty else { return };
+                let a = self.expr(arr);
+                let i = self.slot("i64");
+                let (test, run, step, stop) =
+                    (self.label("each"), self.label("do"), self.label("next"), self.label("end"));
+                self.line(&format!("store i64 0, ptr {i}"));
+                self.jump(&test);
+                self.open(&test);
+                let n = self.tmp(&format!("load i64, ptr {i}"));
+                let len = self.header(&a, 1);
+                let c = self.tmp(&format!("icmp ult i64 {n}, {len}"));
+                self.branch(&c, &run, &stop);
+                self.open(&run);
+                let p = self.elem_at(&a, &n, t);
+                let v = self.load(t, &p, Self::tag(t));
+                let slot = self.vars[*var].clone();
+                self.store(t, &v, &slot, "");
+                self.loop_body(body, &step, &stop);
+                self.jump(&step);
+                self.open(&step);
+                let n = self.tmp(&format!("load i64, ptr {i}"));
+                let n = self.tmp(&format!("add nuw nsw i64 {n}, 1"));
+                self.line(&format!("store i64 {n}, ptr {i}"));
+                self.jump(&test);
+                self.open(&stop);
+            }
+            TStmt::Arena(body) => {
+                let a = self.slot("%arena");
+                self.line(&format!("call void @zs_arena_open(ptr {a})"));
+                self.arenas.push(a);
+                self.block(body);
+                if !self.done {
+                    self.close_arenas(self.arenas.len() - 1);
+                }
+                self.arenas.pop();
+            }
+            TStmt::Return(e) => {
+                let v = e.as_ref().map(|e| self.expr(e));
+                self.close_arenas(0);
+                let line = match v {
+                    Some(v) => format!("ret {} {v}", self.reg(&self.ret)),
+                    None => "ret void".into(),
+                };
+                self.line(&line);
+                self.done = true;
+            }
+            TStmt::Break | TStmt::Next => {
+                let Some(l) = self.loops.last() else { return };
+                let to = if matches!(s, TStmt::Break) { l.stop.clone() } else { l.next.clone() };
+                self.close_arenas(l.arenas);
+                self.jump(&to);
+            }
+        }
+    }
+
+    fn loop_body(&mut self, b: &[TStmt], next: &str, stop: &str) {
+        self.loops.push(Loop { next: next.into(), stop: stop.into(), arenas: self.arenas.len() });
+        self.block(b);
+        self.loops.pop();
+    }
+
+    // ---- arrays -------------------------------------------------------------
+
+    fn header(&mut self, a: &str, field: usize) -> String {
+        let p = self.tmp(&format!("getelementptr %arr, ptr {a}, i32 0, i32 {field}"));
+        self.tmp(&format!("load {}, ptr {p}{HDR}", if field == 0 || field == 3 { "ptr" } else { "i64" }))
+    }
+
+    fn elem_at(&mut self, a: &str, i: &str, t: &Ty) -> String {
+        let d = self.header(a, 0);
+        self.tmp(&format!("getelementptr inbounds {}, ptr {d}, i64 {i}", self.mem(t)))
+    }
+
+    /// The address of an element, with its bounds checked. A negative literal
+    /// counts from the end.
+    fn elem(&mut self, a: &str, idx: &TExpr, i: &str, t: &Ty) -> String {
+        let len = self.header(a, 1);
+        let shown = i;
+        let i = match idx.kind {
+            TKind::Int(n) if n < 0 => self.tmp(&format!("add i64 {len}, {n}")),
+            _ => i.to_string(),
+        };
+        let ok = self.tmp(&format!("icmp ult i64 {i}, {len}"));
+        let at = self.at(idx.span);
+        self.guard(&ok, &format!("@zs_fail_index(i64 {shown}, i64 {len}, {at})"));
+        self.elem_at(a, &i, t)
+    }
+
+    /// The address of a value that already has one, to read a field without
+    /// loading the whole struct.
+    fn addr(&mut self, e: &TExpr) -> Option<(String, bool)> {
+        match &e.kind {
+            TKind::Var(v) => Some((self.vars[*v].clone(), false)),
+            TKind::Index(a, i) => {
+                let Ty::Array(t) = &a.ty else { return None };
+                let av = self.expr(a);
+                let iv = self.expr(i);
+                Some((self.elem(&av, i, &iv, t), true))
+            }
+            TKind::Field(b, i) => {
+                let (p, heap) = self.addr(b)?;
+                let (_, p) = self.field_ptr(b.ty.clone(), p, &[*i]);
+                Some((p, heap))
+            }
+            _ => None,
+        }
+    }
+
+    // ---- expressions --------------------------------------------------------
+
+    fn expr(&mut self, e: &TExpr) -> String {
+        match &e.kind {
+            TKind::Int(v) => v.to_string(),
+            TKind::Float(v) => format!("0x{:016X}", v.to_bits()),
+            TKind::Bool(v) => v.to_string(),
+            TKind::Str(s) => {
+                self.strings += 1;
+                let n = self.strings;
+                let _ = writeln!(
+                    self.globals,
+                    "@.s{n} = private unnamed_addr constant [{} x i8] {}",
+                    s.len(),
+                    bytes(s, false)
+                );
+                format!("{{ ptr @.s{n}, i64 {} }}", s.len())
+            }
+            TKind::Var(_) | TKind::Index(..) => {
+                let Some((p, heap)) = self.addr(e) else { return "undef".into() };
+                self.load(&e.ty, &p, if heap { Self::tag(&e.ty) } else { "" })
+            }
+            TKind::Field(b, i) => {
+                if let Some((p, heap)) = self.addr(e) {
+                    return self.load(&e.ty, &p, if heap { Self::tag(&e.ty) } else { "" });
+                }
+                let v = self.expr(b);
+                let v = self.tmp(&format!("extractvalue {} {v}, {i}", self.reg(&b.ty)));
+                if e.ty == Ty::Bool { self.tmp(&format!("trunc i8 {v} to i1")) } else { v }
+            }
+            TKind::Concat(parts) => {
+                let vals: Vec<String> = parts.iter().map(|p| self.expr(p)).collect();
+                let list = self.slot(&format!("[{} x %str]", vals.len()));
+                for (i, v) in vals.iter().enumerate() {
+                    let p = self.tmp(&format!("getelementptr %str, ptr {list}, i64 {i}"));
+                    self.line(&format!("store %str {v}, ptr {p}"));
+                }
+                let (out, arena) = (self.slot("%str"), self.arena());
+                self.line(&format!("call void @zs_concat(ptr {out}, ptr {arena}, ptr {list}, i64 {})", vals.len()));
+                self.tmp(&format!("load %str, ptr {out}"))
+            }
+            TKind::Bin(op, l, r) => self.bin(*op, l, r, e.span),
+            TKind::And(l, r) => self.short(l, r, true),
+            TKind::Or(l, r) => self.short(l, r, false),
+            TKind::Not(x) => {
+                let v = self.expr(x);
+                self.tmp(&format!("xor i1 {v}, true"))
+            }
+            TKind::Neg(x) => {
+                let v = self.expr(x);
+                if x.ty == Ty::Float {
+                    return self.tmp(&format!("fneg double {v}"));
+                }
+                self.arith("sub", "0", &v, e.span)
+            }
+            TKind::Call(f, args) => {
+                let f = &self.m.fns[*f];
+                let c = f.kind == FnKind::Extern;
+                let mut list = Vec::new();
+                if !c {
+                    list.push(format!("ptr {}", self.arena()));
+                }
+                for a in args {
+                    let v = self.expr(a);
+                    let t = self.reg(&a.ty);
+                    list.push(format!("{} {v}", if c { c_reg(&t) } else { t }));
+                }
+                let name = if c { f.name.clone() } else { format!("\"z.{}\"", f.name) };
+                let conv = match (c, &f.ret) {
+                    (true, Ty::Bool | Ty::Byte) => "zeroext ",
+                    (true, _) => "",
+                    (false, _) => "fastcc ",
+                };
+                let call = format!("call {conv}{} @{name}({})", self.reg(&f.ret), list.join(", "));
+                if f.ret == Ty::Void {
+                    self.line(&call);
+                    return String::new();
+                }
+                self.tmp(&call)
+            }
+            TKind::Array(items) => {
+                let Ty::Array(t) = &e.ty else { return "null".into() };
+                let vals: Vec<String> = items.iter().map(|x| self.expr(x)).collect();
+                let a = self.new_array(&vals.len().to_string(), t, e.span);
+                if !vals.is_empty() {
+                    let d = self.header(&a, 0);
+                    for (i, v) in vals.iter().enumerate() {
+                        let p = self.tmp(&format!("getelementptr inbounds {}, ptr {d}, i64 {i}", self.mem(t)));
+                        self.store(t, v, &p, Self::tag(t));
+                    }
+                }
+                a
+            }
+            TKind::ArrayFill(n, v) => {
+                let Ty::Array(t) = &e.ty else { return "null".into() };
+                let n = self.expr(n);
+                let v = self.expr(v);
+                let a = self.new_array(&n, t, e.span);
+                let d = self.header(&a, 0);
+                let i = self.slot("i64");
+                let (test, run, stop) = (self.label("fill"), self.label("do"), self.label("end"));
+                self.line(&format!("store i64 0, ptr {i}"));
+                self.jump(&test);
+                self.open(&test);
+                let k = self.tmp(&format!("load i64, ptr {i}"));
+                let c = self.tmp(&format!("icmp slt i64 {k}, {n}"));
+                self.branch(&c, &run, &stop);
+                self.open(&run);
+                let p = self.tmp(&format!("getelementptr inbounds {}, ptr {d}, i64 {k}", self.mem(t)));
+                self.store(t, &v, &p, Self::tag(t));
+                let k = self.tmp(&format!("add nuw nsw i64 {k}, 1"));
+                self.line(&format!("store i64 {k}, ptr {i}"));
+                self.jump(&test);
+                self.open(&stop);
+                a
+            }
+            TKind::Struct(fields) => {
+                let vals: Vec<(usize, Ty, String)> =
+                    fields.iter().map(|(i, f)| (*i, f.ty.clone(), self.expr(f))).collect();
+                self.insert("undef".into(), &e.ty, vals)
+            }
+            TKind::With(b, fields) => {
+                let base = self.expr(b);
+                let vals = fields.iter().map(|(i, f)| (*i, f.ty.clone(), self.expr(f))).collect();
+                self.insert(base, &e.ty, vals)
+            }
+            TKind::Builtin(b, args) => self.builtin(*b, args, e),
+            TKind::Error => "undef".into(),
+        }
+    }
+
+    fn insert(&mut self, mut agg: String, ty: &Ty, vals: Vec<(usize, Ty, String)>) -> String {
+        let st = self.reg(ty);
+        for (i, t, v) in vals {
+            let v = if t == Ty::Bool { self.tmp(&format!("zext i1 {v} to i8")) } else { v };
+            agg = self.tmp(&format!("insertvalue {st} {agg}, {} {v}, {i}", self.mem(&t)));
+        }
+        agg
+    }
+
+    fn new_array(&mut self, n: &str, t: &Ty, span: Span) -> String {
+        let (arena, size, at) = (self.arena(), self.size(t), self.at(span));
+        self.tmp(&format!("call ptr @zs_array_new(ptr {arena}, i64 {n}, i64 {size}, {at})"))
+    }
+
+    fn short(&mut self, l: &TExpr, r: &TExpr, and: bool) -> String {
+        let out = self.slot("i1");
+        let (more, end) = (self.label("more"), self.label("end"));
+        let a = self.expr(l);
+        self.line(&format!("store i1 {a}, ptr {out}"));
+        if and {
+            self.branch(&a, &more, &end)
+        } else {
+            self.branch(&a, &end, &more)
+        }
+        self.open(&more);
+        let b = self.expr(r);
+        self.line(&format!("store i1 {b}, ptr {out}"));
+        self.jump(&end);
+        self.open(&end);
+        self.tmp(&format!("load i1, ptr {out}"))
+    }
+
+    fn arith(&mut self, op: &str, a: &str, b: &str, span: Span) -> String {
+        if !self.opts.overflow {
+            return self.tmp(&format!("{op} i64 {a}, {b}"));
+        }
+        let p = self.tmp(&format!("call {{i64, i1}} @llvm.s{op}.with.overflow.i64(i64 {a}, i64 {b})"));
+        let v = self.tmp(&format!("extractvalue {{i64, i1}} {p}, 0"));
+        let o = self.tmp(&format!("extractvalue {{i64, i1}} {p}, 1"));
+        let ok = self.tmp(&format!("xor i1 {o}, true"));
+        let at = self.at(span);
+        self.guard(&ok, &format!("@zs_fail_overflow({at})"));
+        v
+    }
+
+    fn bin(&mut self, op: BinOp, l: &TExpr, r: &TExpr, span: Span) -> String {
+        let a = self.expr(l);
+        let b = self.expr(r);
+        if l.ty == Ty::Str {
+            let (pa, pb) = (self.spill(&a), self.spill(&b));
+            let c = self.tmp(&format!("call i32 @zs_str_cmp(ptr {pa}, ptr {pb})"));
+            return self.tmp(&format!("icmp {} i32 {c}, 0", int_cmp(op)));
+        }
+        if l.ty == Ty::Float {
+            let s = match op {
+                BinOp::Add => "fadd",
+                BinOp::Sub => "fsub",
+                BinOp::Mul => "fmul",
+                BinOp::Div => "fdiv",
+                BinOp::Rem => "frem",
+                BinOp::Eq => "fcmp oeq",
+                BinOp::Ne => "fcmp une",
+                BinOp::Lt => "fcmp olt",
+                BinOp::Le => "fcmp ole",
+                BinOp::Gt => "fcmp ogt",
+                _ => "fcmp oge",
+            };
+            return self.tmp(&format!("{s} double {a}, {b}"));
+        }
+        let t = self.reg(&l.ty);
+        match op {
+            BinOp::Add => self.arith("add", &a, &b, span),
+            BinOp::Sub => self.arith("sub", &a, &b, span),
+            BinOp::Mul => self.arith("mul", &a, &b, span),
+            BinOp::Div | BinOp::Rem => {
+                let known = matches!(r.kind, TKind::Int(n) if n != 0 && n != -1);
+                if !known {
+                    let ok = self.tmp(&format!("icmp ne i64 {b}, 0"));
+                    let at = self.at(span);
+                    self.guard(&ok, &format!("@zs_fail_zero({at})"));
+                    // The one quotient that does not fit stops the processor
+                    // itself, so it is checked in every mode.
+                    let x = self.tmp(&format!("icmp ne i64 {a}, {}", i64::MIN));
+                    let y = self.tmp(&format!("icmp ne i64 {b}, -1"));
+                    let ok = self.tmp(&format!("or i1 {x}, {y}"));
+                    self.guard(&ok, &format!("@zs_fail_overflow({at})"));
+                }
+                self.tmp(&format!("{} i64 {a}, {b}", if op == BinOp::Div { "sdiv" } else { "srem" }))
+            }
+            BinOp::BitAnd => self.tmp(&format!("and i64 {a}, {b}")),
+            BinOp::BitOr => self.tmp(&format!("or i64 {a}, {b}")),
+            BinOp::BitXor => self.tmp(&format!("xor i64 {a}, {b}")),
+            BinOp::Shl | BinOp::Shr => {
+                // The processor's rule: the distance is taken modulo 64.
+                let b = self.tmp(&format!("and i64 {b}, 63"));
+                self.tmp(&format!("{} i64 {a}, {b}", if op == BinOp::Shl { "shl" } else { "ashr" }))
+            }
+            _ => self.tmp(&format!("icmp {} {t} {a}, {b}", int_cmp(op))),
+        }
+    }
+
+    fn builtin(&mut self, b: Builtin, args: &[TExpr], e: &TExpr) -> String {
+        use Builtin as B;
+        let v: Vec<String> = args.iter().map(|a| self.expr(a)).collect();
+        let at = self.at(e.span);
+        let arena = self.arena();
+        match b {
+            B::Print => {
+                for (i, (a, v)) in args.iter().zip(&v).enumerate() {
+                    if i > 0 {
+                        self.line("call void @zs_print_char(i32 32)");
+                    }
+                    self.print(a, v);
+                }
+                self.line("call void @zs_print_char(i32 10)");
+                String::new()
+            }
+            B::Swap => {
+                let Ty::Array(t) = &args[0].ty else { return String::new() };
+                let p = self.elem(&v[0], &args[1], &v[1], t);
+                let q = self.elem(&v[0], &args[2], &v[2], t);
+                let (x, y) = (self.load(t, &p, Self::tag(t)), self.load(t, &q, Self::tag(t)));
+                self.store(t, &y, &p, Self::tag(t));
+                self.store(t, &x, &q, Self::tag(t));
+                String::new()
+            }
+            B::Clock => self.tmp("call double @zs_clock()"),
+            B::Assert => {
+                self.guard(&v[0], &format!("@zs_fail_assert({at})"));
+                String::new()
+            }
+            B::Panic => {
+                let p = self.spill(&v[0]);
+                self.line(&format!("call void @zs_fail_user(ptr {p}, {at})"));
+                self.line("unreachable");
+                self.done = true;
+                String::new()
+            }
+            B::ArrayLen => self.header(&v[0], 1),
+            B::Push | B::PushCopy => {
+                let Ty::Array(t) = &args[0].ty else { return String::new() };
+                let mut val = v[1].clone();
+                if b == B::PushCopy {
+                    let (p, out, home) = (self.spill(&val), self.slot("%str"), self.header(&v[0], 3));
+                    self.line(&format!("call void @zs_concat(ptr {out}, ptr {home}, ptr {p}, i64 1)"));
+                    val = self.tmp(&format!("load %str, ptr {out}"));
+                }
+                let (len, cap) = (self.header(&v[0], 1), self.header(&v[0], 2));
+                let full = self.tmp(&format!("icmp eq i64 {len}, {cap}"));
+                let (grow, put) = (self.label("grow"), self.label("push"));
+                self.branch(&full, &grow, &put);
+                self.open(&grow);
+                let size = self.size(t);
+                self.line(&format!("call void @zs_array_grow(ptr {}, i64 {size}) cold", v[0]));
+                self.jump(&put);
+                self.open(&put);
+                let p = self.elem_at(&v[0], &len, t);
+                self.store(t, &val, &p, Self::tag(t));
+                self.set_len(&v[0], &len, 1);
+                String::new()
+            }
+            B::Pop => {
+                let Ty::Array(t) = &args[0].ty else { return "undef".into() };
+                let len = self.header(&v[0], 1);
+                let ok = self.tmp(&format!("icmp ne i64 {len}, 0"));
+                self.guard(&ok, &format!("@zs_fail_empty({at})"));
+                self.set_len(&v[0], &len, -1);
+                let i = self.tmp(&format!("sub i64 {len}, 1"));
+                let p = self.elem_at(&v[0], &i, t);
+                self.load(t, &p, Self::tag(t))
+            }
+            B::StrByteSize => self.tmp(&format!("extractvalue %str {}, 1", v[0])),
+            B::StrLen => {
+                let p = self.spill(&v[0]);
+                self.tmp(&format!("call i64 @zs_str_chars(ptr {p})"))
+            }
+            B::StrByte => {
+                let len = self.tmp(&format!("extractvalue %str {}, 1", v[0]));
+                let ok = self.tmp(&format!("icmp ult i64 {}, {len}", v[1]));
+                let at = self.at(args[1].span);
+                self.guard(&ok, &format!("@zs_fail_index(i64 {}, i64 {len}, {at})", v[1]));
+                let d = self.tmp(&format!("extractvalue %str {}, 0", v[0]));
+                let p = self.tmp(&format!("getelementptr inbounds i8, ptr {d}, i64 {}", v[1]));
+                let c = self.tmp(&format!("load i8, ptr {p}{}", Self::tag(&Ty::Byte)));
+                self.tmp(&format!("zext i8 {c} to i64"))
+            }
+            B::StrByteSlice => {
+                let (p, out) = (self.spill(&v[0]), self.slot("%str"));
+                self.line(&format!("call void @zs_str_slice(ptr {out}, ptr {p}, i64 {}, i64 {}, {at})", v[1], v[2]));
+                self.tmp(&format!("load %str, ptr {out}"))
+            }
+            B::StrBytes => {
+                let p = self.spill(&v[0]);
+                self.tmp(&format!("call ptr @zs_str_bytes(ptr {arena}, ptr {p})"))
+            }
+            B::BytesToStr => {
+                let out = self.slot("%str");
+                self.line(&format!("call void @zs_bytes_str(ptr {out}, ptr {arena}, ptr {})", v[0]));
+                self.tmp(&format!("load %str, ptr {out}"))
+            }
+            B::Sqrt => self.tmp(&format!("call double @llvm.sqrt.f64(double {})", v[0])),
+            B::Abs if args[0].ty == Ty::Float => self.tmp(&format!("call double @llvm.fabs.f64(double {})", v[0])),
+            B::Abs => {
+                if self.opts.overflow {
+                    let ok = self.tmp(&format!("icmp ne i64 {}, {}", v[0], i64::MIN));
+                    self.guard(&ok, &format!("@zs_fail_overflow({at})"));
+                }
+                self.tmp(&format!("call i64 @llvm.abs.i64(i64 {}, i1 false)", v[0]))
+            }
+            B::Floor | B::Ceil | B::Round => {
+                let f = match b {
+                    B::Floor => "floor",
+                    B::Ceil => "ceil",
+                    _ => "round",
+                };
+                let x = self.tmp(&format!("call double @llvm.{f}.f64(double {})", v[0]));
+                self.tmp(&format!("call i64 @llvm.fptosi.sat.i64.f64(double {x})"))
+            }
+            B::ToStr => {
+                let v = &v[0];
+                match args[0].ty {
+                    Ty::Bool => {
+                        self.tmp(&format!("select i1 {v}, %str {{ ptr @.true, i64 4 }}, %str {{ ptr @.false, i64 5 }}"))
+                    }
+                    Ty::Float => {
+                        let out = self.slot("%str");
+                        self.line(&format!("call void @zs_float_str(ptr {out}, ptr {arena}, double {v})"));
+                        self.tmp(&format!("load %str, ptr {out}"))
+                    }
+                    _ => {
+                        let byte = args[0].ty == Ty::Byte;
+                        let v = if byte { self.tmp(&format!("zext i8 {v} to i64")) } else { v.clone() };
+                        let out = self.slot("%str");
+                        self.line(&format!("call void @zs_int_str(ptr {out}, ptr {arena}, i64 {v})"));
+                        self.tmp(&format!("load %str, ptr {out}"))
+                    }
+                }
+            }
+            B::IntToFloat => self.tmp(&format!("sitofp i64 {} to double", v[0])),
+            B::FloatToInt => self.tmp(&format!("call i64 @llvm.fptosi.sat.i64.f64(double {})", v[0])),
+            B::ByteToInt => self.tmp(&format!("zext i8 {} to i64", v[0])),
+            B::IntToByte => self.tmp(&format!("trunc i64 {} to i8", v[0])),
+        }
+    }
+
+    fn set_len(&mut self, a: &str, len: &str, by: i64) {
+        let n = self.tmp(&format!("add i64 {len}, {by}"));
+        let p = self.tmp(&format!("getelementptr %arr, ptr {a}, i32 0, i32 1"));
+        self.line(&format!("store i64 {n}, ptr {p}{HDR}"));
+    }
+
+    fn print(&mut self, a: &TExpr, v: &str) {
+        match a.ty {
+            Ty::Str => {
+                let p = self.spill(v);
+                self.line(&format!("call void @zs_print_str(ptr {p})"));
+            }
+            Ty::Float => self.line(&format!("call void @zs_print_float(double {v})")),
+            Ty::Byte => {
+                let v = self.tmp(&format!("zext i8 {v} to i64"));
+                self.line(&format!("call void @zs_print_int(i64 {v})"));
+            }
+            Ty::Bool => {
+                let s =
+                    self.tmp(&format!("select i1 {v}, %str {{ ptr @.true, i64 4 }}, %str {{ ptr @.false, i64 5 }}"));
+                let p = self.spill(&s);
+                self.line(&format!("call void @zs_print_str(ptr {p})"));
+            }
+            _ => self.line(&format!("call void @zs_print_int(i64 {v})")),
+        }
+    }
+}
+
+/// C passes a bool or a byte with the rest of its register cleared.
+fn c_reg(t: &str) -> String {
+    if matches!(t, "i1" | "i8") { format!("{t} zeroext") } else { t.to_string() }
+}
+
+fn int_cmp(op: BinOp) -> &'static str {
+    match op {
+        BinOp::Eq => "eq",
+        BinOp::Ne => "ne",
+        BinOp::Lt => "slt",
+        BinOp::Le => "sle",
+        BinOp::Gt => "sgt",
+        _ => "sge",
+    }
+}

@@ -1,0 +1,224 @@
+# Errors
+
+Errors come in two kinds: the ones the compiler reports, which have a code, and the ones that stop a running program.
+
+After a syntax error the compiler stops, because what follows would be noise. It reports all the other errors of a file at once.
+
+## Syntax
+
+### E0101: unexpected text
+
+Something does not belong there: an unknown character, a string that is never closed, a number too large for 64 bits, a word in the wrong place.
+
+```zeus E0101
+x = 5 +* 3
+```
+
+### E0102: a parameter without a type
+
+```zeus E0102
+def double(n) -> Int
+  n * 2
+end
+```
+
+Write `n: Int`.
+
+### E0103: a block without `end`
+
+The error points at the block that was left open, which may be further up than the missing `end`.
+
+```zeus E0103
+def sign(n: Int) -> Int
+  if n < 0
+    return -1
+  1
+end
+```
+
+## Names and types
+
+### E0201: unknown name
+
+There is no variable, function or type of that name here. A function does not see the variables of the top level, and a variable made in a block ends with it.
+
+```zeus E0201
+count = 3
+print(cuont)
+```
+
+### E0202: wrong type
+
+By far the most common one: a value does not have the type its place needs.
+
+```zeus E0202
+n = 3
+if n
+  print("yes")
+end
+```
+
+```error
+error[E0202]: a condition is a Bool, and this is Int
+ --> main.zs:2:4
+  |
+2 | if n
+  |    ^
+  = help: compare it, as in `n != 0` or `xs.length > 0`
+```
+
+Convert with `to_i`, `to_f`, `to_s` or `to_byte`, and put values into text with `"#{n}"`.
+
+### E0203: wrong arguments
+
+A call has too many arguments or too few, or a struct is built without one of its fields.
+
+```zeus E0203
+struct Point
+  x: Float
+  y: Float
+end
+
+p = Point.new(1.0)
+```
+
+### E0204: unknown field or method
+
+```zeus E0204
+xs = [1, 2]
+print(xs.lenght)
+```
+
+The message lists what the type has, and suggests the closest name.
+
+### E0207: a name that cannot be used
+
+The name is already taken, is built in, or belongs to a `for` loop, whose variable cannot be assigned.
+
+```zeus E0207
+for x in [1, 2]
+  x += 1
+end
+```
+
+### E0209: a struct that contains itself
+
+Its size would be infinite. Keep an index into an array.
+
+```zeus E0209
+struct Node
+  value: Int
+  next: Node
+end
+```
+
+### E0210: a constant that is not constant
+
+A constant is a literal or arithmetic on literals.
+
+```zeus E0210
+const START = clock()
+```
+
+### E0211: a type that cannot cross to C
+
+`extern def` takes and returns numbers and `Bool`. `export def` also takes `String` and arrays of numbers, and can return a `String`.
+
+```zeus E0211
+export def words(text: String) -> String[]
+  [text]
+end
+```
+
+Fill an array that the caller passes in, and return its length.
+
+### E0212: an empty array without a type
+
+```zeus E0212
+xs = []
+```
+
+Write `let xs: Int[] = []`.
+
+## Flow
+
+### E0205: a function that can end without a result
+
+```zeus E0205
+def sign(n: Int) -> Int
+  if n > 0
+    1
+  elsif n < 0
+    -1
+  end
+end
+```
+
+Add an `else`, or a last line with the value.
+
+### E0206: `break`, `next` or `return` in the wrong place
+
+`break` and `next` belong in a loop, `return` in a function.
+
+```zeus E0206
+break
+```
+
+### E0208: a value that is never used
+
+It is often the result of a function that forgot to declare one.
+
+```zeus E0208
+def add(a: Int, b: Int)
+  a + b
+end
+```
+
+## Memory
+
+[Memory](/docs/memory#what-the-compiler-refuses) explains both rules and how to satisfy them.
+
+### E0301: a value that outlives its arena
+
+```zeus E0301
+let kept: String = ""
+arena
+  kept = "n=#{1 + 1}"
+end
+```
+
+### E0302: an array that would hold something freed before it
+
+```zeus E0302
+let names: String[] = []
+arena
+  names.push("n=#{1}")
+end
+```
+
+## Errors of a running program
+
+A running program checks what the compiler cannot know. It stops with a message, the place in the source, and exit code 1. In a library, the call returns the same message instead.
+
+```zeus stops
+xs = [1, 2]
+i = 5
+print(xs[i])
+```
+
+```error
+error: index 5 is out of bounds (length 2)
+  --> main.zs:3:10
+```
+
+| Message | Cause |
+|---|---|
+| `index 5 is out of bounds (length 2)` | an array or string index below 0 or past the end |
+| `integer overflow: the result does not fit in an Int` | an operation on integers, unless built with `--wrap` |
+| `division by zero` | `/` or `%` on integers |
+| `` `pop` on an empty array `` | |
+| `an array cannot have a negative length` | `Array.new` with a negative size |
+| `this array is too large` | `Array.new` with an impossible size |
+| `assertion failed` | `assert` |
+| your own text | `panic` |
+| `out of memory` | the system has none left |

@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title><%= @page["slug"] == "overview" ? "Zeus documentation" : "#{@page["title"]} · Zeus" %></title>
+  <meta name="description" content="Technical documentation of Zeus, the compiled language that works with Soli.">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="/fonts/b612-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="<%= public_path("css/site.css") %>">
+</head>
+<body class="<%= @page["slug"] %>">
+  <a class="skip" href="#main">Skip to the page</a>
+  <div class="frame">
+    <nav class="menu" aria-label="Documentation">
+      <a class="mark" href="/"><img src="/favicon.svg" alt="" width="28" height="28">Zeus</a>
+      <%# Folds the list on a narrow screen only, and without a script: Soli swaps
+          the body when a link is followed. %>
+      <details><summary>All pages</summary></details>
+      <div class="pages">
+        <% for group in Pages.groups() %>
+          <h2><%= group["name"] %></h2>
+          <ul>
+            <% for entry in group["pages"] %>
+              <li>
+                <a href="<%= Pages.path(entry[0]) %>" <% if entry[0] == @page["slug"] %>aria-current="page"<% end %>><%= entry[1] %></a>
+                <% if entry[0] == @page["slug"] && @page["sections"].length > 1 %>
+                  <ul>
+                    <% for section in @page["sections"] %>
+                      <li><a href="#<%= section["id"] %>"><%= section["title"] %></a></li>
+                    <% end %>
+                  </ul>
+                <% end %>
+              </li>
+            <% end %>
+          </ul>
+        <% end %>
+      </div>
+    </nav>
+    <main id="main"><%= yield %></main>
+  </div>
+</body>
+</html>

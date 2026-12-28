@@ -1,0 +1,92 @@
+# Command line
+
+```help
+zeus — a compiled sibling of Soli for low-level work
+
+  zeus run FILE.zs                 compile and run
+  zeus build FILE.zs [-o OUT]      compile to an executable
+  zeus build FILE.zs --lib         compile to a shared library, with its C
+                                   header and a JSON manifest beside it
+  zeus check FILE.zs [--json]      report errors, without compiling
+  zeus fix FILE.zs                 apply the corrections that are safe
+  zeus context FILE.zs NAME [--json]
+                                   what is needed to change one function
+
+Options of run and build:
+  --wrap       integer overflow wraps instead of stopping the program
+  --native     use every instruction of this processor (not portable)
+  --emit-ir    print the LLVM IR and stop
+```
+
+Every command exits with 0 when all went well and 1 otherwise. `zeus run` exits with the program's own code.
+
+## Check
+
+`zeus check` is the fast one: it needs no `clang`. With `--json` it prints one object for a program to read, on one line. Here it is laid out for this source:
+
+```zeus E0302 json
+def keep(names: String[], n: Int)
+  names.push("line #{n}")
+end
+```
+
+```json
+{
+  "file": "main.zs",
+  "ok": false,
+  "diagnostics": [
+    {
+      "code": "E0302",
+      "message": "`names` belongs to the caller, and may live longer than this value",
+      "span": { "start": 47, "end": 58, "line": 2, "column": 14 },
+      "help": "`push_copy` copies the string to where the array lives",
+      "fix": {
+        "span": { "start": 42, "end": 46, "line": 2, "column": 9 },
+        "replacement": "push_copy",
+        "safe": true
+      }
+    }
+  ]
+}
+```
+
+`start` and `end` are byte offsets in the file, so a tool can apply `fix` by replacing that range. `help` and `fix` are left out when there is none.
+
+## Fix
+
+`zeus fix` rewrites the file with the corrections marked `safe`: those that cannot change what a program does, as it did not compile before. It repeats until nothing safe is left, then reports the remaining errors. A correction that is a guess, such as a misspelt name, is only shown.
+
+## Context
+
+`zeus context` prints what someone, or an AI model, needs to read before changing one function: its effects, the functions that call it, the signatures it relies on, and its source. For `summary` in `examples/stats.zs`:
+
+```context stats.zs summary
+# effects: none
+# called by: nothing
+# calls: nothing
+
+export def summary(xs: Float[], out: Float[]) -> Bool
+  return false if xs.length == 0
+
+  total = 0.0
+  for x in xs
+    total += x
+  end
+  mean = total / xs.length
+  spread = 0.0
+  for x in xs
+    spread += (x - mean) * (x - mean)
+  end
+  out[0] = mean
+  out[1] = (spread / xs.length).sqrt
+  true
+end
+```
+
+The effects are `prints`, `allocates` and `calls C`, counted through the functions it calls.
+
+## Options that change the program
+
+By default an integer operation that overflows stops the program. `--wrap` drops that check, and the result wraps around as in two's complement. Bounds and divisions stay checked. [Performance](/docs/performance) shows what the check costs.
+
+`--native` lets the compiler use the instructions of the machine it runs on, such as AVX2. The result may not start on another one.

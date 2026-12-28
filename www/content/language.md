@@ -1,0 +1,270 @@
+# Language
+
+The syntax is Soli's. This page describes what Zeus accepts, and [ends with the differences](#differences-from-soli).
+
+## Types
+
+| Type | Holds | Example |
+|---|---|---|
+| `Int` | a signed integer of 64 bits | `42`, `1_000`, `0xff`, `0b101` |
+| `Float` | a number of 64 bits, IEEE 754 | `2.5`, `1.5e-7` |
+| `Bool` | `true` or `false` | `n > 0` |
+| `Byte` | an integer from 0 to 255 | `65.to_byte` |
+| `String` | UTF-8 text that cannot change | `"n = #{n}"` |
+| `T[]` | an array of `T`, which can itself be an array | `[1, 2]`, `[[1], [2]]` |
+| a struct | named fields | `Point.new(1.0, 2.0)` |
+
+An `Int` becomes a `Float` where a `Float` is needed, and a `Byte` becomes an `Int`. Every other conversion is written: `to_i`, `to_f`, `to_s`, `to_byte`.
+
+`Byte` is for storage. Arithmetic on bytes gives an `Int`, so storing the result back takes `.to_byte`, which keeps the low 8 bits.
+
+## Variables and constants
+
+Assigning to a new name creates a variable. Its type is the type of the first value, and it keeps it. Use `let` to say the type yourself, which an empty array requires.
+
+```zeus run
+const LIMIT = 4 * 1024
+
+total = 0
+let ratio: Float = 3
+let names: String[] = []
+names.push("Ada")
+total += names.length
+print(total, ratio / 2, LIMIT)
+```
+
+```output
+1 1.5 4096
+```
+
+A variable made inside a block ends with the block. A constant is a literal or arithmetic on literals, computed by the compiler.
+
+A function sees its parameters, its own variables and the constants. It does not see the variables of the top level.
+
+## Functions
+
+Parameters have types, and so does the result when there is one. The last expression is the result; `return` leaves early.
+
+```zeus run
+def clamp(x: Int, low: Int, high: Int) -> Int
+  return low if x < low
+  return high if x > high
+
+  x
+end
+
+def report(label: String, x: Int)
+  print("#{label}: #{x}")
+end
+
+report("clamped", clamp(300, 0, 255))
+```
+
+```output
+clamped: 255
+```
+
+Functions can be defined in any order and call each other. A call always has parentheses, even without arguments.
+
+## Control flow
+
+```zeus run
+for i in 0..2            # 0, 1, 2
+  next if i == 1
+
+  print("i = #{i}")
+end
+
+for i in 0...2           # 0, 1
+  print(i)
+end
+
+for word in ["bolt", "sky"]
+  if word.length > 3
+    print("long", word)
+  elsif word.length == 3
+    print("three", word)
+  else
+    print("short", word)
+  end
+end
+
+n = 100
+while true
+  n /= 2
+  break if n < 10
+end
+print(n) unless n == 0
+```
+
+```output
+i = 0
+i = 2
+0
+1
+long bolt
+three sky
+6
+```
+
+A condition is a `Bool`: write `n != 0` or `xs.length > 0`. The variable of a `for` cannot be assigned. `and`, `or`, `not` and `&&`, `||`, `!` mean the same thing, and stop as soon as the answer is known.
+
+## Structs
+
+```zeus run
+struct Point
+  x: Float
+  y: Float
+end
+
+a = Point.new(1.0, 2.0)
+b = Point.new(x: 3.0, y: 4.0)
+moved = a.with(x: 10.0)
+b.y += 1.0
+copy = b
+copy.x = 0.0
+print(a.x, moved.x, moved.y)
+print(b.x, b.y, copy.x)
+```
+
+```output
+1 10 2
+3 5 0
+```
+
+A struct is a value: assigning it or passing it copies its fields. An array of structs holds the fields side by side in memory, and `points[i].x = 1.0` changes them in place.
+
+A struct cannot contain itself. Keep an index into an array instead.
+
+## Arrays
+
+```zeus run
+let xs: Int[] = [5, 3]
+xs.push(9)
+swap(xs, 0, 1)
+grid = Array.new(3, 0.5)
+print(xs[0], xs[-1], xs.length, grid.length)
+print(xs.pop, xs.length)
+
+same = xs
+same[0] = 100
+print(xs[0])
+```
+
+```output
+3 9 3 3
+9 2
+100
+```
+
+| Expression | Gives |
+|---|---|
+| `Array.new(n, value)` | `n` times the same value |
+| `xs[i]` | an element; stops the program when `i` is out of bounds |
+| `xs[-1]` | an element from the end, for a literal only |
+| `xs.length`, `len(xs)` | the number of elements |
+| `xs.push(x)` | adds at the end |
+| `xs.push_copy(text)` | adds a copy of a string, made [where the array lives](/docs/memory) |
+| `xs.pop` | removes the last element and returns it |
+| `swap(xs, i, j)` | exchanges two elements |
+| `bytes.to_s` | the text of a `Byte[]` |
+
+An array is shared, not copied: two variables can name the same one, and a function that receives an array changes the caller's.
+
+## Strings
+
+```zeus run
+name = "Zoé"
+print(name.length, name.bytesize)
+print(name.byte(0), name.byteslice(0, 2))
+print("a" + "b" == "ab", "a" < "b")
+bytes = name.bytes
+bytes[0] = 65
+print(bytes.to_s)
+```
+
+```output
+3 4
+90 Zo
+true true
+Aoé
+```
+
+| Expression | Gives |
+|---|---|
+| `"n = #{n}"` | text with values in it |
+| `a + b` | both texts, one after the other |
+| `==`, `!=`, `<`, `<=`, `>`, `>=` | comparison, byte by byte |
+| `s.length` | the number of characters; it reads the whole string |
+| `s.bytesize` | the number of bytes, known at once |
+| `s.byte(i)` | one byte, as an `Int` |
+| `s.byteslice(start, count)` | part of the string, without copying it |
+| `s.bytes` | a new `Byte[]` with its contents |
+
+The escapes are `\n`, `\t`, `\r`, `\0`, `\"`, `\\` and `\#`.
+
+A loop over text uses `bytesize`, `byte` and `byteslice`: they take constant time, where `length` counts.
+
+## Numbers
+
+```zeus run
+print(7 / 2, -7 / 2, -7 % 3, 7 / 2.0)
+print(2.5.round, 2.7.floor, 2.2.ceil, 9.7.to_i)
+print(2.sqrt, (-3).abs, 300.to_byte)
+print(1 << 10, 0xff & 0x0f, 6 ^ 3, 5 | 2)
+```
+
+```output
+3 -3 -1 3.5
+3 2 3 9
+1.4142135623730951 3 44
+1024 15 5 7
+```
+
+From the tightest to the loosest: `* / %`, `+ -`, `<< >>`, `&`, `| ^`, comparisons, `== !=`, `and`, `or`. So `flags & 1 == 1` tests the bit, unlike in C.
+
+Integer division drops the remainder. An integer that no longer fits in 64 bits, or is divided by zero, stops the program. A `Float` never does: it becomes `inf` or `nan`. A shift uses the low 6 bits of its count.
+
+## Built-in functions
+
+| Function | Does |
+|---|---|
+| `print(a, b, …)` | writes the values separated by spaces, then a new line |
+| `len(x)` | the length of an array or a string |
+| `swap(xs, i, j)` | exchanges two elements |
+| `clock()` | seconds, as a `Float`, to measure a duration |
+| `assert(condition)` | stops the program when the condition is false |
+| `panic(message)` | stops the program with this message |
+
+## Calling C
+
+`extern def` names a C function of the standard library. Numbers and `Bool` can cross.
+
+```zeus run
+extern def cos(x: Float) -> Float
+
+print(cos(0.0))
+```
+
+```output
+1
+```
+
+For the other direction, see [Libraries for C](/docs/c).
+
+## Differences from Soli
+
+A program that uses only what the two languages share prints the same thing in both, and the test suite checks it. They differ here:
+
+- A condition must be a `Bool`. There is no truthiness, and no `nil`.
+- A variable keeps its type, and one made in a block ends with it.
+- The fields of a struct can be assigned.
+- `Array.new(n, value)`, `swap` and `push_copy` exist only in Zeus.
+- A `Float` divided by zero is `inf`, not an error.
+- A negative index is an error, except for a literal such as `xs[-1]`.
+- An integer that overflows stops the program.
+- `if` is a statement. Only the last expression of a function gives a value.
+
+## Not in the language yet
+
+Threads, generics, blocks passed to functions, hashes, modules, `Float32`, explicit vectors, GPU code. The tools lack a formatter and debug information, and the compiler runs on Linux only. A recursion that never ends crashes the program instead of reporting an error, in a library too.
