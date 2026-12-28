@@ -153,7 +153,11 @@ fn run() -> Result<ExitCode, String> {
         }
         "build" => {
             let name = build::module_name(path);
-            let default = if lib { path.with_file_name(format!("lib{name}.so")) } else { path.with_extension("") };
+            let default = if lib {
+                path.with_file_name(format!("lib{name}{}", std::env::consts::DLL_SUFFIX))
+            } else {
+                path.with_extension("")
+            };
             let out = out.unwrap_or(default);
             build::compile(&module, &src, path, &out, &opts)?;
             println!("{}", out.display());

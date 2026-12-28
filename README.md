@@ -35,7 +35,7 @@ The compiler is Rust with no dependencies. It needs `clang` at run time.
 cargo build --release             # target/release/zeus
 zeus run examples/tour.zs         # compile and run
 zeus build examples/tour.zs       # an executable
-zeus build examples/stats.zs --lib    # libstats.so, stats.h, stats.json
+zeus build examples/stats.zs --lib    # libstats.so (.dylib on macOS), stats.h, stats.json
 zeus check file.zs --json         # errors, for a tool to read
 zeus fix file.zs                  # apply the corrections that are safe
 zeus context file.zs name         # what is needed to change one function
