@@ -388,7 +388,9 @@ fn lays_out_programs() {
     let folders =
         ["examples", "bench", "tests/fail", "tests/host", "tests/lib", "tests/run", "tests/soli", "tests/system"];
     let mut files = Vec::new();
-    for folder in folders.iter().chain(&["tests/run/parts", "tests/run/parts/deep", "tests/soli/parts"]) {
+    for folder in
+        folders.iter().chain(&["examples/writer", "tests/run/parts", "tests/run/parts/deep", "tests/soli/parts"])
+    {
         let all = std::fs::read_dir(root(folder)).unwrap().map(|e| e.unwrap().path().display().to_string());
         files.extend(all.filter(|f| f.ends_with(".zs")));
     }
@@ -521,6 +523,28 @@ fn keeps_threads_between_calls() {
         let run = Command::new(&host).arg(&so).env("ZEUS_THREADS", threads).output().unwrap();
         assert_eq!(text(&run.stdout) + &text(&run.stderr), "threads ok\n", "with {threads} threads");
     }
+}
+
+/// `examples/writer`: a few steps of learning, then a few characters.
+#[test]
+fn learns_to_write() {
+    let tmp = Temp::new("writer");
+    let weights = tmp.file("weights.bin");
+    let out = zeus(&["run", "examples/writer/train.zs", "www/content/language.md", &weights, "4"]);
+    assert!(out.status.success(), "{}{}", text(&out.stdout), text(&out.stderr));
+    assert_eq!(std::fs::metadata(&weights).unwrap().len(), 7_471_104);
+    // Longer than what the model sees at once.
+    let write = || {
+        let out = zeus(&["run", "examples/writer/write.zs", &weights, "Zeus", "300", "0"]);
+        assert!(out.status.success(), "{}{}", text(&out.stdout), text(&out.stderr));
+        let all = text(&out.stdout);
+        let (written, speed) = all.trim_end().rsplit_once('\n').unwrap();
+        assert!(speed.ends_with(" characters in a second"), "{speed}");
+        written.to_string()
+    };
+    let first = write();
+    assert!(first.starts_with("Zeus") && first.len() == 304, "{first}");
+    assert_eq!(first, write());
 }
 
 fn has_webassembly() -> bool {

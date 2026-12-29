@@ -236,6 +236,8 @@ print(b.x, b.y, copy.x)
 
 A struct is a value: assigning it or passing it copies its fields. An array of structs holds the fields side by side in memory, and `points[i].x = 1.0` changes them in place.
 
+A function that changed a field of its parameter would change its own copy, and the caller would see nothing. The compiler refuses it: write a [method](#methods), which changes the value it is called on, or give the new value back, as in `p.with(x: 1.0)`.
+
 A struct cannot contain itself. Keep an index into an array instead.
 
 ## Methods
@@ -905,6 +907,7 @@ true true true
 ```
 
 - `Math` has `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `sinh`, `cosh`, `tanh`, `exp`, `log`, `log2`, `log10`, `cbrt`, `atan2` and `hypot`. They give a `Float`, or a `Float32` when they get one. `log` is the natural one.
+- On `Float32`, `exp`, `log` and `tanh` are several times faster than the others, and in a loop the processor computes 4 or 8 at once: 0.8 ns for an `exp`, 0.3 with `--native`. They give the same digits on every machine. The last digit can be off by one, and that of `tanh` by three.
 - `Math.pi` and `Math.e` are constants, and `const` can use them.
 - `Math.random` gives a `Float` from 0, included, to 1, excluded. Each run gives others, and so does each thread.
 - An `Int` to the power of an `Int` is an `Int`. A negative power stops the program: write `n.to_f.pow(-1)`. There is no operator `**`.
@@ -1015,6 +1018,7 @@ print(distance(xs, ys))
 | `v + w`, `v - w`, `v * 2`, `1 / v`, `-v` | the result for each lane. A number counts for all of them |
 | `[v, w].min`, `[v, 0].max` | the lowest or the highest of each lane |
 | `v.abs`, `v.sqrt` | the same for each lane |
+| `Math.exp(v)`, `Math.log(v)`, `Math.tanh(v)` | the same for each lane of a `Float32x8` |
 | `v.sum`, `v.min`, `v.max` | one number from all the lanes. The sum is a `Float` |
 | `v[i]`, `v.to_a` | one lane; all of them, as an array |
 | `v == w` | whether all the lanes are equal |
@@ -1095,7 +1099,9 @@ print(product([1, 2, 3, 4], [5, 6, 7, 8], 2))
 
 The compiler wants to see that no other turn has the element. The index is `i * n + j`, where `j` counts in a loop that stops before `n`, and `n` is a number or a variable that no turn changes. The order of the terms does not matter, and a part can be in a variable, as in `row = i * n`. All the places where the loop uses this array have the same `n`.
 
-For [vectors](#vectors), the index is `i * n + j * 8`, where `j` is one of `0...n / 8`. A second loop on `n / 8 * 8...n` does the elements that are left.
+A row can have rows itself, as in `xs[(i * rows + j) * columns + k]`, with `j` in `0...rows` and `k` in `0...columns`.
+
+For [vectors](#vectors), the index is `i * n + j * 8`, where `j` is one of `0...n / 8`. A second loop on `n / 8 * 8...n` does the elements that are left. To compute several vectors in a turn, take steps of 64: `i * n + j * 64 + 8`, with `j` in `0...n / 64`.
 
 Two matrices of 512 by 512 take 2.2 ms on 8 cores, and 8.9 without `parallel`.
 

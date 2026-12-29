@@ -58,6 +58,10 @@ zeus build bench/cores.zs -o cores && ZEUS_THREADS=8 ./cores
 
 Loops that only move numbers gain less, because the cores share the memory: five million square roots take 4.7 ms on one core, and 2.5 on 8.
 
+## A language model
+
+A small transformer in Zeus writes [as fast as the same one in C](/docs/model#compared-with-c): 4,685 characters a second against 4,806.
+
 ## How long it takes to compile
 
 The best of 15 runs. The last column is the same program in C, with `clang -O2`.

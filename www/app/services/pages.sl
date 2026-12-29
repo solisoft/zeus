@@ -7,7 +7,8 @@ const DOC_GROUPS = [
     ["getting-started", "Getting started"],
     ["language", "Language"],
     ["memory", "Memory"],
-    ["demos", "Demos"]
+    ["demos", "Demos"],
+    ["model", "A language model"]
   ]},
   {"name": "Connect", "pages": [
     ["soli", "From Soli"],
@@ -36,6 +37,11 @@ const DIVINE_NAMES = {
   "language": ["ΟΡΚΙΟΣ", "Horkios", "who holds you to your oath"],
   "memory": ["ΕΡΚΕΙΟΣ", "Herkeios", "who guards the walled courtyard"],
   "demos": ["ΣΗΜΑΛΕΟΣ", "Semaleos", "who gives signs"],
+  "model": [
+    "ΜΟΙΡΑΓΕΤΗΣ",
+    "Moiragetes",
+    "who leads the Fates, and knows what comes next"
+  ],
   "soli": ["ΟΜΟΓΝΙΟΣ", "Homognios", "who watches over kin"],
   "python": ["ΞΕΝΙΟΣ", "Xenios", "who protects the guest"],
   "browser": ["ΠΑΝΕΛΛΗΝΙΟΣ", "Panhellenios", "of all the Greeks, wherever they are"],
