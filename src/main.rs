@@ -7,12 +7,14 @@ mod diag;
 mod ir;
 mod lexer;
 mod parser;
+mod source;
 mod writes;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use diag::Diag;
+use source::{Edited, Sources};
 
 const USAGE: &str = "zeus — a compiled sibling of Soli for low-level work
 
@@ -31,32 +33,39 @@ Options of run and build:
   --emit-ir    print the LLVM IR and stop
 ";
 
-fn front(src: &str) -> Result<ir::Module, Vec<Diag>> {
-    let prog = lexer::lex(src).and_then(parser::parse).map_err(|d| vec![d])?;
-    check::check(src, &prog)
+fn front(file: &str, edited: &Edited) -> Result<(Sources, Result<ir::Module, Vec<Diag>>), String> {
+    let (src, prog) = source::load(file, edited)?;
+    let module = prog.and_then(|p| check::check(&src, &p));
+    Ok((src, module))
 }
 
-fn report(path: &str, src: &str, diags: &[Diag]) {
+fn report(src: &Sources, diags: &[Diag]) {
     for d in diags {
-        eprintln!("{}", diag::render(path, src, d));
+        eprintln!("{}", diag::render(src, d));
     }
     let n = diags.len();
     eprintln!("{n} error{}", if n == 1 { "" } else { "s" });
 }
 
 /// Applies the safe fixes of one pass, last one first so offsets stay true.
-fn apply(src: &str, diags: &[Diag]) -> (String, usize) {
+fn apply(src: &Sources, diags: &[Diag], edited: &mut Edited) -> usize {
     let mut fixes: Vec<_> = diags.iter().filter_map(|d| d.fix.as_deref()).filter(|f| f.safe).collect();
     fixes.sort_by_key(|f| std::cmp::Reverse(f.span.start));
-    let (mut out, mut limit, mut n) = (src.to_string(), usize::MAX, 0);
+    let (mut limit, mut n, mut last) = (usize::MAX, 0, None);
     for f in fixes {
         if f.span.end <= limit {
-            out.replace_range(f.span.start..f.span.end, &f.replacement);
+            let i = src.file(f.span.start);
+            let file = &src.files[i];
+            let text = edited.entry(file.real.clone()).or_default();
+            if last.replace(i) != Some(i) {
+                *text = src.text[src.range(i)].to_string();
+            }
+            text.replace_range(f.span.start - file.start..f.span.end - file.start, &f.replacement);
             limit = f.span.start;
             n += 1;
         }
     }
-    (out, n)
+    n
 }
 
 fn run() -> Result<ExitCode, String> {
@@ -96,34 +105,33 @@ fn run() -> Result<ExitCode, String> {
         return Err(format!("wrong number of arguments for `zeus {cmd}`\n\n{USAGE}"));
     }
     let path = Path::new(file);
-    let mut src = std::fs::read_to_string(path).map_err(|e| format!("cannot read {file}: {e}"))?;
-    let mut checked = front(&src);
+    let mut edited = Edited::new();
+    let (mut src, mut checked) = front(file, &edited)?;
 
     if cmd == "fix" {
         let mut total = 0;
         while let Err(d) = &checked {
-            let (next, n) = apply(&src, d);
+            let n = apply(&src, d, &mut edited);
             if n == 0 {
                 break;
             }
             total += n;
-            src = next;
-            checked = front(&src);
+            (src, checked) = front(file, &edited)?;
         }
-        if total > 0 {
-            build::write(path, &src)?;
+        for (path, text) in &edited {
+            build::write(path, text)?;
         }
         println!("{total} correction{} applied", if total == 1 { "" } else { "s" });
     }
     if cmd == "check" && json {
         let diags = checked.as_ref().err().map_or(&[][..], |d| d);
-        println!("{}", diag::to_json(file, &src, diags));
+        println!("{}", diag::to_json(&src, diags));
         return Ok(if diags.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE });
     }
     let module = match checked {
         Ok(m) => m,
         Err(d) => {
-            report(file, &src, &d);
+            report(&src, &d);
             return Ok(ExitCode::FAILURE);
         }
     };
@@ -136,7 +144,7 @@ fn run() -> Result<ExitCode, String> {
             println!("{}", text.trim_end());
         }
         "run" | "build" if emit => {
-            print!("{}", codegen::generate(&module, &src, file, &codegen::Options { overflow: !wrap }));
+            print!("{}", codegen::generate(&module, &src, &codegen::Options { overflow: !wrap }));
         }
         "run" => {
             let dir = build::Scratch::new()?;

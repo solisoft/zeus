@@ -18,7 +18,10 @@
 
 #include "runtime.h"
 
-extern const char zs_file[] __attribute__((visibility("hidden")));
+// The files of the program, and how many lines come before each: a line number
+// counts from the first line of the first file. A null name ends the table.
+typedef struct { const char *name; int32_t before; } ZFile;
+extern const ZFile zs_files[] __attribute__((visibility("hidden")));
 
 // ---- failure ---------------------------------------------------------------
 
@@ -27,14 +30,17 @@ _Thread_local char z_error[512];
 _Thread_local ZArena *z_top;
 
 _Noreturn __attribute__((cold)) void zs_fail(int32_t line, int32_t col, const char *msg) {
+  const ZFile *file = zs_files;
+  while (file[1].name && line > file[1].before) file++;
+  line -= file->before;
   if (z_guard) {
-    snprintf(z_error, sizeof z_error, "%s at %s:%d:%d", msg, zs_file, line, col);
+    snprintf(z_error, sizeof z_error, "%s at %s:%d:%d", msg, file->name, line, col);
     // Closed here and not after the jump: they are on the stack we leave.
     while (z_top != z_guard->top) zs_arena_close(z_top);
     longjmp(z_guard->jump, 1);
   }
   fflush(stdout);
-  fprintf(stderr, "error: %s\n  --> %s:%d:%d\n", msg, zs_file, line, col);
+  fprintf(stderr, "error: %s\n  --> %s:%d:%d\n", msg, file->name, line, col);
   exit(1);
 }
 

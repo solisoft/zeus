@@ -123,6 +123,38 @@ three sky
 
 A condition is a `Bool`: write `n != 0` or `xs.length > 0`. The variable of a `for` cannot be assigned. `and`, `or`, `not` and `&&`, `||`, `!` mean the same thing, and stop as soon as the answer is known.
 
+## Several files
+
+```zeus in shapes.zs
+struct Square
+  side: Float
+end
+
+def area(s: Square) -> Float
+  s.side * s.side
+end
+```
+
+With this in `shapes.zs`, a file beside it can use what it declares:
+
+```zeus run
+import "./shapes.zs"
+
+print(area(Square.new(side: 3.0)))
+```
+
+```output
+9
+```
+
+The path starts from the folder of the file that imports. An imported file only declares: functions, structs, constants, and its own imports. Two files may import each other.
+
+- A name means one thing in the whole program: two files cannot both define `area`.
+- A file sees only the files it imports itself, not what those import.
+- A function or a constant whose name starts with `_` is for its own file. Another file can have one with the same name.
+
+A library made with `--lib` has the `export def` functions of all its files.
+
 ## Structs
 
 ```zeus run
@@ -313,6 +345,7 @@ A program that uses only what the two languages share prints the same thing in b
 - The fields of a struct can be assigned.
 - `Array.new(n, value)`, `swap` and `push_copy` exist only in Zeus.
 - A key that is missing from a hash is an error, not `nil`, and `delete` gives no value.
+- A file uses only the names of the files it imports. In Soli every imported name is visible everywhere.
 - A `return` inside `each do … end` is refused. In Soli it leaves only the block.
 - A `Float` divided by zero is `inf`, not an error.
 - A negative index is an error, except for a literal such as `xs[-1]`.
@@ -321,4 +354,4 @@ A program that uses only what the two languages share prints the same thing in b
 
 ## Not in the language yet
 
-Threads, generics, blocks passed to your own functions, modules, explicit vectors, GPU code. The tools lack a formatter and debug information, and the compiler runs on Linux only.
+Threads, generics, blocks passed to your own functions, explicit vectors, GPU code. The tools lack a formatter and debug information, and the compiler runs on Linux only.

@@ -1,5 +1,7 @@
 //! Diagnostics: one structure, rendered for people or as JSON for tools.
 
+use crate::source::Sources;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Span {
     pub start: usize,
@@ -48,44 +50,19 @@ impl Diag {
     }
 }
 
-/// Where each line of a text starts, to find a position without counting again
-/// from the top.
-pub struct Lines<'a> {
-    src: &'a str,
-    starts: Vec<usize>,
-}
-
-impl<'a> Lines<'a> {
-    pub fn new(src: &'a str) -> Self {
-        let starts = std::iter::once(0).chain(src.match_indices('\n').map(|(i, _)| i + 1)).collect();
-        Lines { src, starts }
-    }
-    /// 1-based line and column (in characters) of a byte offset.
-    pub fn at(&self, offset: usize) -> (usize, usize) {
-        let line = self.starts.partition_point(|s| *s <= offset);
-        (line, self.src[self.starts[line - 1]..offset].chars().count() + 1)
-    }
-}
-
-/// 1-based line and column (in characters) of a byte offset.
-pub fn line_col(src: &str, offset: usize) -> (usize, usize) {
-    let before = &src[..offset.min(src.len())];
-    let line_start = before.rfind('\n').map_or(0, |i| i + 1);
-    (before.matches('\n').count() + 1, before[line_start..].chars().count() + 1)
-}
-
-pub fn render(path: &str, src: &str, d: &Diag) -> String {
-    let (line, col) = line_col(src, d.span.start);
-    let text = src.lines().nth(line - 1).unwrap_or("");
+pub fn render(src: &Sources, d: &Diag) -> String {
+    let (file, line, col) = src.at(d.span.start);
+    let text = src.line(file.line + line);
     let gutter = line.to_string();
     let pad = " ".repeat(gutter.len());
     let room = text.chars().count().saturating_sub(col - 1).max(1);
-    let end = d.span.end.min(src.len()).max(d.span.start);
-    let width = src[d.span.start.min(end)..end].chars().count().clamp(1, room);
+    let end = d.span.end.min(src.text.len()).max(d.span.start);
+    let width = src.text[d.span.start.min(end)..end].chars().count().clamp(1, room);
     let mut out = format!(
-        "error[{}]: {}\n{pad}--> {path}:{line}:{col}\n{pad} |\n{gutter} | {text}\n{pad} | {}{}\n",
+        "error[{}]: {}\n{pad}--> {}:{line}:{col}\n{pad} |\n{gutter} | {text}\n{pad} | {}{}\n",
         d.code,
         d.message,
+        file.path,
         " ".repeat(col - 1),
         "^".repeat(width),
     );
@@ -116,19 +93,21 @@ pub fn json_str(s: &str) -> String {
     out
 }
 
-fn json_span(src: &str, s: Span) -> String {
-    let (line, col) = line_col(src, s.start);
-    format!("{{\"start\":{},\"end\":{},\"line\":{line},\"column\":{col}}}", s.start, s.end)
+fn json_span(src: &Sources, s: Span) -> String {
+    let (file, line, col) = src.at(s.start);
+    let (start, end) = (s.start - file.start, s.end - file.start);
+    format!("{{\"start\":{start},\"end\":{end},\"line\":{line},\"column\":{col}}}")
 }
 
-pub fn to_json(path: &str, src: &str, diags: &[Diag]) -> String {
+pub fn to_json(src: &Sources, diags: &[Diag]) -> String {
     let items: Vec<String> = diags
         .iter()
         .map(|d| {
             let mut o = format!(
-                "{{\"code\":{},\"message\":{},\"span\":{}",
+                "{{\"code\":{},\"message\":{},\"file\":{},\"span\":{}",
                 json_str(d.code),
                 json_str(&d.message),
+                json_str(&src.at(d.span.start).0.path),
                 json_span(src, d.span)
             );
             if let Some(h) = &d.help {
@@ -146,5 +125,6 @@ pub fn to_json(path: &str, src: &str, diags: &[Diag]) -> String {
             o
         })
         .collect();
-    format!("{{\"file\":{},\"ok\":{},\"diagnostics\":[{}]}}", json_str(path), diags.is_empty(), items.join(","))
+    let file = json_str(&src.files[0].path);
+    format!("{{\"file\":{file},\"ok\":{},\"diagnostics\":[{}]}}", diags.is_empty(), items.join(","))
 }

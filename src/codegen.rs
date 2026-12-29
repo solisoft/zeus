@@ -4,8 +4,9 @@
 use std::fmt::Write;
 
 use crate::ast::{BinOp, FnKind};
-use crate::diag::{Lines, Span};
+use crate::diag::Span;
 use crate::ir::*;
+use crate::source::Sources;
 
 pub struct Options {
     /// Integer overflow stops the program, as in Soli. Without it, it wraps.
@@ -112,7 +113,7 @@ struct Piece {
 /// The program as LLVM modules, for as many clangs at once. The cut depends on
 /// the program only, so every machine makes the same file. A short program is
 /// one module.
-pub fn units(m: &Module, src: &str, file: &str, opts: &Options) -> Vec<String> {
+pub fn units(m: &Module, src: &Sources, opts: &Options) -> Vec<String> {
     let mut g = Gen::new(m, src, opts);
     let pieces: Vec<Piece> = (0..m.fns.len())
         .map(|id| {
@@ -131,17 +132,17 @@ pub fn units(m: &Module, src: &str, file: &str, opts: &Options) -> Vec<String> {
         cuts.last_mut().expect("never empty").push(id);
     }
     let whole = cuts.len() == 1;
-    cuts.iter().enumerate().map(|(i, ids)| g.unit(&pieces, ids, i == 0, whole, file)).collect()
+    cuts.iter().enumerate().map(|(i, ids)| g.unit(&pieces, ids, i == 0, whole)).collect()
 }
 
 /// The whole program as one module, to read.
-pub fn generate(m: &Module, src: &str, file: &str, opts: &Options) -> String {
+pub fn generate(m: &Module, src: &Sources, opts: &Options) -> String {
     let mut g = Gen::new(m, src, opts);
     let pieces: Vec<Piece> = (0..m.fns.len())
         .map(|id| Piece { code: g.function(id), globals: std::mem::take(&mut g.globals), lines: 0 })
         .collect();
     let all: Vec<usize> = (0..pieces.len()).collect();
-    g.unit(&pieces, &all, true, true, file)
+    g.unit(&pieces, &all, true, true)
 }
 
 fn bytes(s: &str, zero: bool) -> String {
@@ -164,7 +165,7 @@ struct Loop {
 
 struct Gen<'a> {
     m: &'a Module,
-    lines: Lines<'a>,
+    src: &'a Sources,
     opts: &'a Options,
     globals: String,
     strings: usize,
@@ -182,10 +183,10 @@ struct Gen<'a> {
 }
 
 impl<'a> Gen<'a> {
-    fn new(m: &'a Module, src: &'a str, opts: &'a Options) -> Self {
+    fn new(m: &'a Module, src: &'a Sources, opts: &'a Options) -> Self {
         Gen {
             m,
-            lines: Lines::new(src),
+            src,
             opts,
             globals: String::new(),
             strings: 0,
@@ -204,14 +205,23 @@ impl<'a> Gen<'a> {
     /// The functions `ids` as a module. Unless it is the `whole` program, it
     /// also declares what it calls elsewhere, and carries a copy of the small
     /// ones for LLVM to inline.
-    fn unit(&self, pieces: &[Piece], ids: &[usize], first: bool, whole: bool, file: &str) -> String {
+    fn unit(&self, pieces: &[Piece], ids: &[usize], first: bool, whole: bool) -> String {
         let mut out = String::from(HEADER);
         for s in &self.m.structs {
             let fields: Vec<String> = s.fields.iter().map(|(_, t)| self.mem(t)).collect();
             let _ = writeln!(out, "%S.{} = type {{ {} }}", s.name, fields.join(", "));
         }
         if first {
-            let _ = writeln!(out, "@zs_file = hidden constant [{} x i8] {}", file.len() + 1, bytes(file, true));
+            // Where a line number of the program is: see `zs_fail`.
+            let mut table = Vec::new();
+            for (i, f) in self.src.files.iter().enumerate() {
+                let (len, text) = (f.path.len() + 1, bytes(&f.path, true));
+                let _ = writeln!(out, "@zs_file{i} = private unnamed_addr constant [{len} x i8] {text}");
+                table.push(format!("{{ ptr, i32 }} {{ ptr @zs_file{i}, i32 {} }}", f.line));
+            }
+            table.push("{ ptr, i32 } zeroinitializer".into());
+            let (n, table) = (table.len(), table.join(", "));
+            let _ = writeln!(out, "@zs_files = hidden constant [{n} x {{ ptr, i32 }}] [{table}]");
         }
         let mut seen = vec![false; pieces.len()];
         ids.iter().for_each(|&id| seen[id] = true);
@@ -239,8 +249,12 @@ impl<'a> Gen<'a> {
                 next.extend(&f.calls);
             } else {
                 let types: String = f.params.iter().map(|(_, t)| format!(", {}", self.reg(t))).collect();
-                let _ =
-                    writeln!(out, "declare hidden fastcc {} @\"z.{}\"(ptr{types}) nounwind", self.reg(&f.ret), f.name);
+                let _ = writeln!(
+                    out,
+                    "declare hidden fastcc {} @\"z.{}\"(ptr{types}) nounwind",
+                    self.reg(&f.ret),
+                    f.symbol
+                );
             }
         }
         out.push_str("@.true = private unnamed_addr constant [4 x i8] c\"true\"\n");
@@ -317,7 +331,7 @@ impl<'a> Gen<'a> {
         self.done = true;
     }
     fn at(&self, s: Span) -> String {
-        let (l, c) = self.lines.at(s.start);
+        let (l, c) = self.src.place(s.start);
         format!("i32 {l}, i32 {c}")
     }
     /// Go on if `ok`, or call a function that does not come back.
@@ -394,9 +408,9 @@ impl<'a> Gen<'a> {
         }
         let check = std::mem::take(&mut self.body);
         let params: String = types.iter().enumerate().map(|(i, t)| format!(", {t} %a{i}")).collect();
-        let me = format!("@\"z.{}\"(", f.name);
+        let me = format!("@\"z.{}\"(", f.symbol);
         let copies = if loops(&f.body, id) { 0 } else { copies(&body, &me) };
-        let mut names: Vec<String> = (1..=copies).map(|i| format!("@\"z.{}.{i}\"(", f.name)).collect();
+        let mut names: Vec<String> = (1..=copies).map(|i| format!("@\"z.{}.{i}\"(", f.symbol)).collect();
         names.push(me.clone());
         let slots = &self.slots;
         let mut out = format!(
@@ -847,7 +861,7 @@ impl<'a> Gen<'a> {
                     let t = self.reg(&a.ty);
                     list.push(format!("{} {v}", if c { c_reg(&t) } else { t }));
                 }
-                let name = if c { f.name.clone() } else { format!("\"z.{}\"", f.name) };
+                let name = if c { f.name.clone() } else { format!("\"z.{}\"", f.symbol) };
                 let conv = match (c, &f.ret) {
                     (true, Ty::Bool | Ty::Byte) => "zeroext ",
                     (true, _) => "",

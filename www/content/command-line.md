@@ -38,6 +38,7 @@ end
     {
       "code": "E0302",
       "message": "`names` belongs to the caller, and may live longer than this value",
+      "file": "main.zs",
       "span": { "start": 47, "end": 58, "line": 2, "column": 14 },
       "help": "`push_copy` copies the string to where the array lives",
       "fix": {
@@ -50,7 +51,7 @@ end
 }
 ```
 
-`start` and `end` are byte offsets in the file, so a tool can apply `fix` by replacing that range. `help` and `fix` are left out when there is none.
+`start` and `end` are byte offsets in the `file` beside them, which may be [an imported one](/docs/language#several-files), so a tool can apply `fix` by replacing that range. `help` and `fix` are left out when there is none.
 
 ## Fix
 

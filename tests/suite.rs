@@ -5,6 +5,7 @@
 //!   backquotes after the code is the correction to suggest.
 //! - `fail/`: programs that stop while running, with the message on line 1.
 //! - `run/`: programs that only Zeus runs. The `.out` file is the answer.
+//!   What they import is in `parts/`.
 //! - `soli/`: programs that mean the same in Soli and in Zeus. The `.out` file
 //!   is the answer, and Soli is asked too when it is installed.
 
@@ -152,12 +153,20 @@ fn agrees_with_soli() {
     if !soli {
         eprintln!("soli is not installed: compared with the recorded output only");
     }
+    // What the programs import, in Soli's files.
+    let in_soli = |from: &Path, to: &str| {
+        std::fs::write(to, read(from).replace(".zs\"", ".sl\"")).unwrap();
+    };
+    std::fs::create_dir_all(tmp.0.join("parts/deep")).unwrap();
+    for part in ["parts/shapes", "parts/words", "parts/deep/units"] {
+        in_soli(&root(&format!("tests/soli/{part}.zs")), &tmp.file(&format!("{part}.sl")));
+    }
     each("tests/soli", |f| {
         let want = read(root(f).with_extension("out"));
         prints(f, &want)?;
         if soli {
             let copy = tmp.file(&f.replace('/', "_").replace(".zs", ".sl"));
-            std::fs::copy(root(f), &copy).unwrap();
+            in_soli(&root(f), &copy);
             let out = Command::new("soli").arg(&copy).output().unwrap();
             same("soli", &text(&out.stdout), &want)?;
         }
@@ -222,6 +231,46 @@ fn applies_safe_fixes_only() {
     assert!(!out.status.success());
     assert!(text(&out.stderr).contains("did you mean `count`?"));
     assert_eq!(read(&g), src);
+}
+
+/// Messages, corrections, the context of a function and the manifest all name
+/// the right one of several files.
+#[test]
+fn knows_which_file_it_talks_about() {
+    let tmp = Temp::new("files");
+    let main = tmp.file("main.zs");
+    let write = |name: &str, text: &str| std::fs::write(tmp.file(name), text).unwrap();
+    std::fs::create_dir(tmp.file("lib")).unwrap();
+    write(
+        "main.zs",
+        "import \"./lib/a.zs\"\nimport \"./lib/b.zs\"\nlet xs: String[] = []\nfill(xs, 2)\nprint(xs[1], at(3))\n",
+    );
+    write("lib/a.zs", "def fill(xs: String[], n: Int)\n  for i in 0...n\n    xs.push(\"é#{i}\")\n  end\nend\n");
+    write("lib/b.zs", "\nexport def at(i: Int) -> Int\n  [5, 6][i]\nend\n");
+
+    let json = text(&zeus(&["check", &main, "--json"]).stdout);
+    let a = tmp.file("lib/a.zs");
+    assert!(
+        json.contains(&format!("\"file\":\"{a}\",\"span\":{{\"start\":60,\"end\":68,\"line\":3,\"column\":13}}")),
+        "{json}"
+    );
+    let before = read(&main);
+    let fixed = zeus(&["fix", &main]);
+    assert!(fixed.status.success(), "{}", text(&fixed.stderr));
+    assert!(read(&a).contains("    xs.push_copy(\"é#{i}\")\n  end\nend\n"), "{}", read(&a));
+    assert_eq!(read(&main), before);
+
+    let out = zeus(&["run", &main]);
+    let b = tmp.file("lib/b.zs");
+    assert_eq!(text(&out.stderr), format!("error: index 3 is out of bounds (length 2)\n  --> {b}:3:10\n"));
+    assert!(text(&zeus(&["context", &main, "at"]).stdout).starts_with(&format!("# in {b}\n")));
+
+    // A library has the exported functions of every file.
+    let out = zeus(&["build", &main, "--lib", "-o", &tmp.lib("main")]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let manifest = read(tmp.file("main.json"));
+    assert!(manifest.contains("\"sources\": [\"main.zs\", \"lib/a.zs\", \"lib/b.zs\"]"), "{manifest}");
+    assert!(manifest.contains("\"symbol\":\"main_at\""), "{manifest}");
 }
 
 #[test]
@@ -364,6 +413,7 @@ fn agrees_with_the_documentation() {
                     assert!(out.status.success(), "{at}\n{}", text(&out.stderr));
                     last = text(&out.stdout);
                 }
+                ["zeus", "in", file] => std::fs::write(tmp.file(file), &body).unwrap(),
                 ["zeus", kind, json @ ..] => {
                     std::fs::write(&main, &body).unwrap();
                     let cmd = if *kind == "stops" { "run" } else { "check" };
@@ -404,7 +454,8 @@ fn agrees_with_the_documentation() {
         pages += 1;
     }
     assert!(pages >= 11, "{pages} pages");
-    let sources: String = ["lexer", "parser", "check"].iter().map(|f| read(root(&format!("src/{f}.rs")))).collect();
+    let sources: String =
+        ["lexer", "parser", "check", "source"].iter().map(|f| read(root(&format!("src/{f}.rs")))).collect();
     for (i, _) in sources.match_indices("\"E0") {
         let code = &sources[i + 1..i + 6];
         assert!(codes_shown.contains(code), "www/content/errors.md has no example of {code}");

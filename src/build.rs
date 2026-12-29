@@ -10,6 +10,7 @@ use crate::ast::FnKind;
 use crate::codegen;
 use crate::diag::json_str;
 use crate::ir::*;
+use crate::source::Sources;
 use crate::writes;
 
 const RUNTIME: &str = include_str!("runtime.c");
@@ -106,9 +107,8 @@ fn each<T: Sync>(items: &[T], work: impl Fn(&T) -> Result<(), String> + Sync) ->
     })
 }
 
-pub fn compile(m: &Module, src: &str, path: &Path, out: &Path, opts: &Options) -> Result<(), String> {
+pub fn compile(m: &Module, src: &Sources, path: &Path, out: &Path, opts: &Options) -> Result<(), String> {
     let dir = Scratch::new()?;
-    let file = path.display().to_string();
     let name = module_name(path);
     let mut parts: Vec<PathBuf> = Vec::new();
     let mut part = |file: String, text: &str| {
@@ -122,11 +122,11 @@ pub fn compile(m: &Module, src: &str, path: &Path, out: &Path, opts: &Options) -
         part("runtime.c".into(), RUNTIME)?;
     }
     if opts.lib {
-        for (i, text) in wrappers(m, &name).iter().enumerate() {
+        for (i, text) in wrappers(m, src, &name).iter().enumerate() {
             part(format!("library{i}.c"), text)?;
         }
     }
-    for (i, unit) in codegen::units(m, src, &file, &codegen::Options { overflow: opts.overflow }).iter().enumerate() {
+    for (i, unit) in codegen::units(m, src, &codegen::Options { overflow: opts.overflow }).iter().enumerate() {
         part(format!("unit{i}.ll"), unit)?;
     }
     each(&parts, |part| {
@@ -156,7 +156,7 @@ pub fn compile(m: &Module, src: &str, path: &Path, out: &Path, opts: &Options) -
     }
     if opts.lib {
         write(&out.with_file_name(format!("{name}.h")), &header(m, &name))?;
-        write(&out.with_file_name(format!("{name}.json")), &manifest(m, &name))?;
+        write(&out.with_file_name(format!("{name}.json")), &manifest(m, src, &name))?;
     }
     Ok(())
 }
@@ -230,7 +230,7 @@ fn header(m: &Module, name: &str) -> String {
 
 /// The C around a library, in files for as many clangs at once: what every
 /// library has, then its functions.
-fn wrappers(m: &Module, name: &str) -> Vec<String> {
+fn wrappers(m: &Module, src: &Sources, name: &str) -> Vec<String> {
     const HEAD: &str = "#include \"runtime.h\"\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n\
         #define ZS_API __attribute__((visibility(\"default\")))\n";
     const FUNCTIONS: usize = 50;
@@ -289,7 +289,7 @@ fn wrappers(m: &Module, name: &str) -> Vec<String> {
     }
     o.push_str(&format!(
         "\nZS_API const char *zeus_manifest(void) {{\n  return {};\n}}\n",
-        c_string(&manifest(m, name))
+        c_string(&manifest(m, src, name))
     ));
     o.push_str("ZS_API const char *zeus_error(void) { return z_error; }\n");
     o.push_str("ZS_API void zeus_free(void *p) { free(p); }\n");
@@ -348,7 +348,7 @@ pub fn effects_json(e: Effects) -> String {
     format!("[{}]", on.join(","))
 }
 
-fn manifest(m: &Module, name: &str) -> String {
+fn manifest(m: &Module, src: &Sources, name: &str) -> String {
     let fns: Vec<String> = exports(m)
         .iter()
         .map(|(f, w)| {
@@ -371,9 +371,13 @@ fn manifest(m: &Module, name: &str) -> String {
             )
         })
         .collect();
+    // What to look at to know that the library is out of date.
+    let sources: Vec<String> =
+        (0..src.files.len()).map(|i| json_str(src.route(0, i).trim_start_matches("./"))).collect();
     format!(
-        "{{\n  \"module\": {},\n  \"abi\": 1,\n  \"error\": {},\n  \"free\": {},\n  \"functions\": [\n{}\n  ]\n}}\n",
+        "{{\n  \"module\": {},\n  \"sources\": [{}],\n  \"abi\": 1,\n  \"error\": {},\n  \"free\": {},\n  \"functions\": [\n{}\n  ]\n}}\n",
         json_str(name),
+        sources.join(", "),
         json_str(&format!("{name}_error")),
         json_str(&format!("{name}_free")),
         fns.join(",\n")

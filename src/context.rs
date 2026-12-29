@@ -3,6 +3,7 @@
 use crate::build::effects_json;
 use crate::diag::json_str;
 use crate::ir::*;
+use crate::source::Sources;
 
 /// The structs a type is made of, in the order they are met.
 fn collect(m: &Module, t: &Ty, out: &mut Vec<usize>) {
@@ -22,11 +23,13 @@ fn collect(m: &Module, t: &Ty, out: &mut Vec<usize>) {
     }
 }
 
-pub fn context(m: &Module, src: &str, name: &str, json: bool) -> Option<String> {
+pub fn context(m: &Module, src: &Sources, name: &str, json: bool) -> Option<String> {
     let last = m.fns.len() - 1;
-    let i = m.fns[..last].iter().position(|f| f.name == name)?;
-    let f = &m.fns[i];
-    let text = |s: crate::diag::Span| &src[s.start..s.end];
+    // Two files can have a private function of this name: the first file wins.
+    let place = |i: &usize| src.file(m.fns[*i].span.start);
+    let i = (0..last).filter(|&i| m.fns[i].name == name).min_by_key(place)?;
+    let (f, file) = (&m.fns[i], &src.files[place(&i)].path);
+    let text = |s: crate::diag::Span| src.slice(s);
     let mut structs = Vec::new();
     let callees = f.calls.iter().map(|&c| &m.fns[c]);
     for g in std::iter::once(f).chain(callees.clone()) {
@@ -40,8 +43,9 @@ pub fn context(m: &Module, src: &str, name: &str, json: bool) -> Option<String> 
         let list = |v: &[String]| v.iter().map(|s| json_str(s)).collect::<Vec<_>>().join(",");
         let structs: Vec<String> = structs.iter().map(|s| s.to_string()).collect();
         return Some(format!(
-            "{{\"function\":{},\"signature\":{},\"effects\":{},\"source\":{},\"calls\":[{}],\"called_by\":[{}],\"structs\":[{}]}}",
+            "{{\"function\":{},\"file\":{},\"signature\":{},\"effects\":{},\"source\":{},\"calls\":[{}],\"called_by\":[{}],\"structs\":[{}]}}",
             json_str(name),
+            json_str(file),
             json_str(&m.signature(f)),
             effects_json(f.effects),
             json_str(text(f.span)),
@@ -58,6 +62,9 @@ pub fn context(m: &Module, src: &str, name: &str, json: bool) -> Option<String> 
         .collect();
     let or_none = |v: Vec<String>, sep: &str| if v.is_empty() { "nothing".to_string() } else { v.join(sep) };
     let mut o = String::new();
+    if place(&i) > 0 {
+        o.push_str(&format!("# in {file}\n"));
+    }
     o.push_str(&format!("# effects: {}\n", if effects.is_empty() { "none".into() } else { effects.join(", ") }));
     o.push_str(&format!("# called by: {}\n", or_none(callers, ", ")));
     o.push_str(&format!("# calls: {}\n\n", or_none(calls, "\n#        ")));

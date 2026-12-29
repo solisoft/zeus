@@ -15,6 +15,17 @@ pub fn parse(tokens: Vec<Token>) -> Res<Program> {
         match p.peek() {
             Tok::Kw("def" | "export" | "extern") => prog.fns.push(p.function()?),
             Tok::Kw("struct") => prog.structs.push(p.structure()?),
+            Tok::Kw("import") => {
+                p.i += 1;
+                let span = p.span();
+                let Tok::Str(parts) = p.peek() else { return p.unexpected("a path, such as `\"./shapes.zs\"`") };
+                let [StrPart::Lit(path)] = parts.as_slice() else {
+                    return Err(Diag::new("E0101", span, "the path of an import is written in full"));
+                };
+                prog.imports.push((path.clone(), span));
+                p.i += 1;
+                p.end_of_stmt()?;
+            }
             Tok::Kw("const") => {
                 p.i += 1;
                 let (name, name_span) = p.ident("a constant name")?;

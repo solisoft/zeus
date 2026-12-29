@@ -2,7 +2,7 @@
 
 Errors come in two kinds: the ones the compiler reports, which have a code, and the ones that stop a running program.
 
-After a syntax error the compiler stops, because what follows would be noise. It reports all the other errors of a file at once.
+After a syntax error the compiler stops, because what follows would be noise. It reports all the other errors at once, in every file of the program.
 
 ## Syntax
 
@@ -35,6 +35,28 @@ def sign(n: Int) -> Int
   1
 end
 ```
+
+### E0104: a file that cannot be imported
+
+The path starts from the folder of the file that contains the `import`.
+
+```zeus E0104
+import "./nowhere.zs"
+```
+
+### E0105: an imported file that runs something
+
+An imported file declares functions, structs and constants. With this in `greet.zs`:
+
+```zeus in greet.zs
+print("hello")
+```
+
+```zeus E0105
+import "./greet.zs"
+```
+
+Put the statement in a function, and call it from the file that you run.
 
 ## Names and types
 

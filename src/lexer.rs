@@ -30,7 +30,7 @@ pub struct Token {
 
 const KEYWORDS: &[&str] = &[
     "def", "end", "return", "if", "elsif", "else", "unless", "while", "for", "in", "break", "next", "let", "const",
-    "struct", "arena", "export", "extern", "true", "false", "and", "or", "not", "do",
+    "struct", "arena", "import", "export", "extern", "true", "false", "and", "or", "not", "do",
 ];
 
 // Longest first, so that `...` is not read as `..` and `.`.
@@ -39,8 +39,9 @@ const OPS: &[&str] = &[
     ">>", "+", "-", "*", "/", "%", "<", ">", "=", "!", "&", "|", "^", "(", ")", "[", "]", "{", "}", ",", ":", ".",
 ];
 
-pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
-    Lexer { src, b: src.as_bytes(), i: 0, end: src.len(), out: Vec::new(), depth: 0 }.run()
+/// The tokens of a part of a text.
+pub fn lex(src: &str, part: std::ops::Range<usize>) -> Result<Vec<Token>, Diag> {
+    Lexer { src, b: src.as_bytes(), i: part.start, end: part.end, out: Vec::new(), depth: 0 }.run()
 }
 
 struct Lexer<'a> {

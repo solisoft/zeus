@@ -10,6 +10,7 @@ Not released yet: this is what works today on the way to it.
 
 - Hashes: `Hash<String, Int>`, with `get`, `has_key`, `delete`, `keys`, `values` and `each do |key, value|`, written as in Soli. A missing key stops the program with its name. [Hashes](/docs/language#hashes) has the details.
 - `xs.each do |x|` on arrays.
+- Programs of several files, with `import "./shapes.zs"`. [Several files](/docs/language#several-files) says who sees what.
 - `Float32` and `Float32[]`: half the memory of a `Float`, and twice as many numbers computed at once. They cross to C and to Python.
 - `xs.sum` adds an array of numbers, and `a.dot(b)` the products of two. 100,000 products of 4,000 floats take 44 ms instead of 263 with a loop, and 17 ms with `Float32`. Every machine gives the same digits.
 - A function that calls itself without end stops with `too many nested calls` and the line. It used to crash the program, or the server that had loaded the library.

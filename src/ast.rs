@@ -206,6 +206,8 @@ pub struct ConstDecl {
 
 #[derive(Debug, Default)]
 pub struct Program {
+    /// The paths, as they are written.
+    pub imports: Vec<(String, Span)>,
     pub fns: Vec<FnDecl>,
     pub structs: Vec<StructDecl>,
     pub consts: Vec<ConstDecl>,

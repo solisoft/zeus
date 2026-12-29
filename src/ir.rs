@@ -184,6 +184,8 @@ pub struct Var {
 #[derive(Debug, Clone)]
 pub struct Func {
     pub name: String,
+    /// Its name in the IR: two files can have a private function of one name.
+    pub symbol: String,
     pub kind: FnKind,
     pub params: Vec<(String, Ty)>,
     pub ret: Ty,

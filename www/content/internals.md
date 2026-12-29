@@ -4,8 +4,9 @@ The compiler is about 4,300 lines of Rust without dependencies, and a runtime in
 
 | Step | File | Does |
 |---|---|---|
+| Sources | `src/source.rs` | reads the file and what it imports, one after the other in one text |
 | Lexer | `src/lexer.rs` | text to tokens |
-| Parser | `src/parser.rs` | tokens to the tree in `src/ast.rs`; stops at the first error |
+| Parser | `src/parser.rs` | tokens to the tree in `src/ast.rs`; stops at the first error of a file |
 | Checker | `src/check.rs` | names, types and lifetimes; gives the typed tree in `src/ir.rs` |
 | Generator | `src/codegen.rs` | typed tree to LLVM IR, as text |
 | Build | `src/build.rs` | runs `clang -O2` on the IR and links it with `src/runtime.c`; writes the header and the manifest |

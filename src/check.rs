@@ -6,11 +6,12 @@ use std::collections::HashMap;
 use crate::ast::*;
 use crate::diag::{Diag, Span};
 use crate::ir::*;
+use crate::source::Sources;
 
 const BUILTINS: &[&str] = &["print", "len", "swap", "clock", "assert", "panic"];
 const TYPES: &[&str] = &["Int", "Float", "Float32", "Bool", "Byte", "String", "Array", "Hash"];
 
-pub fn check(src: &str, prog: &Program) -> Result<Module, Vec<Diag>> {
+pub fn check(src: &Sources, prog: &Program) -> Result<Module, Vec<Diag>> {
     let mut c = Checker {
         src,
         structs: Vec::new(),
@@ -77,6 +78,8 @@ fn find_recursion(fns: &mut [Func]) {
 
 struct Sig {
     name: String,
+    /// Its name starts with `_`, and C does not know it.
+    private: bool,
     params: Vec<(String, Ty)>,
     ret: Ty,
     name_span: Span,
@@ -89,10 +92,11 @@ enum Place {
 }
 
 struct Checker<'a> {
-    src: &'a str,
+    src: &'a Sources,
     structs: Vec<Struct>,
     sigs: Vec<Sig>,
-    consts: HashMap<String, TExpr>,
+    /// By name: two files can have a private one of the same name.
+    consts: HashMap<String, Vec<(Span, TExpr)>>,
     diags: Vec<Diag>,
     // The function being checked.
     vars: Vec<Var>,
@@ -115,7 +119,7 @@ impl Checker<'_> {
         ty_name(&self.structs, t)
     }
     fn text(&self, s: Span) -> &str {
-        &self.src[s.start..s.end]
+        self.src.slice(s)
     }
     fn bad(&self, span: Span) -> TExpr {
         TExpr { kind: TKind::Error, ty: Ty::Error, reg: Region::NONE, span }
@@ -169,12 +173,47 @@ impl Checker<'_> {
         self.mk(TKind::Var(v), self.vars[v].ty.clone(), self.vars[v].reg, span)
     }
 
+    // ---- names of other files -----------------------------------------------
+
+    /// Can the code at `from` use what is declared at `decl`?
+    fn sees(&self, from: Span, decl: Span, private: bool) -> bool {
+        let (a, b) = (self.src.file(from.start), self.src.file(decl.start));
+        a == b || !private && self.src.files[a].imports.contains(&b)
+    }
+    fn constant(&self, name: &str, from: Span) -> Option<&TExpr> {
+        let private = name.starts_with('_');
+        self.consts.get(name)?.iter().find(|(decl, _)| self.sees(from, *decl, private)).map(|(_, e)| e)
+    }
+    fn struct_named(&self, name: &str, from: Span) -> Option<usize> {
+        self.structs.iter().position(|s| s.name == name && self.sees(from, s.span, false))
+    }
+    /// Reports a name that exists, but not for the file that uses it.
+    fn out_of_sight(&mut self, name: &str, from: Span, decl: Span, private: bool) {
+        let (a, b) = (self.src.file(from.start), self.src.file(decl.start));
+        let file = &self.src.files[b].path;
+        self.err(if private {
+            Diag::new("E0201", from, format!("`{name}` is private to {file}"))
+                .help("a name that starts with `_` is only for the file that declares it")
+        } else {
+            Diag::new("E0201", from, format!("`{name}` is in {file}, which this file does not import"))
+                .help(format!("add `import \"{}\"`", self.src.route(a, b)))
+        });
+    }
+    /// Reports a second declaration of a name.
+    fn twice(&mut self, what: String, at: Span, first: Span) {
+        let (file, line, _) = self.src.at(first.start);
+        let first = format!("the other one is at {}:{line}", file.path);
+        self.err(Diag::new("E0207", at, what).help(first));
+    }
+
     // ---- declarations -------------------------------------------------------
 
     fn declare(&mut self, prog: &Program) {
         for s in &prog.structs {
-            if TYPES.contains(&s.name.as_str()) || self.structs.iter().any(|o| o.name == s.name) {
+            if TYPES.contains(&s.name.as_str()) {
                 self.err(Diag::new("E0207", s.name_span, format!("the type `{}` already exists", s.name)));
+            } else if let Some(first) = self.structs.iter().find(|o| o.name == s.name).map(|o| o.span) {
+                self.twice(format!("the type `{}` already exists", s.name), s.name_span, first);
             } else if !s.name.starts_with(|c: char| c.is_ascii_uppercase()) {
                 self.err(Diag::new("E0207", s.name_span, "a struct name starts with a capital letter"));
             }
@@ -204,8 +243,15 @@ impl Checker<'_> {
             match fold(&e) {
                 Some(kind) => {
                     let e = TExpr { kind, ..e };
-                    if self.consts.insert(c.name.clone(), e).is_some() {
-                        self.err(Diag::new("E0207", c.name_span, format!("`{}` is declared twice", c.name)));
+                    let same = self.consts.entry(c.name.clone()).or_default();
+                    let here = self.src.file(c.name_span.start);
+                    let first = same
+                        .iter()
+                        .map(|(s, _)| *s)
+                        .find(|s| !c.name.starts_with('_') || self.src.file(s.start) == here);
+                    same.push((c.name_span, e));
+                    if let Some(first) = first {
+                        self.twice(format!("`{}` is declared twice", c.name), c.name_span, first);
                     }
                 }
                 None if e.ty == Ty::Error => {}
@@ -218,10 +264,14 @@ impl Checker<'_> {
         for f in &prog.fns {
             let params: Vec<_> = f.params.iter().map(|p| (p.name.clone(), self.ty(&p.ty))).collect();
             let ret = f.ret.as_ref().map_or(Ty::Void, |t| self.ty(t));
+            let private = f.name.starts_with('_') && f.kind == FnKind::Normal;
+            let here = self.src.file(f.name_span.start);
+            let clash =
+                |s: &&Sig| s.name == f.name && !(private && s.private && self.src.file(s.name_span.start) != here);
             if BUILTINS.contains(&f.name.as_str()) {
                 self.err(Diag::new("E0207", f.name_span, format!("`{}` is built in", f.name)));
-            } else if self.sigs.iter().any(|s| s.name == f.name) {
-                self.err(Diag::new("E0207", f.name_span, format!("`{}` is defined twice", f.name)));
+            } else if let Some(first) = self.sigs.iter().find(clash).map(|s| s.name_span) {
+                self.twice(format!("`{}` is defined twice", f.name), f.name_span, first);
             }
             if f.kind == FnKind::Export && matches!(f.name.as_str(), "error" | "free") {
                 self.err(Diag::new("E0207", f.name_span, format!("every library already exports `{}`", f.name)));
@@ -229,7 +279,7 @@ impl Checker<'_> {
             if f.kind != FnKind::Normal {
                 self.c_types(f, &params, &ret);
             }
-            self.sigs.push(Sig { name: f.name.clone(), params, ret, name_span: f.name_span });
+            self.sigs.push(Sig { name: f.name.clone(), private, params, ret, name_span: f.name_span });
         }
     }
 
@@ -284,17 +334,23 @@ impl Checker<'_> {
                     Ty::Error
                 }
                 _ => {
-                    if let Some(i) = self.structs.iter().position(|s| s.name == *n) {
+                    if let Some(i) = self.struct_named(n, *span) {
                         return Ty::Struct(i);
                     }
-                    let names =
-                        TYPES[..6].iter().map(|s| s.to_string()).chain(self.structs.iter().map(|s| s.name.clone()));
-                    let near = nearest(n, names);
-                    self.unknown("E0201", *span, format!("there is no type `{n}`"), near);
+                    self.no_type(n, &TYPES[..6], *span);
                     Ty::Error
                 }
             },
         }
+    }
+
+    fn no_type(&mut self, name: &str, others: &[&str], span: Span) {
+        if let Some(s) = self.structs.iter().find(|s| s.name == name) {
+            return self.out_of_sight(name, span, s.span, false);
+        }
+        let seen = self.structs.iter().filter(|s| self.sees(span, s.span, false)).map(|s| s.name.clone());
+        let near = nearest(name, others.iter().map(|s| s.to_string()).chain(seen));
+        self.unknown("E0201", span, format!("there is no type `{name}`"), near);
     }
 
     fn key_type(&mut self, t: &Ty, span: Span) {
@@ -366,8 +422,11 @@ impl Checker<'_> {
     ) -> Func {
         self.calls.sort_unstable();
         self.calls.dedup();
+        let file = self.src.file(span.start);
+        let private = name.starts_with('_') && kind == FnKind::Normal && file > 0;
         Func {
             name: name.to_string(),
+            symbol: if private { format!("{file}.{name}") } else { name.to_string() },
             kind,
             params,
             ret,
@@ -586,7 +645,7 @@ impl Checker<'_> {
     fn assign(&mut self, target: &Expr, op: Option<BinOp>, value: &Expr, out: &mut Vec<TStmt>) {
         if let ExprKind::Name(n) = &target.kind
             && self.lookup(n).is_none()
-            && !self.consts.contains_key(n)
+            && self.constant(n, target.span).is_none()
         {
             if op.is_some() {
                 self.undefined(n, target.span);
@@ -659,7 +718,7 @@ impl Checker<'_> {
         match &e.kind {
             ExprKind::Name(n) => {
                 let Some(v) = self.lookup(n) else {
-                    if self.consts.contains_key(n) {
+                    if self.constant(n, e.span).is_some() {
                         self.err(Diag::new("E0207", e.span, format!("`{n}` is a constant")));
                     } else {
                         self.undefined(n, e.span);
@@ -868,9 +927,12 @@ impl Checker<'_> {
     }
 
     fn undefined(&mut self, n: &str, span: Span) {
-        let names = self.scopes.iter().flat_map(|s| s.keys().cloned()).chain(self.consts.keys().cloned());
-        let near = nearest(n, names);
-        if near.is_none() && self.sigs.iter().any(|s| s.name == n) {
+        if let Some((decl, _)) = self.consts.get(n).and_then(|c| c.first()) {
+            return self.out_of_sight(n, span, *decl, n.starts_with('_'));
+        }
+        let consts = self.consts.keys().filter(|c| self.constant(c, span).is_some()).cloned();
+        let near = nearest(n, self.scopes.iter().flat_map(|s| s.keys().cloned()).chain(consts));
+        if near.is_none() && self.sigs.iter().any(|s| s.name == n && self.sees(span, s.name_span, s.private)) {
             self.err(Diag::new("E0201", span, format!("`{n}` is a function")).help(format!("call it: `{n}(…)`")));
             return;
         }
@@ -923,7 +985,7 @@ impl Checker<'_> {
                 if let Some(v) = self.lookup(n) {
                     return self.read(v, span);
                 }
-                if let Some(c) = self.consts.get(n) {
+                if let Some(c) = self.constant(n, span) {
                     return TExpr { span, ..c.clone() };
                 }
                 self.undefined(n, span);
@@ -1137,13 +1199,18 @@ impl Checker<'_> {
         if BUILTINS.contains(&name) {
             return self.builtin_call(name, args, span);
         }
-        let Some(f) = self.sigs.iter().position(|s| s.name == name) else {
+        let seen = |s: &Sig| self.sees(name_span, s.name_span, s.private);
+        let Some(f) = self.sigs.iter().position(|s| s.name == name && seen(s)) else {
+            let decl = self.sigs.iter().find(|s| s.name == name).map(|s| (s.name_span, s.private));
+            let names = self.sigs.iter().filter(|s| seen(s)).map(|s| s.name.clone());
+            let near = nearest(name, names.chain(BUILTINS.iter().map(|s| s.to_string())));
             for a in args {
                 self.expr(a, None);
             }
-            let names = self.sigs.iter().map(|s| s.name.clone()).chain(BUILTINS.iter().map(|s| s.to_string()));
-            let near = nearest(name, names);
-            self.unknown("E0201", name_span, format!("there is no function `{name}`"), near);
+            match decl {
+                Some((decl, private)) => self.out_of_sight(name, name_span, decl, private),
+                None => self.unknown("E0201", name_span, format!("there is no function `{name}`"), near),
+            }
             return self.bad(span);
         };
         let (params, ret) = (self.sigs[f].params.clone(), self.sigs[f].ret.clone());
@@ -1251,7 +1318,7 @@ impl Checker<'_> {
     ) -> TExpr {
         if let ExprKind::Name(n) = &recv.kind {
             let is_type = n.starts_with(|c: char| c.is_ascii_uppercase());
-            if is_type && self.lookup(n).is_none() && !self.consts.contains_key(n) {
+            if is_type && self.lookup(n).is_none() && self.constant(n, recv.span).is_none() {
                 return self.construct((n, recv.span), (name, name_span), args, hint, span);
             }
         }
@@ -1392,10 +1459,9 @@ impl Checker<'_> {
             self.err(Diag::new("E0204", method_span, "a hash is made with braces").help(help));
             return self.bad(span);
         }
-        let known = ty == "Array" || self.structs.iter().any(|s| s.name == ty);
-        if !known {
-            let names: Vec<String> = self.structs.iter().map(|s| s.name.clone()).chain(["Array".to_string()]).collect();
-            self.unknown("E0201", ty_span, format!("there is no type `{ty}`"), nearest(ty, names.into_iter()));
+        let known = self.struct_named(ty, ty_span);
+        if known.is_none() && ty != "Array" {
+            self.no_type(ty, &["Array"], ty_span);
             return self.bad(span);
         }
         if method != "new" {
@@ -1429,7 +1495,7 @@ impl Checker<'_> {
             let (t, reg) = (Ty::Array(Box::new(v.ty.clone())), self.fresh().join(v.reg));
             return self.mk(TKind::ArrayFill(Box::new(n), Box::new(v)), t, reg, span);
         }
-        let s = self.structs.iter().position(|s| s.name == ty).unwrap_or(0);
+        let s = known.unwrap_or(0);
         let fields = self.fields(s, args, false, span);
         let reg = fields.iter().fold(Region::NONE, |r, (_, e)| r.join(e.reg));
         self.mk(TKind::Struct(fields), Ty::Struct(s), reg, span)
