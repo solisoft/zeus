@@ -36,5 +36,4 @@ n = Pair.new(first: 1, frist: 2)  #! E0204 `first`
 o = Stack  #! E0201
 p = Stack.new([1]).item  #! E0204 `items`
 q = Pair.new(1, 2).third  #! E0204
-print(Stack.new([1]))  #! E0202
-r = Stack.new([1]) == Stack.new([1])  #! E0202
+r = Stack.new([1]) == Stack.new(["a"])  #! E0202

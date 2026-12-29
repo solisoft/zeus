@@ -5,9 +5,9 @@
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
-use crate::ast::Program;
+use crate::ast::{FnDecl, Program};
 use crate::diag::{Diag, Span};
-use crate::{lexer, parser};
+use crate::{lexer, parser, tests};
 
 pub struct File {
     /// As messages show it.
@@ -18,7 +18,11 @@ pub struct File {
     pub start: usize,
     pub line: usize,
     pub imports: Vec<usize>,
+    /// It is `prelude.zs`, which comes with the compiler.
+    pub own: bool,
 }
+
+const PRELUDE: &str = include_str!("prelude.zs");
 
 #[derive(Default)]
 pub struct Sources {
@@ -39,10 +43,11 @@ pub fn load(root: &str, edited: &Edited) -> Result<(Sources, Result<Program, Vec
     s.open(root.to_string(), Path::new(root), edited).map_err(|e| format!("cannot read {root}: {e}"))?;
     let (mut parsed, mut diags) = (Vec::new(), Vec::new());
     while parsed.len() < s.files.len() {
-        let prog = lexer::lex(&s.text, s.range(parsed.len())).and_then(parser::parse).unwrap_or_else(|d| {
+        let mut prog = lexer::lex(&s.text, s.range(parsed.len())).and_then(parser::parse).unwrap_or_else(|d| {
             diags.push(d);
             Program::default()
         });
+        tests::take(&mut prog, &mut diags);
         let here = parsed.len();
         for (name, span) in &prog.imports {
             let folder = |p: &Path| p.parent().map_or_else(PathBuf::new, Path::to_path_buf);
@@ -61,6 +66,10 @@ pub fn load(root: &str, edited: &Edited) -> Result<(Sources, Result<Program, Vec
                     .help("move it to a function, or to the file that you run"),
             );
         }
+        if here > 0 {
+            // They are run with their own file.
+            prog.tests.clear();
+        }
         parsed.push(prog);
     }
     if !diags.is_empty() {
@@ -70,6 +79,9 @@ pub fn load(root: &str, edited: &Edited) -> Result<(Sources, Result<Program, Vec
     let mut all = Program::default();
     let mut parsed: Vec<Option<Program>> = parsed.into_iter().map(Some).collect();
     s.gather(0, &mut parsed, &mut all);
+    let file = s.add("zeus".into(), PathBuf::new(), PRELUDE, true);
+    let own = lexer::lex(&s.text, s.range(file)).and_then(parser::parse).map_err(|d| d.message)?;
+    all.fns.extend(own.fns.into_iter().map(|f| FnDecl { name: format!("({})", f.name), ..f }));
     Ok((s, Ok(all)))
 }
 
@@ -106,13 +118,17 @@ impl Sources {
             Some(t) => t.clone(),
             None => std::fs::read_to_string(&real)?,
         };
+        Ok(self.add(path, real, &text, false))
+    }
+
+    fn add(&mut self, path: String, real: PathBuf, text: &str, own: bool) -> usize {
         let start = self.text.len();
-        self.files.push(File { path, real, start, line: self.lines.len(), imports: Vec::new() });
+        self.files.push(File { path, real, start, line: self.lines.len(), imports: Vec::new(), own });
         self.lines.push(start);
         self.lines.extend(text.match_indices('\n').map(|(i, _)| start + i + 1));
-        self.text.push_str(&text);
+        self.text.push_str(text);
         self.text.push('\n');
-        Ok(self.files.len() - 1)
+        self.files.len() - 1
     }
 
     fn gather(&self, i: usize, parsed: &mut [Option<Program>], all: &mut Program) {
@@ -124,6 +140,7 @@ impl Sources {
         all.structs.extend(prog.structs);
         all.consts.extend(prog.consts);
         all.main.extend(prog.main);
+        all.tests.extend(prog.tests);
     }
 
     /// Where the text of a file is, without the line break added after it.

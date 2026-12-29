@@ -11,7 +11,7 @@ mod lexer;
 mod natives;
 mod parser;
 mod source;
-
+mod tests;
 mod wasm;
 mod writes;
 
@@ -29,6 +29,8 @@ const USAGE: &str = "zeus — a compiled sibling of Soli for low-level work
                                    header and a JSON manifest beside it
   zeus build FILE.zs --wasm        compile to WebAssembly, with a JavaScript
                                    module beside it that loads it
+  zeus test [PATH...]              run the tests of these files and folders,
+                                   or of all that is in this one
   zeus check FILE.zs [--json]      report errors, without compiling
   zeus fix FILE.zs                 apply the corrections that are safe
   zeus fmt FILE.zs... [--check]    put spaces, indentation and empty lines in
@@ -36,7 +38,12 @@ const USAGE: &str = "zeus — a compiled sibling of Soli for low-level work
   zeus context FILE.zs NAME [--json]
                                    what is needed to change one function
 
-Options of run and build:
+Options of test:
+  --filter TEXT   only the tests whose name has this text
+  --jobs N        how many run at the same time (one for each core)
+  --json          what happened, for a tool
+
+Options of run, build and test:
   --wrap       integer overflow wraps instead of stopping the program
   --native     use every instruction of this processor (not portable)
   -g           keep the lines and the variables for a debugger or a profiler
@@ -44,8 +51,12 @@ Options of run and build:
   --emit-ir    print the LLVM IR and stop
 ";
 
-fn front(file: &str, edited: &Edited) -> Result<(Sources, Result<ir::Module, Vec<Diag>>), String> {
-    let (src, prog) = source::load(file, edited)?;
+/// Reads and checks a program, and its tests if they are wanted.
+fn front(file: &str, edited: &Edited, tested: bool) -> Result<(Sources, Result<ir::Module, Vec<Diag>>), String> {
+    let (src, mut prog) = source::load(file, edited)?;
+    if let (true, Ok(p)) = (tested, &mut prog) {
+        tests::keep(p);
+    }
     let module = prog.and_then(|p| check::check(&src, &p));
     Ok((src, module))
 }
@@ -134,18 +145,29 @@ fn run() -> Result<ExitCode, String> {
     let (lib, emit, debug, wasm) = (flag("--lib"), flag("--emit-ir"), flag("-g"), flag("--wasm"));
     let fast = !flag("-O0");
     let only_check = flag("--check");
-    let mut out = None;
-    if let Some(i) = args.iter().position(|a| a == "-o") {
+    let mut option = |name: &str, what: &str| {
+        let Some(i) = args.iter().position(|a| a == name) else { return Ok(None) };
         if i + 1 >= args.len() {
-            return Err("`-o` needs a file name".into());
+            return Err(format!("`{name}` needs {what}"));
         }
-        out = Some(PathBuf::from(args.remove(i + 1)));
+        let value = args.remove(i + 1);
         args.remove(i);
-    }
+        Ok(Some(value))
+    };
+    let out = option("-o", "a file name")?.map(PathBuf::from);
+    let filter = option("--filter", "a text")?;
+    let jobs = option("--jobs", "a number")?;
     if let Some(a) = args.iter().find(|a| a.starts_with('-') && !matches!(a.as_str(), "--help" | "-h" | "--version")) {
         return Err(format!("unknown option `{a}`\n\n{USAGE}"));
     }
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let tests = args.first() == Some(&"test");
+    if !tests && (filter.is_some() || jobs.is_some()) {
+        return Err("`--filter` and `--jobs` are options of `zeus test`".into());
+    }
+    if tests && (lib || wasm || emit || only_check || out.is_some()) {
+        return Err(format!("`zeus test` does not have this option\n\n{USAGE}"));
+    }
     let (cmd, file, rest) = match args.as_slice() {
         ["--version"] => {
             println!("zeus {}", env!("CARGO_PKG_VERSION"));
@@ -156,6 +178,17 @@ fn run() -> Result<ExitCode, String> {
             return Ok(ExitCode::SUCCESS);
         }
         ["fmt", files @ ..] if !files.is_empty() => return fmt(files, only_check),
+        ["test", paths @ ..] => {
+            let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+            let jobs = match jobs {
+                Some(n) => n.parse().ok().filter(|n| *n > 0).ok_or("`--jobs` needs a number from 1")?,
+                None => cores,
+            };
+            let paths = if paths.is_empty() { &["."][..] } else { paths };
+            let opts = build::Options { overflow: !wrap, native, lib: false, debug, fast };
+            let passed = tests::run(&tests::Wanted { paths, filter, jobs, json }, &opts)?;
+            return Ok(if passed { ExitCode::SUCCESS } else { ExitCode::FAILURE });
+        }
         [cmd @ ("run" | "build" | "check" | "fix" | "context"), file, rest @ ..] => (*cmd, *file, rest),
         [cmd @ ("run" | "build" | "check" | "fix" | "fmt" | "context")] => {
             return Err(format!("`zeus {cmd}` needs a file"));
@@ -170,7 +203,8 @@ fn run() -> Result<ExitCode, String> {
     }
     let path = Path::new(file);
     let mut edited = Edited::new();
-    let (mut src, mut checked) = front(file, &edited)?;
+    let tested = matches!(cmd, "check" | "fix" | "context");
+    let (mut src, mut checked) = front(file, &edited, tested)?;
 
     if cmd == "fix" {
         let mut total = 0;
@@ -180,7 +214,7 @@ fn run() -> Result<ExitCode, String> {
                 break;
             }
             total += n;
-            (src, checked) = front(file, &edited)?;
+            (src, checked) = front(file, &edited, tested)?;
         }
         for (path, text) in &edited {
             build::write(path, text)?;

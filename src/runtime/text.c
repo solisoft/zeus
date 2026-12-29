@@ -105,6 +105,28 @@ void zs_str_between(ZStr *out, const ZStr *s, int64_t from, int64_t to) {
   zs_str_from(&rest, s, from);
   *out = part(&rest, 0, char_place(&rest, to - from));
 }
+void zs_str_quote(ZStr *out, ZArena *a, const ZStr *s) {
+  static const char digits[] = "0123456789abcdef";
+  char *p = zs_alloc(a, s->len * 6 + 2), *w = p;
+  *w++ = '"';
+  for (int64_t i = 0; i < s->len; i++) {
+    uint8_t c = (uint8_t)s->ptr[i];
+    char named = c == '\n' ? 'n' : c == '\t' ? 't' : c == '\r' ? 'r' : c == 0 ? '0' : c == '"' || c == '\\' ? (char)c : 0;
+    if (c == '#' && i + 1 < s->len && s->ptr[i + 1] == '{') named = '#';
+    if (named) {
+      *w++ = '\\', *w++ = named;
+    } else if (c < 32 || c == 127) {
+      memcpy(w, "\\u{", 3);
+      w += 3;
+      if (c > 15) *w++ = digits[c >> 4];
+      *w++ = digits[c & 15], *w++ = '}';
+    } else {
+      *w++ = (char)c;
+    }
+  }
+  *w++ = '"';
+  *out = (ZStr){p, w - p};
+}
 void zs_str_reverse(ZStr *out, ZArena *a, const ZStr *s) {
   char *p = zs_alloc(a, s->len), *w = p;
   for (int64_t end = s->len, at; end > 0; end = at) {
@@ -785,6 +807,9 @@ static int item_text(char *b, const ZArray *x, int64_t i, int kind, const char *
     case FLOATS: return *p = b, fmt_float(b, ((const double *)x->data)[i], 0);
     default: return *p = b, fmt_float(b, ((const float *)x->data)[i], 1);
   }
+}
+_Bool zs_array_same(const ZArray *a, const ZArray *b, int64_t size) {
+  return a->len == b->len && (a->len == 0 || memcmp(a->data, b->data, (size_t)(a->len * size)) == 0);
 }
 void zs_array_text(ZStr *out, ZArena *a, const ZArray *x, const ZStr *by, int64_t kind) {
   const ZStr nothing = {"", 0};

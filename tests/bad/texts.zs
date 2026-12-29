@@ -12,7 +12,7 @@ let size: Float = name  #! E0202 `float(name)`
 xs = [3, 1]
 rows = [xs]
 print(xs.min + 1)  #! E0215
-print(rows.max == nil, rows.join(","), rows.includes?(xs), rows.count(xs))  #! E0202 E0202 E0202 E0202
+print(rows.max == nil, rows.join(1), rows.includes?(1), rows.count("a"))  #! E0202 E0202 E0202 E0202
 print(xs.includes?("a"), xs.join(1), xs.take("a").length)  #! E0202 E0202 E0202
 print((xs + ["a"]).length, xs.first(1, 2), xs.slice.length)  #! E0202 E0203 E0203
 print([1, 2].max(3), [[1], [2]].min, xs.size)  #! E0203 E0202 E0204 `length`

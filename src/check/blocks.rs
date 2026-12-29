@@ -25,6 +25,8 @@ pub enum Give {
     Caller { ret: Option<Ty>, level: usize, reg: Region },
     /// The value of an `if` or of a `match`, which nothing changes after.
     Choice { var: Option<usize>, want: Option<Ty> },
+    /// Nothing wants it.
+    Nobody,
 }
 
 type Lines<'e> = (Vec<(String, Span)>, std::borrow::Cow<'e, [Stmt]>);
@@ -140,12 +142,18 @@ impl Checker<'_> {
         let Some(mut to) = self.give.take() else { return };
         let level = match &to {
             Give::Var { level, .. } | Give::Caller { level, .. } => *level,
-            Give::Choice { .. } => self.level,
+            Give::Choice { .. } | Give::Nobody => self.level,
         };
         let want = match &to {
             Give::Var { var: Some(v), .. } | Give::Choice { var: Some(v), .. } => Some(self.vars[*v].ty.clone()),
             Give::Var { want, .. } | Give::Choice { want, .. } => want.clone(),
             Give::Caller { ret, .. } => ret.clone(),
+            Give::Nobody => {
+                let value = self.expr(e, None);
+                out.push(TStmt::Expr(value));
+                self.give = Some(to);
+                return;
+            }
         };
         // A block inside this expression has its own.
         let value = match &want {
@@ -169,6 +177,7 @@ impl Checker<'_> {
                 *reg = reg.join(value.reg);
                 TStmt::Return(Some(value))
             }
+            Give::Nobody => TStmt::Expr(value),
         });
         self.give = Some(to);
     }

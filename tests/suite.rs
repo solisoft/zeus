@@ -10,6 +10,8 @@
 //! - `system/`: programs that use files, the input and the arguments.
 //! - `soli/`: programs that mean the same in Soli and in Zeus. The `.out` file
 //!   is the answer, and Soli is asked too when it is installed.
+//! - `units/`: files of tests for `zeus test`. Those of `passes.zs` pass in Soli
+//!   too, and `more/fails.out` is what the command says of the others.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -218,6 +220,55 @@ fn uses_the_system() {
     let out = in_folder(&mut Command::new(&exe), &tmp.0.join("alone"), "a\n\nb\nc\nd\n");
     assert_eq!(text(&out.stdout) + &text(&out.stderr), read(root("tests/system/only.out")));
     assert_eq!(out.status.code(), Some(7));
+}
+
+#[test]
+fn runs_tests() {
+    let with = |args: &[&str]| {
+        let out = zeus(&[&["test"], args].concat());
+        assert_eq!(text(&out.stderr), "", "{args:?}");
+        // The last line says how long it took.
+        let said = text(&out.stdout);
+        let said = said.trim_end().rsplit_once(", in ").map_or(said.clone(), |(before, _)| before.to_string());
+        (said + "\n", out.status.success())
+    };
+    let want = read(root("tests/units/more/fails.out"));
+    for extra in [&[][..], &["-O0"], &["-g"], &["--jobs", "1"]] {
+        let (said, passed) = with(&[&["tests/units"], extra].concat());
+        same("zeus test", &said, &want).unwrap_or_else(|e| panic!("{extra:?}: {e}"));
+        assert!(!passed);
+    }
+    let (said, passed) = with(&["tests/units/passes.zs", "--filter", "half"]);
+    assert_eq!((said.as_str(), passed), ("ok   tests/units/passes.zs (3 tests)\n3 tests\n", true));
+    let (said, passed) = with(&["tests/units", "--filter", "nothing like this"]);
+    assert_eq!((said.as_str(), passed), ("no test found\n", false));
+
+    let out = zeus(&["test", "tests/units/more", "--json", "--filter", "eq"]);
+    let said = text(&out.stdout);
+    let place = r#""file":"tests/units/more/fails.zs","line":24,"column":3"#;
+    let error = format!(r#""output":"before\n","error":{{"message":"expected 4, got 3",{place}}}"#);
+    assert!(said.contains(&error) && said.starts_with(r#"{"ok":false,"files":[{"file":"#), "{said}");
+    let out = zeus(&["test", "tests/bad/tests.zs", "--json"]);
+    assert!(text(&out.stdout).contains(r#""check":{"file":"tests/bad/tests.zs","ok":false,"diagnostics":["#));
+
+    // A program runs without its tests, and even without checking them.
+    let out = zeus(&["run", "tests/units/more/fails.zs"]);
+    assert_eq!(text(&out.stdout), "a program does not run with its tests\n");
+    let out = zeus(&["context", "tests/units/passes.zs", "add"]);
+    assert!(
+        text(&out.stdout).contains("# called by: test \"numbers and values adds two numbers\""),
+        "{}",
+        text(&out.stdout)
+    );
+
+    if Command::new("soli").arg("--version").output().is_ok() {
+        let tmp = Temp::new("units");
+        std::fs::copy(root("tests/units/passes.zs"), tmp.file("passes_spec.sl")).unwrap();
+        std::fs::write(tmp.file(".env.test"), "").unwrap();
+        let args = ["test", "--no-coverage", "--strict", "passes_spec.sl"];
+        let out = Command::new("soli").current_dir(&tmp.0).args(args).output().unwrap();
+        assert!(out.status.success(), "{}{}", text(&out.stdout), text(&out.stderr));
+    }
 }
 
 #[test]
@@ -688,6 +739,15 @@ fn agrees_with_the_documentation() {
                         let out = run(&["build", file, "--wasm"]);
                         assert_eq!(text(&out.stderr), "", "{at}");
                     }
+                }
+                ["zeus", "test", file] => {
+                    std::fs::write(tmp.file(file), &body).unwrap();
+                    let out = run(&["fmt", file]);
+                    assert_eq!(text(&out.stdout) + &text(&out.stderr), "", "{at}\nshould be\n{}", read(tmp.file(file)));
+                    last = text(&run(&["test", file]).stdout);
+                    // Nobody knows the time it will take.
+                    let end = last.rfind(", in ").unwrap_or_else(|| panic!("{at}\n{last}"));
+                    last.replace_range(end.., ", in 60 ms\n");
                 }
                 ["zeus", kind, json @ ..] => {
                     std::fs::write(&main, &body).unwrap();

@@ -19,7 +19,7 @@ let none: Hash = {}  #! E0201
 h[1] = 2  #! E0202
 h["a"] = "b"  #! E0202
 print(h.has("a"))  #! E0204
-print(h == h, h)  #! E0202 E0202
+print(h == h, h < h)  #! E0202
 i = Hash.new  #! E0204
 
 def first(h: Hash<String, Int>) -> Int

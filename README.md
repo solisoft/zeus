@@ -40,6 +40,7 @@ zeus build examples/tour.zs       # an executable
 zeus build examples/stats.zs --lib    # libstats.so (.dylib on macOS), stats.h, stats.json
 zeus build examples/pixels.zs --wasm  # pixels.wasm, and pixels.js that loads it
 zeus check file.zs --json         # errors, for a tool to read
+zeus test                         # the tests of every file from here on
 zeus fix file.zs                  # apply the corrections that are safe
 zeus fmt file.zs                  # one layout for every program
 zeus context file.zs name         # what is needed to change one function

@@ -234,7 +234,7 @@ impl<'a> Checker<'a> {
 
     /// The function `f` for these types. `None` when one of them is not known,
     /// because of an error or because the caller is generic itself.
-    fn version(&mut self, f: usize, decl: &FnDecl, types: &Types, call: Span) -> Option<usize> {
+    pub fn version(&mut self, f: usize, decl: &FnDecl, types: &Types, call: Span) -> Option<usize> {
         let types: Vec<Ty> =
             types.iter().map(|(_, t)| t.clone().filter(|t| !self.unknown_type(t))).collect::<Option<_>>()?;
         let first = self.sigs.len() - self.versions.len();

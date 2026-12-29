@@ -305,7 +305,10 @@ impl<'a> Gen<'a> {
         if first {
             // Where a line number of the program is: see `zs_fail`.
             let mut table = Vec::new();
-            for (i, f) in self.src.files.iter().enumerate() {
+            // The functions that come with the compiler are not in every program.
+            let own = |f: &Func| !f.generic && self.src.files[self.src.file(f.span.start)].own;
+            let used = self.m.fns.iter().any(own);
+            for (i, f) in self.src.files.iter().enumerate().filter(|(_, f)| used || !f.own) {
                 let (len, text) = (f.path.len() + 1, bytes(&f.path, true));
                 let _ = writeln!(out, "@zs_file{i} = private unnamed_addr constant [{len} x i8] {text}");
                 table.push(format!("{{ ptr, i32 }} {{ ptr @zs_file{i}, i32 {} }}", f.line));

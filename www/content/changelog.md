@@ -12,9 +12,17 @@ Not released yet.
 - The functions of texts, with the names and the answers of Soli: `split`, `lines`, `chars`, `substring`, `trim`, `index_of`, `count`, `includes?`, `starts_with?`, `ends_with?`, `replace`, `upcase`, `downcase`, `capitalize`, `lpad`, `rpad`, `reverse`, `to_i`, `to_f`, `ord` and others, `text * 3`, and `for c in text`. [Strings](/docs/language#cutting-and-searching) has them all.
 - `int(text)` and `float(text)` read a number or fail.
 - `struct Stack<T>` and `enum Result<T>`, with methods, for any type. [Structs and enums for any type](/docs/language#structs-and-enums-for-any-type) shows them.
+- Tests: `test("…") do`, `describe` and eleven assertions such as `assert_eq` and `assert_raises`, written as in Soli. [Tests](/docs/language#tests) shows them.
+- `print`, `"#{x}"` and `==` work on arrays, hashes, structs and enums, and `x.inspect` shows the quotes. [Print and compare](/docs/language#print-and-compare) shows them.
 - Files, the input, the arguments and the environment, with the names of Soli: `File.read`, `File.lines`, `File.write`, `File.append`, `File.exists`, `File.glob` and others, `mkdir_p`, `input`, `System.argv`, `getenv`, `hasenv`. `exit(code)` ends a program. [Files, input and arguments](/docs/language#files-input-and-arguments) shows them.
-- `zeus run file.zs a b` gives `a` and `b` to the program.
+- `"\u{e9}"` is the character with this number.
 - For arrays: `first`, `last`, `min`, `max`, `includes?`, `index_of`, `count`, `take`, `drop`, `slice`, `reverse`, `join`, `empty?`, `clear` and `xs + ys`. For numbers: `clamp`, `round(2)`, `chr` and `to_s(16)`.
+
+**Tools**
+
+- `zeus test` runs the tests of a file or of a folder, each in its own process, on all the cores. [Test](/docs/command-line#test) shows it.
+- `zeus run file.zs a b` gives `a` and `b` to the program.
+- `zeus context` names the tests that call a function.
 
 **Speed**
 
@@ -29,7 +37,7 @@ Not released yet.
 
 **To know when you upgrade**
 
-- `int`, `float`, `exit`, `input`, `getenv`, `hasenv` and `mkdir_p` are functions of the language, so a program cannot have its own.
+- `int`, `float`, `exit`, `input`, `getenv`, `hasenv`, `mkdir_p` and those that start with `assert_` are functions of the language, so a program cannot have its own.
 - `try`, `catch`, `finally`, `rescue` and `throw` are reserved words.
 - An error that nothing catches shows its whole text. It used to stop at 400 bytes.
 

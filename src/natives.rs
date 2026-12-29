@@ -163,6 +163,8 @@ pub static CALLS: &[Method] = &[
     Method(&["mkdir_p"], 1, native("mkdir_p", &[Str], Nothing).fails().changes()),
 ];
 
+/// A text as a program writes it, between quotes.
+pub static QUOTE: Native = native("str_quote", &[Str], Str).makes();
 pub static REPEAT: Native = native("str_repeat", &[Str, Int], Str).makes().fails();
 pub static READ_INT: Native = native("str_int", &[Str], Int).fails();
 pub static READ_FLOAT: Native = native("str_float", &[Str], Float).fails();
@@ -171,6 +173,8 @@ pub static TO_BASE: Native = native("int_base", &[Int, Int], Str).makes().fails(
 /// The last one says that the number is a `Float32`.
 pub static ROUND_TO: Native = native("round_to", &[Float, Int, Bool], Float);
 /// The last one says what the items are.
+/// Two arrays of numbers that are the same when their bytes are.
+pub static SAME: Native = native("array_same", &[Array, Array, Int], Bool);
 pub static JOIN: Native = native("array_text", &[Array, Str, Int], Str).makes();
 pub static TAKE: Native = native("array_take", &[Items, Int], Items).makes().shares().fails();
 pub static DROP: Native = native("array_drop", &[Items, Int], Items).makes().shares().fails();
@@ -187,6 +191,7 @@ pub fn all() -> impl Iterator<Item = &'static Native> {
         &TO_BASE,
         &ROUND_TO,
         &JOIN,
+        &SAME,
         &TAKE,
         &DROP,
         &SLICE,
@@ -194,6 +199,7 @@ pub fn all() -> impl Iterator<Item = &'static Native> {
         &ADD,
         &WRITE_BYTES,
         &APPEND_BYTES,
+        &QUOTE,
     ];
     let methods = [TEXT, FILE, SYSTEM, CALLS].into_iter().flatten().map(|m| &m.2);
     // `File.lines` is `File.read`, then `lines`.

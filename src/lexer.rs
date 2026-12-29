@@ -252,6 +252,20 @@ impl Lexer<'_> {
         Ok(())
     }
 
+    /// The character of `\u{e9}`, from its `u`.
+    fn character(&mut self) -> Result<char, Diag> {
+        let digits = &self.src[self.i + 1..self.end];
+        let digits = digits.strip_prefix('{').and_then(|t| t.split_once('}')).map_or("", |(d, _)| d);
+        let hex = !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_hexdigit());
+        let c = if hex { u32::from_str_radix(digits, 16).ok().and_then(char::from_u32) } else { None };
+        let end = if hex { self.i + digits.len() + 3 } else { self.i + 1 };
+        let span = Span::new(self.i - 1, end);
+        self.i = end;
+        c.ok_or_else(|| {
+            Diag::new("E0101", span, "this is not a character").help("write its number in hexadecimal: \\u{e9} is é")
+        })
+    }
+
     fn string(&mut self) -> Result<(), Diag> {
         let start = self.i;
         let open = Diag::new("E0101", Span::new(start, start + 1), "this string is never closed");
@@ -266,6 +280,10 @@ impl Lexer<'_> {
                 b'"' => break,
                 b'\\' => {
                     self.i += 1;
+                    if self.at(self.i) == b'u' {
+                        lit.extend(self.character()?.to_string().as_bytes());
+                        continue;
+                    }
                     lit.push(match self.at(self.i) {
                         b'n' => b'\n',
                         b't' => b'\t',
@@ -275,7 +293,7 @@ impl Lexer<'_> {
                         _ => {
                             let span = Span::new(self.i - 1, self.i);
                             return Err(Diag::new("E0101", span, "unknown escape in a string")
-                                .help("the escapes are \\n \\t \\r \\0 \\\" \\\\ \\#"));
+                                .help("the escapes are \\n \\t \\r \\0 \\\" \\\\ \\# \\u{e9}"));
                         }
                     });
                     self.i += 1;

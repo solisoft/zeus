@@ -1,0 +1,16 @@
+Shape.Circle(1.5) Shape.Empty Shape.Named("a", null) [Shape.Named("b", 2)]
+true false
+Tree(value: 1, kids: [Tree(value: 2, kids: []), Tree(value: 3, kids: [Tree(value: 4, kids: [])])])
+true false true
+Tree(value: "a", kids: []) Tree(value: [1], kids: [Tree(value: [2], kids: [])])
+2 euros [2 euros] {m => 1 euros} Money(cents: 250)
+Loud(n: 1) Q Q [Q]
+[null, 1] [null, 1] null|1 true false null [1]
+false true true true
+{a => null} {"a": null} true false {} true
+"q\"uo\\te\t\r\n\u{1}\u{1f}é\0\u{7f} \#{x} #x"
+4 AB
+true true false [97, 98, 99]
+false [0.5] true
+<[1]> [1] <a> "a" <2> 2 <{1 => [2]}> {1: [2]} <Shape.Empty> Shape.Empty <[null, 1]> [null, 1]
+[1, 0, 1, 0, 1, 0, 1, 0]

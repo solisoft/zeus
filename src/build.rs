@@ -495,8 +495,8 @@ fn manifest(m: &Module, src: &Sources, name: &str) -> String {
         })
         .collect();
     // What to look at to know that the library is out of date.
-    let sources: Vec<String> =
-        (0..src.files.len()).map(|i| json_str(src.route(0, i).trim_start_matches("./"))).collect();
+    let files = (0..src.files.len()).filter(|&i| !src.files[i].own);
+    let sources: Vec<String> = files.map(|i| json_str(src.route(0, i).trim_start_matches("./"))).collect();
     // Version 1 of the convention had no arrays for results: a host that knows
     // only that one can still call a library without them.
     let abi = if exports(m).iter().any(|(f, _)| matches!(f.ret, Ty::Array(_))) { 2 } else { 1 };

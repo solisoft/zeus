@@ -319,7 +319,7 @@ A `match` tries its arms in order and runs the first that fits. The compiler ref
 - After a pattern, `if` adds a condition: `n if n < 18 => …`. An arm with one does not count for the cases that are covered.
 - An arm runs one statement, on its line or on the next one. For several, write `=> begin`, the lines, and `end`.
 - A name in a pattern is a new variable, a copy that cannot be assigned. It cannot be a name that exists already: to compare with a variable, write `n if n == x`.
-- `==` compares two values of an enum, or of a struct, with all that they hold. It is refused when they hold an array or a hash.
+- `==` compares two values of an enum, or of a struct, with all that they hold.
 - An enum cannot hold itself, since it would have no size, but it can hold an array of itself: `Node(parts: Tree[])`.
 - An enum is as large as its variants need when they share the space of the values that have the same type, plus one byte. Nothing is allocated, and a `match` costs what a `switch` costs in C.
 
@@ -361,7 +361,7 @@ print(xs[0])
 | `xs.includes?(x)`, `xs.index_of(x)`, `xs.count(x)` | whether `x` is there, its first place or `-1`, how many there are |
 | `xs.take(n)`, `xs.drop(n)`, `xs.slice(from, to)` | a new array with the `n` first elements, with the others, with those from `from` until before `to` |
 | `xs.reverse`, `xs + ys` | a new array, from the last to the first; with the elements of both |
-| `xs.join(", ")` | one text with all the elements, for strings, numbers and `Bool` |
+| `xs.join(", ")` | one text with all the elements |
 | `xs.sum` | the sum of an array of numbers: a `Float` for floats, an `Int` for integers |
 | `a.dot(b)` | the sum of the products, element by element; both arrays have the same length |
 | `bytes.to_s` | the text of a `Byte[]` |
@@ -703,6 +703,36 @@ What was done before the error stays done: an array keeps what was written in it
 
 A `try` costs about 8 ns, and an error that it catches 20 to 40 ns more. In WebAssembly it is 60 ns, and 500.
 
+## Print and compare
+
+`print`, `"#{x}"` and `==` work on values that hold others:
+
+```zeus run
+struct Point
+  x: Int
+  name: String?
+end
+
+points = [Point.new(1, "a"), Point.new(2, nil)]
+print(points)
+print({"a": [1, 2], "b": [3]})
+print(points[0] == Point.new(1, "a"), [1, 2] == [2, 1])
+
+names = ["Ada", "Alan"]
+print(names, names.inspect)
+```
+
+```output
+[Point(x: 1, name: "a"), Point(x: 2, name: null)]
+{a => [1, 2], b => [3]}
+true false
+[Ada, Alan] ["Ada", "Alan"]
+```
+
+- `x.inspect` is the text to read while looking for an error: strings have their quotes, and `\n` is visible.
+- `x.to_s` is what `print` writes. A struct that has its own method `to_s`, or `inspect`, is written with it.
+- `==` looks at all that a value holds. The order of the pairs of a hash does not count.
+
 ## Strings
 
 ```zeus run
@@ -734,7 +764,7 @@ Aoé
 | `s.byteslice(start, count)` | part of the string, by bytes |
 | `s.bytes` | a new `Byte[]` with its contents |
 
-The escapes are `\n`, `\t`, `\r`, `\0`, `\"`, `\\` and `\#`.
+The escapes are `\n`, `\t`, `\r`, `\0`, `\"`, `\\`, `\#` and `\u{e9}`, for the character with this number.
 
 ### Cutting and searching
 
@@ -928,6 +958,57 @@ When a turn fails, the others stop, and the error is always the one of the first
 
 The loop starts its threads and waits for them, which takes about 0.1 ms. A loop of many short turns stays on one core when it would gain nothing. Inside a parallel loop, another one runs on the core of its turn. Set `ZEUS_THREADS` to use fewer threads.
 
+## Tests
+
+A test stands beside the code it checks, or in another file that imports it. `zeus test` runs it, and `zeus run` and `zeus build` leave it out.
+
+```zeus test mean.zs
+def mean(xs: Float[]) -> Float
+  return 0.0 if xs.empty?
+
+  xs.sum / xs.length
+end
+
+describe("mean") do
+  test("of two numbers") do
+    assert_eq(mean([1.0, 2.0]), 1.5)
+  end
+
+  test("of nothing") do
+    assert_eq(mean([]), 0.0)
+  end
+end
+
+test("an index out of bounds stops the program") do
+  xs = [1, 2]
+  message = assert_raises("out of bounds") do
+    xs[xs.length]
+  end
+  assert_contains(message, "index 2")
+end
+```
+
+```output
+ok   mean.zs (3 tests)
+3 tests, in 60 ms
+```
+
+| Assertion | Fails unless |
+|---|---|
+| `assert(condition)`, `assert_not(condition)` | the condition is true; is false |
+| `assert_eq(a, b)`, `assert_ne(a, b)` | both are the same, `b` being what is expected; are different |
+| `assert_null(x)`, `assert_not_null(x)` | `x` is `nil`; is a value, and the lines after it can use it |
+| `assert_gt(a, b)`, `assert_lt(a, b)` | `a` is greater; is less |
+| `assert_contains(x, part)` | the text or the array has this part in it |
+| `assert_hash_has_key(h, key)` | the key is there |
+| `assert_raises("part") do … end` | the block fails with a message that has this part. It gives the message. The part can be left out |
+
+A last argument says why it matters: `assert_eq(total, 3, "the cart")`. A failure shows both values: `the cart: expected 3, got 2`.
+
+These are the names and the messages of Soli, where the same file of tests runs too if each `test` is in a `describe`. The assertions also work outside of tests: there, one that fails stops the program like any [error](#errors).
+
+[`zeus test`](/docs/command-line#test) has options to choose the tests and to give the results to a tool.
+
 ## Built-in functions
 
 | Function | Does |
@@ -937,7 +1018,7 @@ The loop starts its threads and waits for them, which takes about 0.1 ms. A loop
 | `swap(xs, i, j)` | exchanges two elements |
 | `int(x)`, `float(x)` | a number, from [a text](#numbers-in-a-text) or from another number |
 | `clock()` | seconds, as a `Float`, to measure a duration |
-| `assert(condition)` | stops the program when the condition is false |
+| `assert(condition)` | stops the program when the condition is false. There are [others](#tests) |
 | `panic(message)` | the same as `throw message`, written as a call |
 
 ## Calling C
@@ -966,6 +1047,7 @@ A program that uses only what the two languages share prints the same thing in b
 - The fields of a struct can be assigned, and a struct can have methods and types such as `<T>`. In Soli, only classes have them.
 - `File.glob` sorts the names and gives them as they were asked, without `./`. `File.read` accepts any bytes. `File.write` and the others that change a file give no value.
 - `Array.new(n, value)`, `exit`, `swap`, `push_copy` and `parallel for` exist only in Zeus.
+- An enum is shown as the program writes it: `Shape.Circle(1.5)`.
 - `h[k]` is an error when the key is missing. `h.get(k)` gives `nil`, as in Soli. `delete` gives no value.
 - A file uses only the names of the files it imports. In Soli every imported name is visible everywhere.
 - An error is a text, and there is one `catch` for all of them. In Soli it can be an object, and a `catch` can choose its class.

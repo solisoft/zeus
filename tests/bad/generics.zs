@@ -22,7 +22,7 @@ end
 def never<T>(xs: T[]) -> T
   print(cuont)  #! E0201
   print(xs.lenght)  #! E0204 `length`
-  print(xs)  #! E0202
+  print(xs)
   xs[0]
 end
 

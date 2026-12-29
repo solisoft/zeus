@@ -7,8 +7,10 @@ use crate::ast::*;
 use crate::diag::{Diag, Span};
 use crate::ir::*;
 use crate::source::Sources;
+use crate::tests;
 
 mod absent;
+mod asserts;
 mod attempt;
 mod blocks;
 mod choose;
@@ -17,11 +19,34 @@ mod keeps;
 mod library;
 mod methods;
 mod parallel;
+mod show;
 mod structs;
 
 const BUILTINS: &[&str] = &[
-    "fn", "print", "len", "swap", "clock", "assert", "panic", "int", "float", "exit", "input", "getenv", "hasenv",
+    "fn",
+    "print",
+    "len",
+    "swap",
+    "clock",
+    "assert",
+    "panic",
+    "int",
+    "float",
+    "exit",
+    "input",
+    "getenv",
+    "hasenv",
     "mkdir_p",
+    "assert_not",
+    "assert_eq",
+    "assert_ne",
+    "assert_null",
+    "assert_not_null",
+    "assert_gt",
+    "assert_lt",
+    "assert_contains",
+    "assert_hash_has_key",
+    "assert_raises",
 ];
 const TYPES: &[&str] = &["Int", "Float", "Float32", "Bool", "Byte", "String", "Array", "Hash"];
 
@@ -50,6 +75,7 @@ pub fn check(src: &Sources, prog: &Program) -> Result<Module, Vec<Diag>> {
         loops: Vec::new(),
         ret: Ty::Void,
         ret_ok: false,
+        in_test: false,
         pack: None,
         keeps: keeps::Keeps::default(),
         known: BTreeSet::new(),
@@ -181,6 +207,8 @@ struct Checker<'a> {
     loops: Vec<bool>,
     ret: Ty,
     ret_ok: bool,
+    /// These are the lines of a test, which gives no value.
+    in_test: bool,
     pack: Option<methods::Packed>,
     keeps: keeps::Keeps,
     /// The variables of a type such as `Int?` that hold a value here.
@@ -347,7 +375,7 @@ impl Checker<'_> {
             self.generic_names(f);
             let (params, ret) = self.with_unknown(f, |c| c.shape(f));
             let owner = self.owner(f);
-            let private = f.name.starts_with('_') && f.kind == FnKind::Normal;
+            let private = f.name.starts_with(['_', '(']) && f.kind == FnKind::Normal;
             let here = self.src.file(f.name_span.start);
             let name = f.owner.as_ref().map_or(f.name.clone(), |(owner, _)| format!("{owner}.{}", f.name));
             let clash =
@@ -491,6 +519,7 @@ impl Checker<'_> {
     fn function(&mut self, i: usize, f: &FnDecl) -> Func {
         let (params, ret) = (self.sigs[i].params.clone(), self.sigs[i].ret.clone());
         self.enter(ret.clone(), true);
+        self.in_test = tests::is_test(&f.name);
         for (p, (name, ty)) in f.params.iter().zip(&params) {
             if self.lookup(name).is_some() {
                 self.err(Diag::new("E0207", p.span, format!("the parameter `{name}` is declared twice")));
@@ -534,6 +563,7 @@ impl Checker<'_> {
 
     fn main(&mut self, stmts: &[Stmt]) -> Func {
         self.enter(Ty::Void, false);
+        self.in_test = false;
         self.pack = None;
         self.keeps.here = None;
         let body = self.block(stmts);
@@ -556,7 +586,8 @@ impl Checker<'_> {
         let private = name.starts_with('_') && kind == FnKind::Normal && file > 0;
         Func {
             name: name.to_string(),
-            symbol: if private { format!("{file}.{name}") } else { name.to_string() },
+            // A test has its title between quotes.
+            symbol: if private { format!("{file}.{name}") } else { name.replace('\\', "\\5C").replace('"', "\\22") },
             kind,
             generic: false,
             made_from: None,
@@ -632,10 +663,13 @@ impl Checker<'_> {
             StmtKind::Expr(e) => {
                 let t = self.expr(e, None);
                 let runs = matches!(t.kind, TKind::Call(..) | TKind::CallBlock(..) | TKind::Builtin(..) | TKind::Error);
-                let runs = runs || self.changes_something(&t);
+                let asserts = matches!(&e.kind, ExprKind::Call { name, .. } if asserts::is_assert(name));
+                let runs = runs || asserts || self.changes_something(&t);
                 if !runs {
                     let mut d = Diag::new("E0208", e.span, "this value is never used");
-                    d = d.help(if self.ret_ok && self.ret == Ty::Void {
+                    d = d.help(if self.in_test {
+                        "say what it must be: `assert_eq(value, …)`"
+                    } else if self.ret_ok && self.ret == Ty::Void {
                         "to return it, declare the function's type: `def name(…) -> Type`"
                     } else {
                         "assign it, or remove the line"
@@ -1325,8 +1359,8 @@ impl Checker<'_> {
             }
             ExprKind::Bin(op, l, r) => {
                 let l = self.value(l, None);
-                // `tree == Tree.Leaf`: the left side tells what `T` is.
-                let like = Some(l.ty.clone()).filter(|t| matches!(t, Ty::Struct(_)));
+                // `tree == Tree.Leaf`, `xs == []`: the left side tells the type.
+                let like = Some(l.ty.clone()).filter(|t| matches!(t, Ty::Struct(_) | Ty::Array(_) | Ty::Hash(..)));
                 let r = self.value(r, like.as_ref());
                 let some = |e: &TExpr| matches!(e.ty, Ty::Opt(_));
                 if matches!(op, BinOp::Eq | BinOp::Ne) && (some(&l) || some(&r)) {
@@ -1486,31 +1520,6 @@ impl Checker<'_> {
         Some((elem, items))
     }
 
-    fn text_of(&mut self, e: TExpr) -> TExpr {
-        let e = self.present(e);
-        let span = e.span;
-        match &e.ty {
-            Ty::Str | Ty::Error => e,
-            Ty::Int | Ty::Float | Ty::Float32 | Ty::Bool | Ty::Byte => {
-                self.effects.allocates = true;
-                self.mk(TKind::Builtin(Builtin::ToStr, vec![e]), Ty::Str, self.fresh(), span)
-            }
-            t => {
-                let msg = format!("{} has no text form", self.name(t));
-                let help = self.how_to_print(t);
-                self.err(Diag::new("E0202", span, msg).help(help));
-                self.bad(span)
-            }
-        }
-    }
-
-    fn how_to_print(&self, t: &Ty) -> &'static str {
-        match self.is_enum(t) {
-            Some(_) => "`x.variant` is the name of its variant, and a `match` reads what it holds",
-            None => "print its fields or its elements",
-        }
-    }
-
     fn bin(&mut self, op: BinOp, l: TExpr, r: TExpr, span: Span) -> TExpr {
         let (l, r) = (self.present(l), self.present(r));
         if l.ty == Ty::Error || r.ty == Ty::Error {
@@ -1524,10 +1533,11 @@ impl Checker<'_> {
             return e;
         }
         if let (Ty::Struct(s), true) = (&l.ty, l.ty == r.ty && matches!(op, BinOp::Eq | BinOp::Ne)) {
-            let Some(t) = self.no_equality(&l.ty) else { return self.same_fields(*s, op, l, r, span) };
-            let msg = format!("`{}` does not compare {}, which holds {}", op.text(), self.name(&l.ty), self.name(&t));
-            self.err(Diag::new("E0202", span, msg).help("write a method that compares what matters"));
-            return self.bad(span);
+            return self.same_fields(*s, op, l, r, span);
+        }
+        if matches!(l.ty, Ty::Array(_) | Ty::Hash(..)) && matches!(op, BinOp::Eq | BinOp::Ne) && self.same(&l.ty, &r.ty)
+        {
+            return self.same_items(op, l, r, span);
         }
         let widen = |c: &mut Self, e: TExpr| if e.ty == Ty::Byte { c.coerce(e, &Ty::Int) } else { e };
         let (mut l, mut r) = (widen(self, l), widen(self, r));
@@ -1589,6 +1599,10 @@ impl Checker<'_> {
                 let msg = format!("there is no function `{name}`");
                 self.err(Diag::new("E0201", at, msg).help(format!("write `[a, b].{name}`, which makes no array")));
             }
+            None if matches!(name, "test" | "it" | "describe") => {
+                let msg = format!("`{name}` stands at the top level of a file, and only `zeus test` runs it");
+                self.err(Diag::new("E0201", at, msg).help("a function shared by tests is a `def` that they call"));
+            }
             None => {
                 let near = if matches!(name, "puts" | "println") { Some("print".into()) } else { near };
                 self.unknown("E0201", at, format!("there is no function `{name}`"), near)
@@ -1601,6 +1615,9 @@ impl Checker<'_> {
             && let Ty::Fn(params, ret) = self.vars[v].ty.clone()
         {
             return self.call_block(name, v, &params, *ret, args, span);
+        }
+        if asserts::is_assert(name) {
+            return self.assertion(name, args, span);
         }
         if BUILTINS.contains(&name) {
             return self.builtin_call(name, args, span);
@@ -1625,17 +1642,9 @@ impl Checker<'_> {
         let (b, ty) = match name {
             "print" => {
                 self.effects.prints = true;
-                let open = self.generics.values().any(|t| *t == Ty::Error);
-                for a in &out {
-                    if !open && self.unknown_type(&a.ty) {
-                        continue;
-                    }
-                    if !matches!(a.ty, Ty::Int | Ty::Float | Ty::Float32 | Ty::Bool | Ty::Byte | Ty::Str | Ty::Error) {
-                        let msg = format!("{} cannot be printed", self.name(&a.ty));
-                        let help = self.how_to_print(&a.ty);
-                        self.diags.push(Diag::new("E0202", a.span, msg).help(help));
-                    }
-                }
+                // Numbers and texts are printed as they are.
+                let out = out.iter_mut().filter(|a| matches!(a.ty, Ty::Array(_) | Ty::Hash(..) | Ty::Struct(_)));
+                out.for_each(|a| *a = self.text_of(a.clone()));
                 (Builtin::Print, Ty::Void)
             }
             "len" => {
@@ -1669,14 +1678,6 @@ impl Checker<'_> {
                     return self.bad(span);
                 }
                 (Builtin::Clock, Ty::Float)
-            }
-            "assert" => {
-                if !self.count("`assert`", 1, out.len(), span) {
-                    return self.bad(span);
-                }
-                let c = out.remove(0);
-                out.push(self.want_bool(c));
-                (Builtin::Assert, Ty::Void)
             }
             "exit" => {
                 if !self.count("`exit`", 1, out.len(), span) {
@@ -1757,6 +1758,10 @@ impl Checker<'_> {
             return self.extreme_of(items, (name, name_span), args, span);
         }
         let r = self.value(recv, None);
+        if name == "inspect" && self.method_of(&r.ty, name).is_none() {
+            self.count("`inspect`", 0, args.len(), span);
+            return TExpr { span, ..self.inspected(r) };
+        }
         let r = self.present(r);
         if r.ty == Ty::Error {
             for a in args {
@@ -1777,6 +1782,10 @@ impl Checker<'_> {
             }
             if let Some(f) = self.method_of(&r.ty, name) {
                 return self.call_method(f, (recv, r), (name, name_span), args, span);
+            }
+            if name == "to_s" && !self.structs[s].fields.iter().any(|(f, _)| f == name) {
+                self.count("`to_s`", 0, args.len(), span);
+                return TExpr { span, ..self.text_of(r) };
             }
             let Some((i, t)) = self.field(&r.ty.clone(), name, name_span) else { return self.bad(span) };
             if !args.is_empty() {
@@ -1838,7 +1847,7 @@ impl Checker<'_> {
             (Ty::Array(t), "dot") if matches!(**t, Ty::Int | Ty::Float | Ty::Float32) => {
                 (B::Dot, vec![r.ty.clone()], if **t == Ty::Int { Ty::Int } else { Ty::Float })
             }
-            (Ty::Int | Ty::Float | Ty::Float32 | Ty::Bool | Ty::Byte | Ty::Str, "to_s") => {
+            (t, "to_s") if !matches!(t, Ty::Opt(_)) => {
                 self.count("`to_s`", 0, a.len(), span);
                 let mut s = self.text_of(r);
                 s.span = span;

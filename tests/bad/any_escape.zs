@@ -46,4 +46,4 @@ arena
   n.push(1)
 end
 c = Box.new([1])
-c.show  #! E0213
+c.show

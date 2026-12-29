@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::fmt::Write;
 
-use crate::diag::{Span, json_str};
+use crate::diag::Span;
 use crate::ir::*;
 use crate::source::Sources;
 
@@ -48,7 +48,7 @@ impl Debug {
         );
         let folder = std::env::current_dir().map_or(String::new(), |d| d.display().to_string());
         for (i, f) in src.files.iter().enumerate() {
-            let (name, folder) = (json_str(&f.path), json_str(&folder));
+            let (name, folder) = (quoted(&f.path), quoted(&folder));
             let _ = writeln!(shared, "!{} = !DIFile(filename: {name}, directory: {folder})", FILES + i);
         }
         Debug {
@@ -80,7 +80,7 @@ impl Debug {
     /// Starts a function, and gives the node to attach to it.
     pub fn function(&mut self, f: &Func, src: &Sources) -> usize {
         let (file, line) = (FILES + src.file(f.span.start), src.at(f.span.start).1);
-        let name = json_str(&f.name);
+        let name = quoted(&f.name);
         self.scope = self.node(&format!(
             "distinct !DISubprogram(name: {name}, scope: !{file}, file: !{file}, line: {line}, type: !{NO_TYPES}, \
              scopeLine: {line}, spFlags: DISPFlagDefinition | DISPFlagOptimized, unit: !{UNIT})"
@@ -94,7 +94,7 @@ impl Debug {
     /// to `back`.
     pub fn block(&mut self, f: &Func, at: Span, src: &Sources) -> (usize, Outer) {
         let (_, line, _) = src.at(at.start);
-        let (file, name) = (FILES + src.file(at.start), json_str(&format!("block in {}", f.name)));
+        let (file, name) = (FILES + src.file(at.start), quoted(&format!("block in {}", f.name)));
         let node = self.node(&format!(
             "distinct !DISubprogram(name: {name}, scope: !{file}, file: !{file}, line: {line}, type: !{NO_TYPES}, \
              scopeLine: {line}, spFlags: DISPFlagLocalToUnit | DISPFlagDefinition | DISPFlagOptimized, unit: !{UNIT})"
@@ -141,7 +141,7 @@ impl Debug {
         let (_, line, _) = src.at(at.start);
         let (file, ty) = (FILES + src.file(at.start), self.ty(m, &f.vars[v].ty));
         let arg = if v < self.args { format!("arg: {}, ", v + 1) } else { String::new() };
-        let name = json_str(&f.vars[v].name);
+        let name = quoted(&f.vars[v].name);
         let scope = self.scope;
         Some(self.node(&format!(
             "!DILocalVariable(name: {name}, {arg}scope: !{scope}, file: !{file}, line: {line}, type: !{ty})"
@@ -167,7 +167,7 @@ impl Debug {
         let mut list = Vec::new();
         for (name, ty, size, at) in members {
             let member = self.new_id();
-            let (name, size, at) = (json_str(name), size * 8, at * 8);
+            let (name, size, at) = (quoted(name), size * 8, at * 8);
             self.shared_node(
                 member,
                 &format!(
@@ -177,7 +177,7 @@ impl Debug {
             );
             list.push(format!("!{member}"));
         }
-        let (name, size, list) = (json_str(name), size * 8, list.join(", "));
+        let (name, size, list) = (quoted(name), size * 8, list.join(", "));
         self.shared_node(
             id,
             &format!(
@@ -237,12 +237,12 @@ impl Debug {
                 let mut list = Vec::new();
                 for (k, v) in decl.variants.iter().enumerate() {
                     let one = self.new_id();
-                    let text = format!("!DIEnumerator(name: {}, value: {k}, isUnsigned: true)", json_str(&v.name));
+                    let text = format!("!DIEnumerator(name: {}, value: {k}, isUnsigned: true)", quoted(&v.name));
                     list.push(format!("!{}", self.shared_node(one, &text)));
                 }
                 let byte = self.ty(m, &Ty::Byte);
                 let kind = self.new_id();
-                let (list, title) = (list.join(", "), json_str(&format!("{name}.variant")));
+                let (list, title) = (list.join(", "), quoted(&format!("{name}.variant")));
                 self.shared_node(
                     kind,
                     &format!(
@@ -306,4 +306,16 @@ fn layout(m: &Module, fields: &[(String, Ty)]) -> (Vec<(usize, usize)>, usize, u
         align = align.max(a);
     }
     (places, end.next_multiple_of(align), align)
+}
+
+/// A name as LLVM reads it.
+fn quoted(name: &str) -> String {
+    let mut out = String::from("\"");
+    for b in name.bytes() {
+        match b {
+            b'"' | b'\\' | 0..32 | 127.. => out.push_str(&format!("\\{b:02X}")),
+            _ => out.push(b as char),
+        }
+    }
+    out + "\""
 }

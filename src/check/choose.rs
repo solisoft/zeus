@@ -160,7 +160,7 @@ impl Checker<'_> {
         self.mk(TKind::Do(out, Box::new(name)), Ty::Str, Region { lo: 0, hi: 0 }, span)
     }
 
-    fn is_variant(&self, e: &TExpr, k: usize, span: Span) -> TExpr {
+    pub fn is_variant(&self, e: &TExpr, k: usize, span: Span) -> TExpr {
         let number = self.plain(TKind::Field(Box::new(e.clone()), 0), Ty::Byte, span);
         let number = self.plain(TKind::Builtin(Builtin::ByteToInt, vec![number]), Ty::Int, span);
         let k = self.plain(TKind::Int(k as i64), Ty::Int, span);
@@ -175,16 +175,6 @@ impl Checker<'_> {
     }
 
     // ---- == on structs and enums --------------------------------------------
-
-    /// What stops two values of this type from being compared.
-    pub fn no_equality(&self, t: &Ty) -> Option<Ty> {
-        match t {
-            Ty::Struct(s) => self.structs[*s].fields.iter().find_map(|(_, t)| self.no_equality(t)),
-            Ty::Opt(t) => self.no_equality(t),
-            Ty::Array(_) | Ty::Hash(..) => Some(t.clone()),
-            _ => None,
-        }
-    }
 
     /// Are two values of a struct, or of an enum, the same in every field?
     pub fn same_fields(&mut self, s: usize, op: BinOp, l: TExpr, r: TExpr, span: Span) -> TExpr {

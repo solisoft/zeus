@@ -62,6 +62,8 @@ pub fn context(m: &Module, src: &Sources, name: &str, json: bool) -> Option<Stri
     };
     let mut structs = Vec::new();
     let callees = once(f.calls.iter().map(|&c| whole(c)).collect()).into_iter().map(|c| &m.fns[c]);
+    // `==` on arrays is a call to the compiler, and nobody wrote one.
+    let callees = callees.filter(|g| !g.name.starts_with('('));
     for g in std::iter::once(f).chain(callees.clone()) {
         let ret = g.method.as_ref().map_or(&g.ret, |m| &m.ret);
         g.params.iter().map(|(_, t)| t).chain([ret]).for_each(|t| collect(m, t, &mut structs));

@@ -93,10 +93,10 @@ print(s.radius)  #! E0204
 print(s.size)  #! E0204
 s.radius = 2.0  #! E0204
 t = s.with(radius: 2.0)  #! E0204
-print(s)  #! E0202
+print(s)
 print(s == c)  #! E0202
 print(s < s)  #! E0202
-print(Lines.All([]) == Lines.All([]))  #! E0202
+print(Lines.All([]) == Lines.All([]))
 
 match n  #! E0216
   1 => print("a"),

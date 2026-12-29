@@ -9,6 +9,8 @@ zeus — a compiled sibling of Soli for low-level work
                                    header and a JSON manifest beside it
   zeus build FILE.zs --wasm        compile to WebAssembly, with a JavaScript
                                    module beside it that loads it
+  zeus test [PATH...]              run the tests of these files and folders,
+                                   or of all that is in this one
   zeus check FILE.zs [--json]      report errors, without compiling
   zeus fix FILE.zs                 apply the corrections that are safe
   zeus fmt FILE.zs... [--check]    put spaces, indentation and empty lines in
@@ -16,7 +18,12 @@ zeus — a compiled sibling of Soli for low-level work
   zeus context FILE.zs NAME [--json]
                                    what is needed to change one function
 
-Options of run and build:
+Options of test:
+  --filter TEXT   only the tests whose name has this text
+  --jobs N        how many run at the same time (one for each core)
+  --json          what happened, for a tool
+
+Options of run, build and test:
   --wrap       integer overflow wraps instead of stopping the program
   --native     use every instruction of this processor (not portable)
   -g           keep the lines and the variables for a debugger or a profiler
@@ -66,6 +73,49 @@ end
 ```
 
 `start` and `end` are byte offsets in the `file` beside them, which may be [an imported one](/docs/language#several-files), so a tool can apply `fix` by replacing that range. `help` and `fix` are left out when there is none.
+
+The [tests](/docs/language#tests) of the file are checked too.
+
+## Test
+
+`zeus test` runs the [tests](/docs/language#tests) of a file, of the files of a folder, or of every `.zs` file from here on. It only shows the tests that fail, and those that print something:
+
+```zeus test mean.zs
+def mean(xs: Float[]) -> Float
+  xs.sum / xs.length
+end
+
+test("the mean of two numbers") do
+  assert_eq(mean([1.0, 2.0]), 1.5)
+end
+
+test("the mean of nothing") do
+  assert_eq(mean([]), 0.0)
+end
+```
+
+```output
+FAIL mean.zs (2 tests, 1 failed)
+
+  the mean of nothing
+    expected 0, got NaN
+    --> mean.zs:10:3
+    10 | assert_eq(mean([]), 0.0)
+
+2 tests, 1 failed, in 60 ms
+```
+
+Each test runs in a program of its own, on all the cores. So a test can stop, recurse without end or call `exit`, and the others still run. One that takes more than 60 seconds is stopped. Two tests that write the same file can disturb each other: give each its own, or add `--jobs 1`.
+
+The tests run in the folder where you are, and see the same environment. The options of `zeus run` work here: with `--wrap` or `--native`, the tests check the program that you will build.
+
+With `--json`, the result is one object on one line. `ok` is true when all passed, and `files` has the tests of each file with their `name`, `line`, `ok`, `ms` and `output`. A test that failed has an `error` with its `message`, `file`, `line` and `column`. A file that does not compile has what `zeus check --json` says, under `check`.
+
+The command ends with status 1 when a test fails, when a file does not compile, or when there is no test. That is all a continuous integration job needs:
+
+```bash
+zeus test
+```
 
 ## Debug and profile
 
@@ -136,6 +186,8 @@ end
 ```
 
 A method is named with its struct, as in `zeus context file.zs Counter.up`, and a line tells which fields it changes. The structs come with the first line of each of their methods.
+
+The tests that call a function are among its callers, as `test "the mean of nothing"`: run those after a change, with `--filter`.
 
 The effects are `prints`, `allocates`, `calls C`, `reads the system` (files, environment, arguments) and `changes the system` (files, input, `exit`), counted through the functions it calls. A function that receives a block also `runs its block`: what the block does counts for the function that wrote it.
 

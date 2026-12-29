@@ -299,6 +299,8 @@ pub struct Program {
     pub structs: Vec<StructDecl>,
     pub consts: Vec<ConstDecl>,
     pub main: Vec<Stmt>,
+    /// What `test("…") do` holds, each with its name. Nothing calls them.
+    pub tests: Vec<(String, FnDecl)>,
 }
 
 /// What `visit` meets.

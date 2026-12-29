@@ -143,7 +143,7 @@ pub fn meant(name: &str, all: &[&'static str]) -> Option<String> {
 impl Checker<'_> {
     /// Calls a function of the runtime. The checker gives its arguments in full,
     /// except for a text at the end.
-    fn native(&mut self, n: &'static Native, args: Vec<TExpr>, span: Span) -> TExpr {
+    pub fn native(&mut self, n: &'static Native, args: Vec<TExpr>, span: Span) -> TExpr {
         self.effects.allocates |= n.makes;
         self.effects.reads_system |= n.system == System::Reads;
         self.effects.changes_system |= n.system == System::Changes;
@@ -265,7 +265,13 @@ impl Checker<'_> {
                 };
                 self.native(&natives::SLICE, vec![r, from, to], span)
             }
-            "join" => self.join(r, &t, args.first(), at, span),
+            "join" => {
+                let by = match args.first() {
+                    Some(by) => self.typed(by, &Ty::Str),
+                    None => self.plain(TKind::Str(String::new()), Ty::Str, span),
+                };
+                self.join_with(r, by, span)
+            }
             "clear" => {
                 self.effects.shortens = true;
                 let zero = self.plain(TKind::Int(0), Ty::Int, span);
@@ -273,12 +279,14 @@ impl Checker<'_> {
             }
             "first" | "last" => self.end_item(r, &t, name == "first", span),
             "min" | "max" => self.extreme(r, &t, name, at, span),
-            _ => self.look_for(r, &t, name, at, args[0], span),
+            _ => self.look_for(r, &t, name, args[0], span),
         }
     }
 
-    fn join(&mut self, r: TExpr, t: &Ty, by: Option<&&Expr>, at: Span, span: Span) -> TExpr {
-        let kind = match t {
+    /// The texts of the items, with `by` between them.
+    pub fn join_with(&mut self, r: TExpr, by: TExpr, span: Span) -> TExpr {
+        let Ty::Array(t) = r.ty.clone() else { return self.bad(span) };
+        let kind = match &*t {
             Ty::Str => 0,
             Ty::Int => 1,
             Ty::Byte => 2,
@@ -286,24 +294,16 @@ impl Checker<'_> {
             Ty::Float => 4,
             Ty::Float32 => 5,
             Ty::Error => return self.bad(span),
-            t => {
-                let msg = format!("{} has no text form, so `join` cannot write it", self.name(t));
-                self.err(Diag::new("E0202", at, msg).help("say how: `xs.map { |x| … }.join(\", \")`"));
-                return self.bad(span);
-            }
-        };
-        let by = match by {
-            Some(by) => self.typed(by, &Ty::Str),
-            None => self.plain(TKind::Str(String::new()), Ty::Str, span),
+            t => return self.own("(join)", &[t], vec![r, by], Ty::Str, span),
         };
         let kind = self.plain(TKind::Int(kind), Ty::Int, span);
         self.native(&natives::JOIN, vec![r, by, kind], span)
     }
 
-    fn set(&self, var: usize, value: TExpr) -> TStmt {
+    pub fn set(&self, var: usize, value: TExpr) -> TStmt {
         TStmt::Set { var, path: Vec::new(), value }
     }
-    fn after(&self, first: Vec<TStmt>, value: TExpr) -> TExpr {
+    pub fn after(&self, first: Vec<TStmt>, value: TExpr) -> TExpr {
         let (ty, reg, span) = (value.ty.clone(), value.reg, value.span);
         self.mk(TKind::Do(first, Box::new(value)), ty, reg, span)
     }
@@ -399,14 +399,7 @@ impl Checker<'_> {
     }
 
     /// `includes?`, `index_of` and `count`: a loop that compares.
-    fn look_for(&mut self, r: TExpr, t: &Ty, name: &str, at: Span, what: &Expr, span: Span) -> TExpr {
-        if let Some(inner) = self.no_equality(t) {
-            let msg = format!("`{name}` compares the items, and {} has no `==`", self.name(&inner));
-            let help = if name == "count" { "xs.count { |x| … }" } else { "xs.any? { |x| … }" };
-            self.err(Diag::new("E0202", at, msg).help(format!("say what to look for: `{help}`")));
-            self.expr(what, None);
-            return self.bad(span);
-        }
+    fn look_for(&mut self, r: TExpr, t: &Ty, name: &str, what: &Expr, span: Span) -> TExpr {
         let mut out = Vec::new();
         let r = self.hold(r, &mut out);
         let what = self.typed(what, if *t == Ty::Byte { &Ty::Int } else { t });
