@@ -122,7 +122,9 @@ pub fn compile(m: &Module, src: &str, path: &Path, out: &Path, opts: &Options) -
         part("runtime.c".into(), RUNTIME)?;
     }
     if opts.lib {
-        part("library.c".into(), &wrappers(m, &name))?;
+        for (i, text) in wrappers(m, &name).iter().enumerate() {
+            part(format!("library{i}.c"), text)?;
+        }
     }
     for (i, unit) in codegen::units(m, src, &file, &codegen::Options { overflow: opts.overflow }).iter().enumerate() {
         part(format!("unit{i}.ll"), unit)?;
@@ -226,15 +228,22 @@ fn header(m: &Module, name: &str) -> String {
     o
 }
 
-fn wrappers(m: &Module, name: &str) -> String {
-    let mut o = String::from(
-        "#include \"runtime.h\"\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#define ZS_API __attribute__((visibility(\"default\")))\n",
-    );
+/// The C around a library, in files for as many clangs at once: what every
+/// library has, then its functions.
+fn wrappers(m: &Module, name: &str) -> Vec<String> {
+    const HEAD: &str = "#include \"runtime.h\"\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n\
+        #define ZS_API __attribute__((visibility(\"default\")))\n";
+    const FUNCTIONS: usize = 50;
+    let mut files: Vec<String> = Vec::new();
+    let mut o = String::from(HEAD);
     o.push_str(&format!("ZS_API const char *{name}_error(void) {{ return z_error; }}\n"));
     o.push_str(&format!("ZS_API void {name}_free(void *p) {{ free(p); }}\n"));
     let mut cases = String::new();
     for (index, (f, w)) in exports(m).into_iter().enumerate() {
         cases.push_str(&slot_case(f, name, index));
+        if index % FUNCTIONS == 0 {
+            files.push(HEAD.into());
+        }
         let (mut types, mut args, mut setup) = (String::new(), String::new(), String::new());
         // No source name appears here: one called `free` would hide C's.
         let names: Vec<String> = (0..f.params.len()).map(|i| format!("p{i}")).collect();
@@ -268,13 +277,14 @@ fn wrappers(m: &Module, name: &str) -> String {
         if f.ret == Ty::Str {
             setup.push_str("  ZStr z_s;\n");
         }
-        o.push_str(&format!(
-            "\nvoid zx_{0}(ZArena *{types}, void *);\nZS_API {1} {{\n  ZGuard z_g, *volatile z_outer = z_guard;\n  \
+        let prototype = prototype(f, name, &names, &w);
+        o.push_str(&format!("{prototype};\n"));
+        files[index / FUNCTIONS].push_str(&format!(
+            "\nvoid zx_{0}(ZArena *{types}, void *);\nZS_API {prototype} {{\n  ZGuard z_g, *volatile z_outer = z_guard;\n  \
              z_g.top = z_top;\n  if (setjmp(z_g.jump)) {{\n    z_guard = z_outer;\n    return 1;\n  }}\n  \
              z_guard = &z_g;\n  ZArena z_a;\n  zs_arena_open(&z_a);\n{setup}  zx_{0}(&z_a{args}, {out});\n{after}  \
              zs_arena_close(&z_a);\n  z_guard = z_outer;\n  return 0;\n}}\n",
             f.name,
-            prototype(f, name, &names, &w),
         ));
     }
     o.push_str(&format!(
@@ -289,7 +299,8 @@ fn wrappers(m: &Module, name: &str) -> String {
          switch (index) {{\n{cases}  }}\n  snprintf(z_error, sizeof z_error, \"there is no function %d\", index);\n  \
          return 1;\n}}\n"
     ));
-    o
+    files.push(o);
+    files
 }
 
 /// One function called with its arguments in slots of 16 bytes: a number, or
