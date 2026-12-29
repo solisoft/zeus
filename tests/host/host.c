@@ -1,10 +1,22 @@
 // Calls the library that Zeus built from examples/stats.zs.
 #include <assert.h>
-#include <malloc.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include "stats.h"
+#if defined(__GLIBC__)
+#include <malloc.h>
+static size_t in_use(void) { return mallinfo2().uordblks + mallinfo2().hblkhd; }
+#elif defined(__APPLE__)
+#include <malloc/malloc.h>
+static size_t in_use(void) {
+  malloc_statistics_t s;
+  malloc_zone_statistics(NULL, &s);
+  return s.size_in_use;
+}
+#else
+static size_t in_use(void) { return 0; } // this C library does not say
+#endif
 
 int main(void) {
   double xs[] = {2, 4, 4, 4, 5, 5, 7, 9}, out[2];
@@ -34,9 +46,9 @@ int main(void) {
   // 20 000 calls that fail with 800 kB allocated each: nothing may stay behind.
   int64_t r;
   assert(stats_checked_div(84, 2, &r) == 0 && r == 42);
-  size_t before = mallinfo2().uordblks + mallinfo2().hblkhd;
+  size_t before = in_use();
   for (int i = 0; i < 20000; i++) assert(stats_checked_div(1, 0, &r) == 1);
-  size_t after = mallinfo2().uordblks + mallinfo2().hblkhd;
+  size_t after = in_use();
   assert(strstr(stats_error(), "division by zero"));
   assert(after <= before + 200000);
   puts("host ok");

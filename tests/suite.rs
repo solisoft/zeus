@@ -54,6 +54,9 @@ impl Temp {
     fn file(&self, name: &str) -> String {
         self.0.join(name).display().to_string()
     }
+    fn lib(&self, name: &str) -> String {
+        self.file(&format!("lib{name}{}", std::env::consts::DLL_SUFFIX))
+    }
 }
 impl Drop for Temp {
     fn drop(&mut self) {
@@ -190,7 +193,7 @@ fn gives_the_context_of_a_function() {
 #[test]
 fn builds_a_library_for_c() {
     let tmp = Temp::new("lib");
-    let so = tmp.file("libstats.so");
+    let so = tmp.lib("stats");
     let out = zeus(&["build", "examples/stats.zs", "--lib", "-o", &so]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert!(read(tmp.file("stats.json")).contains("\"symbol\": \"stats_summary\"".replace(": ", ":").as_str()));
@@ -214,7 +217,7 @@ fn is_called_from_python() {
     }
     let tmp = Temp::new("python");
     for file in ["examples/stats", "examples/diff", "tests/lib/writes", "tests/lib/deep"] {
-        let so = tmp.file(&format!("lib{}{}", file.rsplit('/').next().unwrap(), std::env::consts::DLL_SUFFIX));
+        let so = tmp.lib(file.rsplit('/').next().unwrap());
         let out = zeus(&["build", &format!("{file}.zs"), "--lib", "-o", &so]);
         assert!(out.status.success(), "{}", text(&out.stderr));
     }
@@ -225,7 +228,7 @@ fn is_called_from_python() {
 #[test]
 fn knows_which_arrays_a_library_writes() {
     let tmp = Temp::new("writes");
-    let out = zeus(&["build", "tests/lib/writes.zs", "--lib", "-o", &tmp.file("libwrites.so")]);
+    let out = zeus(&["build", "tests/lib/writes.zs", "--lib", "-o", &tmp.lib("writes")]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     let mut seen = 0;
     for line in read(tmp.file("writes.json")).lines().filter(|l| l.contains("\"symbol\"")) {
@@ -247,13 +250,16 @@ fn recovers_when_memory_runs_out() {
     let tmp = Temp::new("oom");
     let path = std::env::var("PATH").unwrap();
     let shim = tmp.file("clang");
-    let script = format!("#!/bin/sh\nPATH='{path}' exec clang \"$@\" -Dmalloc=test_malloc -Dfree=test_free\n");
+    // The program that opens the library has them, which macOS wants to be told.
+    let undefined = if cfg!(target_os = "macos") { "-Wl,-undefined,dynamic_lookup" } else { "" };
+    let script =
+        format!("#!/bin/sh\nPATH='{path}' exec clang \"$@\" -Dmalloc=test_malloc -Dfree=test_free {undefined}\n");
     std::fs::write(&shim, script).unwrap();
     std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_zeus"))
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .env("PATH", format!("{}:{path}", tmp.0.display()))
-        .args(["build", "tests/host/oom.zs", "--lib", "-o", &tmp.file("liboom.so")])
+        .args(["build", "tests/host/oom.zs", "--lib", "-o", &tmp.lib("oom")])
         .output()
         .unwrap();
     assert!(out.status.success(), "{}", text(&out.stderr));

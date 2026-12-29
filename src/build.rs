@@ -69,6 +69,11 @@ pub fn compile(m: &Module, src: &str, path: &Path, out: &Path, opts: &Options) -
     }
     if opts.lib {
         cmd.args(["-DZS_LIB", "-shared", "-fPIC", "-fvisibility=hidden"]);
+        if cfg!(target_os = "macos") {
+            // Without it, a C program would look for the library where it was built.
+            let file = out.file_name().unwrap_or_default().to_string_lossy();
+            cmd.arg(format!("-Wl,-install_name,@rpath/{file}"));
+        }
     }
     cmd.arg(&ir).arg(&c).arg("-o").arg(out).args(["-lm", "-lpthread"]);
     let done = cmd.output().map_err(|e| match e.kind() {

@@ -43,7 +43,7 @@ declare void @zs_fail_user(ptr, i32, i32) cold noreturn nounwind
 declare {i64, i1} @llvm.sadd.with.overflow.i64(i64, i64)
 declare {i64, i1} @llvm.ssub.with.overflow.i64(i64, i64)
 declare {i64, i1} @llvm.smul.with.overflow.i64(i64, i64)
-declare ptr @llvm.stacksave.p0()
+declare ptr @llvm.stacksave()
 declare i64 @llvm.fptosi.sat.i64.f64(double)
 declare i64 @llvm.abs.i64(i64, i1)
 declare double @llvm.fabs.f64(double)
@@ -311,7 +311,7 @@ impl Gen<'_> {
 
     /// A recursion that never ends stops here, and not on a memory fault.
     fn stack_check(&mut self, span: Span) {
-        let here = self.tmp("call ptr @llvm.stacksave.p0()");
+        let here = self.tmp("call ptr @llvm.stacksave()");
         let limit = self.tmp("getelementptr %arena, ptr %arena, i32 0, i32 4");
         let limit = self.tmp(&format!("load ptr, ptr {limit}"));
         let ok = self.tmp(&format!("icmp uge ptr {here}, {limit}"));

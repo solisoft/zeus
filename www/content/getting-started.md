@@ -1,6 +1,6 @@
 # Getting started
 
-You need a Rust toolchain to build the compiler, and `clang` to use it. The compiler has no other dependency.
+You need a Rust toolchain to build the compiler, and `clang` 16 or later to use it. The compiler has no other dependency.
 
 ## Build the compiler
 
