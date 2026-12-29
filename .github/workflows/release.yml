@@ -53,6 +53,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           merge-multiple: true
-      - run: gh release create "$GITHUB_REF_NAME" zeus-*.tar.gz zeus-*.sha256 --repo "$GITHUB_REPOSITORY" --title "Zeus ${GITHUB_REF_NAME#v}" --notes "What is new: https://zeus.solisoft.net/docs/changelog"
+      - run: |
+          gh release create "$GITHUB_REF_NAME" zeus-*.tar.gz zeus-*.sha256 --repo "$GITHUB_REPOSITORY" \
+            --title "Zeus ${GITHUB_REF_NAME#v}" --notes "What is new: https://zeus.solisoft.net/docs/changelog"
         env:
           GH_TOKEN: ${{ github.token }}
