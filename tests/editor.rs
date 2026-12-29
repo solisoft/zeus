@@ -15,6 +15,8 @@ struct Editor {
     input: ChildStdin,
     out: BufReader<ChildStdout>,
     folder: PathBuf,
+    /// The folder was made for the test, and goes away with it.
+    made: bool,
     asked: usize,
     /// The errors that the server shows, as `line:column message`.
     errors: HashMap<String, Vec<String>>,
@@ -44,9 +46,12 @@ impl Editor {
         for (file, text) in files {
             std::fs::write(folder.join(file), text).unwrap();
         }
-        Editor::on(folder.canonicalize().unwrap())
+        let mut e = Editor::on(folder.canonicalize().unwrap());
+        e.made = true;
+        e
     }
 
+    /// An editor open on a folder that is there, and stays.
     fn on(folder: PathBuf) -> Editor {
         let mut server = Command::new(env!("CARGO_BIN_EXE_zeus"))
             .arg("lsp")
@@ -57,7 +62,7 @@ impl Editor {
             .expect("zeus starts");
         let (input, out) = (server.stdin.take().unwrap(), BufReader::new(server.stdout.take().unwrap()));
         let (file, text) = (String::new(), String::new());
-        let mut e = Editor { server, input, out, folder, asked: 0, errors: HashMap::new(), file, text };
+        let mut e = Editor { server, input, out, folder, made: false, asked: 0, errors: HashMap::new(), file, text };
         let folder = map([("uri", e.uri("").into()), ("name", "test".into())]);
         let can = e.ask("initialize", map([("workspaceFolders", vec![folder].into()), ("capabilities", map([]))]));
         assert_eq!(can.get("serverInfo.name").text(), Some("zeus"));
@@ -211,7 +216,7 @@ impl Editor {
         let mut said = String::new();
         self.server.stderr.take().unwrap().read_to_string(&mut said).unwrap();
         assert_eq!(said, "");
-        if self.folder.starts_with(std::env::temp_dir().canonicalize().unwrap()) {
+        if self.made {
             std::fs::remove_dir_all(&self.folder).unwrap();
         }
     }
