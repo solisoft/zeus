@@ -17,6 +17,7 @@ Not released yet: this is what works today on the way to it.
 
 **Tools**
 
+- `zeus fmt` gives programs one layout, and `zeus fmt --check` tells whether they have it. [Format](/docs/command-line#format)
 - `-g` keeps the lines and the variables for gdb, lldb and perf, and `-O0` turns the optimiser off. [Debug and profile](/docs/command-line#debug-and-profile) shows how to use them.
 
 **Speed**

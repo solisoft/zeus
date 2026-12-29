@@ -4,6 +4,7 @@
 //!   must get exactly that error, and no other line may get one. Text between
 //!   backquotes after the code is the correction to suggest.
 //! - `fail/`: programs that stop while running, with the message on line 1.
+//! - `fmt/`: programs without layout, and their `.out` with it.
 //! - `run/`: programs that only Zeus runs. The `.out` file is the answer.
 //!   What they import is in `parts/`.
 //! - `soli/`: programs that mean the same in Soli and in Zeus. The `.out` file
@@ -260,6 +261,38 @@ fn tells_a_debugger_where_things_are() {
 }
 
 #[test]
+fn lays_out_programs() {
+    let tmp = Temp::new("fmt");
+    each("tests/fmt", |f| {
+        let copy = tmp.file("messy.zs");
+        std::fs::copy(root(f), &copy).unwrap();
+        let ask = zeus(&["fmt", &copy, "--check"]);
+        same("--check", &text(&ask.stdout), &format!("{copy}\n"))?;
+        same("--check changes the file", &read(&copy), &read(root(f)))?;
+        assert_eq!(ask.status.code(), Some(1));
+        let out = zeus(&["fmt", &copy]);
+        same("fmt", &read(&copy), &(read(root(f).with_extension("out")) + &text(&out.stderr)))?;
+        same("a second time", &text(&zeus(&["fmt", &copy]).stdout), "")
+    });
+    // Nothing is written when the program cannot be read.
+    let broken = tmp.file("broken.zs");
+    std::fs::write(&broken, "if  1\n").unwrap();
+    assert_eq!(zeus(&["fmt", &broken]).status.code(), Some(1));
+    assert_eq!(read(&broken), "if  1\n");
+
+    // Every program here has that layout.
+    let folders = ["examples", "bench", "tests/fail", "tests/host", "tests/lib", "tests/run", "tests/soli"];
+    let mut files = Vec::new();
+    for folder in folders.iter().chain(&["tests/run/parts", "tests/run/parts/deep", "tests/soli/parts"]) {
+        let all = std::fs::read_dir(root(folder)).unwrap().map(|e| e.unwrap().path().display().to_string());
+        files.extend(all.filter(|f| f.ends_with(".zs")));
+    }
+    let args: Vec<&str> = ["fmt", "--check"].into_iter().chain(files.iter().map(String::as_str)).collect();
+    let out = zeus(&args);
+    assert!(out.status.success() && files.len() > 30, "{}{}", text(&out.stdout), text(&out.stderr));
+}
+
+#[test]
 fn applies_safe_fixes_only() {
     let tmp = Temp::new("fix");
     let f = tmp.file("push.zs");
@@ -455,6 +488,8 @@ fn agrees_with_the_documentation() {
             match words.as_slice() {
                 ["zeus"] | ["zeus", "run"] => {
                     std::fs::write(&main, &body).unwrap();
+                    let out = run(&["fmt", "main.zs"]);
+                    assert_eq!(text(&out.stdout) + &text(&out.stderr), "", "{at}\nshould be\n{}", read(&main));
                     let out = run(&[words.get(1).unwrap_or(&"check"), "main.zs"]);
                     assert!(out.status.success(), "{at}\n{}", text(&out.stderr));
                     last = text(&out.stdout);

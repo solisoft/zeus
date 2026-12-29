@@ -5,6 +5,7 @@ mod codegen;
 mod context;
 mod debug;
 mod diag;
+mod fmt;
 mod ir;
 mod lexer;
 mod parser;
@@ -25,6 +26,8 @@ const USAGE: &str = "zeus — a compiled sibling of Soli for low-level work
                                    header and a JSON manifest beside it
   zeus check FILE.zs [--json]      report errors, without compiling
   zeus fix FILE.zs                 apply the corrections that are safe
+  zeus fmt FILE.zs... [--check]    put spaces, indentation and empty lines in
+                                   order, or only name the files to change
   zeus context FILE.zs NAME [--json]
                                    what is needed to change one function
 
@@ -71,6 +74,35 @@ fn apply(src: &Sources, diags: &[Diag], edited: &mut Edited) -> usize {
     n
 }
 
+/// Lays out each file, or names the ones that are not.
+fn fmt(files: &[&str], check: bool) -> Result<ExitCode, String> {
+    let mut ok = true;
+    for file in files {
+        let src = source::one(file)?;
+        let text = &src.text[src.range(0)];
+        let tokens = lexer::lex(&src.text, src.range(0));
+        // Only a program that can be read has a layout.
+        let tokens = match tokens.and_then(|t| parser::parse(t.clone()).map(|_| t)) {
+            Ok(t) => t,
+            Err(d) => {
+                report(&src, &[d]);
+                ok = false;
+                continue;
+            }
+        };
+        let new = fmt::format(text, &tokens).ok_or(format!("cannot lay out {file}. This is a bug in Zeus."))?;
+        if new != *text {
+            println!("{file}");
+            if check {
+                ok = false;
+            } else {
+                build::write(Path::new(file), &new)?;
+            }
+        }
+    }
+    Ok(if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+}
+
 fn run() -> Result<ExitCode, String> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let mut flag = |name: &str| {
@@ -80,6 +112,7 @@ fn run() -> Result<ExitCode, String> {
     let (json, wrap, native) = (flag("--json"), flag("--wrap"), flag("--native"));
     let (lib, emit, debug) = (flag("--lib"), flag("--emit-ir"), flag("-g"));
     let fast = !flag("-O0");
+    let only_check = flag("--check");
     let mut out = None;
     if let Some(i) = args.iter().position(|a| a == "-o") {
         if i + 1 >= args.len() {
@@ -101,8 +134,11 @@ fn run() -> Result<ExitCode, String> {
             print!("{USAGE}");
             return Ok(ExitCode::SUCCESS);
         }
+        ["fmt", files @ ..] if !files.is_empty() => return fmt(files, only_check),
         [cmd @ ("run" | "build" | "check" | "fix" | "context"), file, rest @ ..] => (*cmd, *file, rest),
-        [cmd @ ("run" | "build" | "check" | "fix" | "context")] => return Err(format!("`zeus {cmd}` needs a file")),
+        [cmd @ ("run" | "build" | "check" | "fix" | "fmt" | "context")] => {
+            return Err(format!("`zeus {cmd}` needs a file"));
+        }
         [cmd, ..] => return Err(format!("unknown command `{cmd}`\n\n{USAGE}")),
     };
     if rest.len() != (cmd == "context") as usize {

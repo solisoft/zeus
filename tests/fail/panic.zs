@@ -1,8 +1,8 @@
-# fails: no such mode: 3 at 5:5
+# fails: no such mode: 3 at 5:3
 def mode(n: Int) -> String
   return "fast" if n == 1
 
-    panic("no such mode: #{n}")
+  panic("no such mode: #{n}")
 end
 
 print(mode(1))

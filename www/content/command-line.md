@@ -9,6 +9,8 @@ zeus — a compiled sibling of Soli for low-level work
                                    header and a JSON manifest beside it
   zeus check FILE.zs [--json]      report errors, without compiling
   zeus fix FILE.zs                 apply the corrections that are safe
+  zeus fmt FILE.zs... [--check]    put spaces, indentation and empty lines in
+                                   order, or only name the files to change
   zeus context FILE.zs NAME [--json]
                                    what is needed to change one function
 
@@ -85,6 +87,16 @@ The pairs of a hash are in `h->pairs[0]`, `h->pairs[1]` and so on, and `there` i
 ## Fix
 
 `zeus fix` rewrites the file with the corrections marked `safe`: those that cannot change what a program does, as it did not compile before. It repeats until nothing safe is left, then reports the remaining errors. A correction that is a guess, such as a misspelt name, is only shown.
+
+## Format
+
+`zeus fmt` gives every program the same layout: two spaces for each block, one space around operators, one empty line at most, and one around functions and structs. It keeps your line breaks and your comments, and never changes what the program does. It prints the names of the files it changed.
+
+With `--check` it writes nothing, and ends with status 1 when a file is not in order. That is for a continuous integration job:
+
+```bash
+zeus fmt --check native/*.zs
+```
 
 ## Context
 

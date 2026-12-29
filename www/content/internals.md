@@ -11,7 +11,7 @@ The compiler is about 4,300 lines of Rust without dependencies, and a runtime in
 | Generator | `src/codegen.rs` | typed tree to LLVM IR, as text |
 | Build | `src/build.rs` | runs `clang -O2` on the IR and links it with `src/runtime.c`; writes the header and the manifest |
 
-`src/debug.rs` describes the lines, the variables and the types for a debugger, `src/context.rs` answers `zeus context`, `src/writes.rs` finds the arrays that a function may change, and `src/diag.rs` prints errors as text and as JSON.
+`src/fmt.rs` lays out programs from their tokens, `src/debug.rs` describes the lines, the variables and the types for a debugger, `src/context.rs` answers `zeus context`, `src/writes.rs` finds the arrays that a function may change, and `src/diag.rs` prints errors as text and as JSON.
 
 `--emit-ir` shows what the generator produced:
 

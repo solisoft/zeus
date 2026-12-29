@@ -73,6 +73,13 @@ pub fn load(root: &str, edited: &Edited) -> Result<(Sources, Result<Program, Vec
     Ok((s, Ok(all)))
 }
 
+/// One file, without what it imports.
+pub fn one(path: &str) -> Result<Sources, String> {
+    let mut s = Sources::default();
+    s.open(path.to_string(), Path::new(path), &Edited::new()).map_err(|e| format!("cannot read {path}: {e}"))?;
+    Ok(s)
+}
+
 /// A path without its `.` and the `..` that can be undone.
 fn tidy(p: &Path) -> String {
     let mut out = PathBuf::new();

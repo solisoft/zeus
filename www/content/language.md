@@ -83,13 +83,13 @@ Functions can be defined in any order and call each other. A call always has par
 ## Control flow
 
 ```zeus run
-for i in 0..2            # 0, 1, 2
+for i in 0..2  # 0, 1, 2
   next if i == 1
 
   print("i = #{i}")
 end
 
-for i in 0...2           # 0, 1
+for i in 0...2  # 0, 1
   print(i)
 end
 
@@ -354,4 +354,4 @@ A program that uses only what the two languages share prints the same thing in b
 
 ## Not in the language yet
 
-Threads, generics, blocks passed to your own functions, explicit vectors, GPU code. The tools lack a formatter, and the compiler runs on Linux only.
+Threads, generics, blocks passed to your own functions, explicit vectors, GPU code. The compiler runs on Linux only.
