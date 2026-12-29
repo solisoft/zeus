@@ -23,27 +23,55 @@ static uint64_t any_number(void) {
   return getentropy(&n, sizeof n) ? (uint64_t)time(NULL) ^ (uint64_t)(uintptr_t)&n : n;
 }
 
-// Where the stack of this thread starts and ends, or nothing.
-static void find_stack(char **low, char **high) {
+// The stack of this thread, or nothing.
+static ZRange find_stack(void) {
+  ZRange r = {NULL, NULL};
 #ifdef __APPLE__
-  *high = pthread_get_stackaddr_np(pthread_self());
-  *low = *high - pthread_get_stacksize_np(pthread_self());
+  r.high = pthread_get_stackaddr_np(pthread_self());
+  r.low = r.high - pthread_get_stacksize_np(pthread_self());
 #else
   pthread_attr_t attr;
   void *start;
   size_t size;
   struct rlimit max;
-  if (pthread_getattr_np(pthread_self(), &attr)) return;
+  if (pthread_getattr_np(pthread_self(), &attr)) return r;
   if (!pthread_attr_getstack(&attr, &start, &size)) {
     // The first thread's stack grows up to a limit, and some C libraries give
     // the size it has now.
     if (syscall(SYS_gettid) == getpid() && !getrlimit(RLIMIT_STACK, &max) && max.rlim_cur != RLIM_INFINITY)
       start = (char *)start + size - max.rlim_cur, size = max.rlim_cur;
-    *low = start;
-    *high = *low + size;
+    r.low = start;
+    r.high = r.low + size;
   }
   pthread_attr_destroy(&attr);
 #endif
+  return r;
+}
+
+// The memory around an address, or nothing. The lines of this file start with
+// `7f00-7fff rw-p`, in hexadecimal.
+static ZRange find_memory(const char *p) {
+  uintptr_t ends[2] = {0, 0};
+#ifdef __linux__
+  char text[1024]; // there may be little room here
+  int file = open("/proc/self/maps", O_RDONLY | O_CLOEXEC), part = 0;
+  if (file < 0) return (ZRange){NULL, NULL};
+  for (ssize_t n; part < 3 && (n = read(file, text, sizeof text)) > 0;) {
+    for (ssize_t i = 0; i < n && part < 3; i++) {
+      char c = text[i];
+      if (c == '\n') part = 0, ends[0] = ends[1] = 0;
+      else if (part == 2) continue;
+      else if (c == '-') part = 1;
+      else if (c == ' ') part = (uintptr_t)p >= ends[0] && (uintptr_t)p < ends[1] ? 3 : 2;
+      else ends[part] = ends[part] << 4 | (uintptr_t)(c <= '9' ? c - '0' : c - 'a' + 10);
+    }
+  }
+  close(file);
+  if (part < 3) return (ZRange){NULL, NULL};
+#else
+  (void)p;
+#endif
+  return (ZRange){(char *)ends[0], (char *)ends[1]};
 }
 
 // The system gives new memory one page of 4 KB at a time, on the first write to

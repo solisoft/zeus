@@ -149,9 +149,6 @@ _Noreturn __attribute__((cold)) void zs_fail_fit(int64_t v, int32_t bits, ZAt at
 }
 _Noreturn __attribute__((cold)) void zs_fail_zero(ZAt at) { zs_fail(at, "division by zero"); }
 _Noreturn __attribute__((cold)) void zs_fail_empty(ZAt at) { zs_fail(at, "`pop` on an empty array"); }
-_Noreturn __attribute__((cold)) void zs_fail_deep(ZAt at) {
-  zs_fail(at, "too many nested calls: this function calls itself too deeply, or without end");
-}
 _Noreturn __attribute__((cold)) void zs_fail_assert(ZAt at) { zs_fail(at, "assertion failed"); }
 _Noreturn __attribute__((cold)) void zs_fail_key_int(int64_t key, ZAt at) {
   ZMessage m = {.len = 0};

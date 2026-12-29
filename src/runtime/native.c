@@ -8,6 +8,10 @@
 
 #include "runtime.h"
 #include "powers.h"
+
+// A stack, or any memory: from `low` until before `high`.
+typedef struct { char *low, *high; } ZRange;
+
 #ifdef _WIN32
 #include "windows.c"
 #else
@@ -16,21 +20,33 @@
 
 static void put(const char *text, size_t size) { fwrite(text, 1, size, stdout); }
 
+static int holds(ZRange r, const char *p) { return p >= r.low && p < r.high; }
+
 // The lowest address a recursive function may use. Below it there is room for
-// the runtime, and for the functions that do not recurse. Each arena carries
-// it, so a function reads it where its arena is. NULL checks nothing: the
-// caller runs on a stack that is not the thread's own, a coroutine for example.
-static char *stack_limit(void) {
-  static _Thread_local char *low, *high;
+// the runtime, and for the functions that do not recurse.
+static char *lowest(ZRange r) {
+  size_t room = (size_t)(r.high - r.low) / 4;
+  return r.low + (room < 128 * 1024 ? room : 128 * 1024);
+}
+
+static ZRange own_stack(void) {
+  static _Thread_local ZRange own;
   static _Thread_local int known;
   if (!known) {
     known = 1;
-    find_stack(&low, &high);
+    own = find_stack();
   }
+  return own;
+}
+
+// Each arena carries the limit, so a function reads it where its arena is. A
+// caller can run on another stack than that of its thread, a coroutine for
+// example. To find where it ends takes a tenth of a millisecond, so this gives
+// 32 KB to start with, and `zs_deep` looks further.
+static char *stack_limit(void) {
   char *here = __builtin_frame_address(0);
-  if (here < low || here >= high) return NULL;
-  size_t room = (size_t)(high - low) / 4;
-  return low + (room < 128 * 1024 ? room : 128 * 1024);
+  ZRange own = own_stack();
+  return holds(own, here) ? lowest(own) : here - 32 * 1024;
 }
 
 // New memory, or an error.
@@ -42,6 +58,18 @@ void *zs_memory(size_t size) {
 }
 
 #include "core.c"
+
+// A recursive function has come to the limit of its arena. It goes on if that
+// was only the first one, or the one of another stack.
+__attribute__((cold, preserve_most)) void zs_deep(ZAt at) {
+  char *here = __builtin_frame_address(0);
+  ZRange stack = own_stack();
+  if (!holds(stack, here)) stack = find_memory(here);
+  char *limit = holds(stack, here) ? lowest(stack) : NULL; // NULL checks nothing
+  if (here < limit) zs_fail(at, "too many nested calls: this function calls itself too deeply, or without end");
+  char *first = z_top->limit;
+  for (ZArena *a = z_top; a && a->limit == first; a = a->outer) a->limit = limit;
+}
 
 // ---- failure ---------------------------------------------------------------
 

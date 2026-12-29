@@ -84,7 +84,7 @@ declare void @zs_fail_index(i64, i64, i64) cold noreturn nounwind
 declare void @zs_fail_overflow(i64) cold noreturn nounwind
 declare void @zs_fail_zero(i64) cold noreturn nounwind
 declare void @zs_fail_empty(i64) cold noreturn nounwind
-declare void @zs_fail_deep(i64) cold noreturn nounwind
+declare preserve_mostcc void @zs_deep(i64) cold nounwind
 declare void @zs_fail_assert(i64) cold noreturn nounwind
 declare void @zs_fail_user(ptr, i64) cold noreturn nounwind
 declare void @zs_exit(i64, i64) cold noreturn nounwind
@@ -1194,7 +1194,12 @@ impl<'a> Gen<'a> {
         let limit = self.tmp(&format!("load ptr, ptr {limit}"));
         let ok = self.tmp(&format!("icmp uge ptr {here}, {limit}"));
         let at = self.at(span);
-        self.guard(&ok, &format!("@zs_fail_deep({at})"));
+        let (go, deep) = (self.label("ok"), self.label("deep"));
+        self.branch(&ok, &go, &deep);
+        self.open(&deep);
+        self.line(&format!("call preserve_mostcc void @zs_deep({at})"));
+        self.jump(&go);
+        self.open(&go);
     }
 
     /// The same function with the C calling convention and its result behind a

@@ -80,25 +80,9 @@ A call that fails leaves nothing behind for the next one, even when memory runs 
 
 ## With data from outside
 
-A function that reads what a visitor sent, such as a parser, cannot read or write outside its arrays: every index is checked, with `--wrap` too. Three limits are yours to set:
+A function that reads what a visitor sent, such as a parser, cannot read or write outside its arrays: every index is checked, with `--wrap` too. A recursion that goes too deep is an error like the others, which ends the request and not the server. Two limits are yours to set:
 
 - Size. Zeus has no memory limit, so refuse a length that is too large before you allocate for it.
 - Time. Nothing interrupts a call that takes too long.
-- Depth. A recursion that goes too deep crashes the whole server, not only the request. Count the depth and stop with `throw`.
 
-```zeus stops
-def depth(text: String, at: Int, level: Int) -> Int
-  throw "nested too deep" if level > 100
-  return level if at == text.bytesize or text.byte(at) != 91
-
-  depth(text, at + 1, level + 1)
-end
-
-let deep: Byte[] = Array.new(5000, 91)
-print(depth(deep.to_s, 0, 0))
-```
-
-```error
-error: nested too deep
-  --> main.zs:2:3
-```
+On macOS, a recursion without end still stops a server in production: there Zeus does not find the end of the stack that Soli gives to a request. Count the depth and stop with `throw`, or start the server with `SOLI_COROUTINES=0`.

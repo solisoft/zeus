@@ -19,11 +19,13 @@ static uint64_t any_number(void) {
   return (uint64_t)a << 32 | b;
 }
 
-static void find_stack(char **low, char **high) {
+static ZRange find_stack(void) {
   ULONG_PTR from, to;
   GetCurrentThreadStackLimits(&from, &to);
-  *low = (char *)from, *high = (char *)to;
+  return (ZRange){(char *)from, (char *)to};
 }
+// The stack of a fiber is that of the thread while it runs.
+static ZRange find_memory(const char *p) { (void)p; return find_stack(); }
 static void wish_large_pages(char *p, size_t size) { (void)p, (void)size; }
 
 #ifdef __x86_64__

@@ -654,6 +654,25 @@ fn keeps_threads_between_calls() {
     }
 }
 
+/// A recursion without end is an error on the stack of a coroutine too: see
+/// `tests/host/stacks.c`.
+#[test]
+#[cfg(target_os = "linux")]
+fn finds_the_end_of_any_stack() {
+    let tmp = Temp::new("stacks");
+    let (so, host) = (tmp.lib("stacks"), tmp.file("host"));
+    let out = zeus(&["build", "tests/host/stacks.zs", "--lib", "-o", &so]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let cc = Command::new("clang")
+        .args(["-D_GNU_SOURCE", "-Wall", "-Werror", "tests/host/stacks.c", "-o", &host, "-ldl"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .unwrap();
+    assert!(cc.status.success(), "{}", text(&cc.stderr));
+    let run = Command::new(&host).arg(&so).output().unwrap();
+    assert_eq!(text(&run.stdout) + &text(&run.stderr), "stacks ok\n", "{:?}", run.status);
+}
+
 /// `examples/writer`: a few steps of learning, then a few characters.
 #[test]
 fn learns_to_write() {

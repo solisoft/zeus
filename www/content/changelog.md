@@ -2,6 +2,14 @@
 
 What each version brings, the newest first.
 
+## 1.0
+
+Not released yet. Nothing new: from this version on, a program [keeps its meaning](/docs/specification#the-promise).
+
+**Repairs**
+
+- A recursion without end stopped a whole Soli server in production, when the call ran on the stack that Soli gives to a request. On Linux it is now an error, which the application can catch.
+
 ## 0.8
 
 Not released yet. The language stops changing: this version makes sure of what is there.
