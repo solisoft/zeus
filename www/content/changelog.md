@@ -4,7 +4,7 @@ What each version brings, the newest first.
 
 ## 1.0
 
-Not released yet. Nothing new: from this version on, a program [keeps its meaning](/docs/specification#the-promise).
+Not released yet. Nothing new: from this version on, a program [keeps its meaning](/docs/specification#the-promise). The documentation was read again from end to end, and every figure in it measured again.
 
 **Repairs**
 
