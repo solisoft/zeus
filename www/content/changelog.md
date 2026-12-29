@@ -17,6 +17,7 @@ Not released yet, but all of this works in the current source.
 
 **Tools**
 
+- Zeus runs on macOS too, on Apple processors. Every change is tested there, and on Linux with x86 and ARM processors.
 - `zeus fmt` gives programs one layout, and `zeus fmt --check` tells whether they have it. [Format](/docs/command-line#format)
 - `-g` keeps the lines and the variables for gdb, lldb and perf, and `-O0` turns the optimiser off. [Debug and profile](/docs/command-line#debug-and-profile) shows how to use them.
 

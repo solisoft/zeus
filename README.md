@@ -42,7 +42,7 @@ zeus fmt file.zs                  # one layout for every program
 zeus context file.zs name         # what is needed to change one function
 ```
 
-Zeus is young: version 0.1, tested on Linux only, and the language may still
+Zeus is young: version 0.1, tested on Linux and macOS, and the language may still
 change. `Zeus.load`, which opens a library from Soli, is not in a released
 version of Soli yet.
 
