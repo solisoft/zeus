@@ -65,6 +65,16 @@ describe("the documentation") do
     end
   end
 
+  test("shows water on the page about JavaScript, with the files it loads") do
+    body = res_body(get("/docs/browser"))
+    assert_contains(body, "<figure class=\"water\"")
+    for file in ["js/ripples.js", "js/ripples-plain.js", "js/water.js", "images/water.webp"]
+      assert_contains(body, "\"/#{file}?v=")
+      assert_eq(res_status(get("/#{file}")), 200)
+    end
+    assert_eq(res_header(get("/js/ripples.wasm"), "content-type"), "application/wasm")
+  end
+
   test("gives the overview one address") do
     response = get("/docs/overview")
     assert_eq(res_status(response), 302)

@@ -7,6 +7,8 @@ zeus — a compiled sibling of Soli for low-level work
   zeus build FILE.zs [-o OUT]      compile to an executable
   zeus build FILE.zs --lib         compile to a shared library, with its C
                                    header and a JSON manifest beside it
+  zeus build FILE.zs --wasm        compile to WebAssembly, with a JavaScript
+                                   module beside it that loads it
   zeus check FILE.zs [--json]      report errors, without compiling
   zeus fix FILE.zs                 apply the corrections that are safe
   zeus fmt FILE.zs... [--check]    put spaces, indentation and empty lines in

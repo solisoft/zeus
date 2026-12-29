@@ -43,7 +43,7 @@ The shaded lines run in an `arena`: everything they allocate, the array that `sp
 | Memory | managed for you | arenas |
 | Good at | routes, models, views, interfaces, calls to AI models | arrays, bytes, text and numbers in bulk |
 
-They meet in a shared library: `zeus build --lib` compiles functions that a [C program](/docs/c) or a [Soli application](/docs/soli) can call.
+They meet in a shared library: `zeus build --lib` compiles functions that a [C program](/docs/c) or a [Soli application](/docs/soli) can call. With `--wasm` the same functions run [in the browser](/docs/browser).
 
 ## What to expect
 

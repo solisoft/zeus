@@ -10,6 +10,8 @@ mod ir;
 mod lexer;
 mod parser;
 mod source;
+
+mod wasm;
 mod writes;
 
 use std::path::{Path, PathBuf};
@@ -24,6 +26,8 @@ const USAGE: &str = "zeus — a compiled sibling of Soli for low-level work
   zeus build FILE.zs [-o OUT]      compile to an executable
   zeus build FILE.zs --lib         compile to a shared library, with its C
                                    header and a JSON manifest beside it
+  zeus build FILE.zs --wasm        compile to WebAssembly, with a JavaScript
+                                   module beside it that loads it
   zeus check FILE.zs [--json]      report errors, without compiling
   zeus fix FILE.zs                 apply the corrections that are safe
   zeus fmt FILE.zs... [--check]    put spaces, indentation and empty lines in
@@ -110,7 +114,7 @@ fn run() -> Result<ExitCode, String> {
         at.map(|i| args.remove(i)).is_some()
     };
     let (json, wrap, native) = (flag("--json"), flag("--wrap"), flag("--native"));
-    let (lib, emit, debug) = (flag("--lib"), flag("--emit-ir"), flag("-g"));
+    let (lib, emit, debug, wasm) = (flag("--lib"), flag("--emit-ir"), flag("-g"), flag("--wasm"));
     let fast = !flag("-O0");
     let only_check = flag("--check");
     let mut out = None;
@@ -143,6 +147,9 @@ fn run() -> Result<ExitCode, String> {
     };
     if rest.len() != (cmd == "context") as usize {
         return Err(format!("wrong number of arguments for `zeus {cmd}`\n\n{USAGE}"));
+    }
+    if wasm && (cmd != "build" || lib || native) {
+        return Err("`--wasm` is an option of `zeus build`, without `--lib` or `--native`".into());
     }
     let path = Path::new(file);
     let mut edited = Edited::new();
@@ -184,7 +191,7 @@ fn run() -> Result<ExitCode, String> {
             println!("{}", text.trim_end());
         }
         "run" | "build" if emit => {
-            print!("{}", codegen::generate(&module, &src, &codegen::Options { overflow: !wrap, debug, fast }));
+            print!("{}", codegen::generate(&module, &src, &codegen::Options { overflow: !wrap, debug, fast, wasm }));
         }
         "run" => {
             let dir = build::Scratch::new()?;
@@ -201,13 +208,19 @@ fn run() -> Result<ExitCode, String> {
         }
         "build" => {
             let name = build::module_name(path);
-            let default = if lib {
+            let default = if wasm {
+                path.with_extension("js")
+            } else if lib {
                 path.with_file_name(format!("lib{name}{}", std::env::consts::DLL_SUFFIX))
             } else {
                 path.with_extension("")
             };
             let out = out.unwrap_or(default);
-            build::compile(&module, &src, path, &out, &opts)?;
+            if wasm {
+                build::compile_wasm(&module, &src, &out, &opts)?;
+            } else {
+                build::compile(&module, &src, path, &out, &opts)?;
+            }
             println!("{}", out.display());
         }
         _ => {}

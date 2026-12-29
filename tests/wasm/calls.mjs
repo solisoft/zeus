@@ -1,0 +1,85 @@
+// Calls functions of the modules beside this copy, with every type.
+import assert from "node:assert/strict";
+import * as cores from "./cores.js";
+import * as names from "./names.js";
+import zeus, * as results from "./results.js";
+import * as singles from "./singles.js";
+import * as writes from "./writes.js";
+
+// Results, each in the array that has the same items.
+assert.deepEqual(results.squares(4), new BigInt64Array([0n, 1n, 4n, 9n]));
+assert.deepEqual(results.halves([1, 2.5]), new Float64Array([0.5, 1.25]));
+assert.deepEqual(results.singles(new Float64Array([0.1])), new Float32Array([0.1]));
+assert.deepEqual(results.letters("é😀\0"), new TextEncoder().encode("é😀\0"));
+assert.deepEqual(results.positive([1, -1n, 2 ** 40]), [true, false, true]);
+assert.deepEqual(results.squares(0), new BigInt64Array(0));
+assert.equal(results.squares(200000).length, 200000);
+assert.equal(singles.half(0.1), Math.fround(0.05));
+assert.equal(singles.similarity([1, 2], [3, 4]), 11);
+
+// A number when it is exact, and otherwise a BigInt.
+assert.equal(names.same(2 ** 53 - 1), 2 ** 53 - 1);
+assert.equal(names.same(2n ** 53n), 2n ** 53n);
+assert.equal(names.same(-(2n ** 63n)), -(2n ** 63n));
+assert.equal(names.after(255), 0);
+assert.equal(names.opposite(true), false);
+assert.equal(names.hello("Zoé \ufeff"), "hello Zoé \ufeff");
+assert.equal(names.hello("\ufeff"), "hello \ufeff");
+assert.equal(names.bytes(new Uint8ClampedArray([1, 300])), 256);
+assert.equal(names.delete(2, 3), 23);
+assert.equal(names.curve(0.5), Math.sin(0.5) + 0.5 ** 1.5);
+
+// What a function writes comes back in the same array.
+const xs = new Float32Array([1, 2]);
+assert.equal(singles.scale(xs, 1.5), 4.5);
+assert.deepEqual(xs, new Float32Array([1.5, 3]));
+const a = new BigInt64Array([5n]), b = new BigInt64Array([6n]);
+writes.direct_rw(a, b);
+assert.deepEqual([a[0], b[0]], [5n, 5n]);
+const given = new BigInt64Array([1n, 2n]);
+assert.deepEqual(results.same(given), new BigInt64Array([7n, 2n]));
+assert.deepEqual(given, new BigInt64Array([7n, 2n]));
+const longer = new BigInt64Array([1n, 2n]);
+assert.equal(names.adds(longer), 3);
+assert.deepEqual(longer, new BigInt64Array([9n, 2n]));
+
+// What does not fit is refused, with the name of the argument.
+const refused = (f, kind, message) => assert.throws(f, { constructor: kind, message });
+refused(() => results.squares(1.5), TypeError, "`n` must be a whole number, got 1.5");
+refused(() => results.squares("1"), TypeError, "`n` must be a whole number, got String");
+refused(() => results.squares(), TypeError, "`n` must be a whole number, got undefined");
+refused(() => names.same(2n ** 63n), RangeError, `\`n\`: ${2n ** 63n} does not fit in 64 bits`);
+refused(() => names.after(256), RangeError, "`b`: 256 does not fit in a byte");
+refused(() => names.opposite(1), TypeError, "`b` must be true or false, got 1");
+refused(() => names.hello(null), TypeError, "`name` must be a string, got null");
+refused(() => results.halves([1, "2"]), TypeError, "`xs` must be a number, got String");
+refused(() => results.halves(new Float32Array(1)), TypeError, "`xs` must be a Float64Array or an array, got Float32Array");
+refused(() => results.same([1]), TypeError, "`xs` must be a BigInt64Array, got Array");
+
+// An error of the function is an exception with its place, and what comes after
+// works. Its memory is given back: this would fill it otherwise.
+assert.throws(
+  () => cores.divide(new BigInt64Array(9), new BigInt64Array([1n, 1n, 0n])),
+  (e) => e.name === "ZeusError" && e.line === 21 && e.message.startsWith("division by zero at ") && e.file.endsWith("cores.zs"),
+);
+for (let i = 0; i < 3000; i++) assert.throws(() => names.fails(100000));
+assert.throws(() => names.down(1e9), /too many nested calls/);
+for (let i = 0; i < 300; i++) assert.throws(() => names.down(1e9));
+for (let i = 0; i < 300; i++) assert.throws(() => names.texts(1e9), /too many nested calls/);
+assert.equal(names.down(1000), 1000);
+assert.equal(names.texts(9), 56);
+assert.throws(() => names.room(1e12), /out of memory|too large/);
+assert.equal(names.room(3e6), 3e6);
+
+// What is printed, from a call or outside, and a call during another one.
+const lines = [];
+names.default.print = (text) => {
+  lines.push(text);
+  if (text === "first") assert.equal(names.hello("again"), "hello again");
+};
+names.says("first");
+names.says("é".repeat(5000) + "\nend");
+assert.ok(lines.join("\n") === "first\n" + "é".repeat(5000) + "\nend");
+assert.equal(zeus.run, undefined);
+assert.equal(typeof names.default.run, "function");
+console.log("calls ok");

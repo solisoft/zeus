@@ -38,6 +38,7 @@ cargo build --release             # target/release/zeus
 zeus run examples/tour.zs         # compile and run
 zeus build examples/tour.zs       # an executable
 zeus build examples/stats.zs --lib    # libstats.so (.dylib on macOS), stats.h, stats.json
+zeus build examples/pixels.zs --wasm  # pixels.wasm, and pixels.js that loads it
 zeus check file.zs --json         # errors, for a tool to read
 zeus fix file.zs                  # apply the corrections that are safe
 zeus fmt file.zs                  # one layout for every program
@@ -57,6 +58,7 @@ The documentation is plain Markdown, in `www/content`:
 - [Memory](www/content/memory.md): arenas, and what the compiler refuses
 - [From Soli](www/content/soli.md), [from Python](www/content/python.md) and
   [from C](www/content/c.md)
+- [In the browser](www/content/browser.md), compiled to WebAssembly
 - [Command line](www/content/command-line.md) and [errors](www/content/errors.md)
 - [Performance](www/content/performance.md): about the speed of C, except in
   loops over integers while the overflow check is on

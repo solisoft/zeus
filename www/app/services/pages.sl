@@ -11,6 +11,7 @@ const DOC_GROUPS = [
   {"name": "Connect", "pages": [
     ["soli", "From Soli"],
     ["python", "From Python"],
+    ["browser", "From JavaScript"],
     ["c", "From C"]
   ]},
   {"name": "Look up", "pages": [
@@ -35,6 +36,7 @@ const DIVINE_NAMES = {
   "memory": ["ΕΡΚΕΙΟΣ", "Herkeios", "who guards the walled courtyard"],
   "soli": ["ΟΜΟΓΝΙΟΣ", "Homognios", "who watches over kin"],
   "python": ["ΞΕΝΙΟΣ", "Xenios", "who protects the guest"],
+  "browser": ["ΠΑΝΕΛΛΗΝΙΟΣ", "Panhellenios", "of all the Greeks, wherever they are"],
   "c": ["ΠΑΤΡΩΙΟΣ", "Patroos", "of the ancestors"],
   "command-line": ["ΒΑΣΙΛΕΥΣ", "Basileus", "the king, who commands"],
   "errors": ["ΝΑΙΟΣ", "Naios", "who answers at Dodona"],

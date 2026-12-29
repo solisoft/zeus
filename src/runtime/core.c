@@ -3,6 +3,31 @@
 // which say how to fail, to get memory and to print. It is part of every
 // program, so it stays small.
 
+// ---- numbers ---------------------------------------------------------------
+
+#ifdef __wasm__
+// It has no product of 64 bits by 64 with all its bits.
+static uint64_t wide(uint64_t a, uint64_t b, uint64_t *low) {
+  uint64_t a0 = (uint32_t)a, a1 = a >> 32, b0 = (uint32_t)b, b1 = b >> 32;
+  uint64_t mid = a1 * b0 + (a0 * b0 >> 32);
+  __asm__("" : "+r"(mid)); // or clang sees what this is, and calls `zs_product`
+  uint64_t other = a0 * b1 + (uint32_t)mid;
+  *low = a * b;
+  return a1 * b1 + (mid >> 32) + (other >> 32);
+}
+// What clang calls for a product of 128 bits: usually it is in a library.
+void zs_product(uint64_t *out, uint64_t a, uint64_t a_high, uint64_t b, uint64_t b_high) {
+  uint64_t high = wide(a, b, out);
+  out[1] = high + a * b_high + a_high * b;
+}
+#else
+static uint64_t wide(uint64_t a, uint64_t b, uint64_t *low) {
+  unsigned __int128 r = (unsigned __int128)a * b;
+  *low = (uint64_t)r;
+  return (uint64_t)(r >> 64);
+}
+#endif
+
 // Writes `v` so that it ends at `end`, and returns where it starts.
 static char *fmt_int(char *end, int64_t v) {
   uint64_t u = v < 0 ? 0 - (uint64_t)v : (uint64_t)v;
@@ -134,12 +159,11 @@ ZArray *zs_array_new(ZArena *a, int64_t n, int64_t elem, int32_t line, int32_t c
 void zs_array_grow(ZArray *x, int64_t elem) {
   ZArena *a = x->arena;
   int64_t cap = x->cap < 4 ? 8 : x->cap * 2;
-  size_t old = ((size_t)(x->cap * elem) + 15) & ~(size_t)15;
-  size_t new = ((size_t)(cap * elem) + 15) & ~(size_t)15;
-  if (x->data + old == a->ptr && (size_t)(a->end - x->data) >= new) {
+  int64_t old = (x->cap * elem + 15) & ~15ll, new = (cap * elem + 15) & ~15ll;
+  if (x->data + old == a->ptr && a->end - x->data >= new) {
     a->ptr = x->data + new; // The last thing allocated grows where it is.
   } else {
-    char *p = zs_alloc(a, (int64_t)new);
+    char *p = zs_alloc(a, new);
     memcpy(p, x->data, (size_t)(x->len * elem));
     x->data = p;
   }
@@ -327,8 +351,8 @@ typedef struct { uint64_t mark; ZStr key; } StrEntry;
 #define K1 0xe7037ed1a0b428dbu
 
 static uint64_t mix(uint64_t a, uint64_t b) {
-  unsigned __int128 r = (unsigned __int128)a * b;
-  return (uint64_t)r ^ (uint64_t)(r >> 64);
+  uint64_t low, high = wide(a, b, &low);
+  return low ^ high;
 }
 static uint64_t read8(const char *p) { uint64_t v; memcpy(&v, p, 8); return v; }
 static uint64_t read4(const char *p) { uint32_t v; memcpy(&v, p, 4); return v; }
@@ -435,7 +459,7 @@ void *zs_hash_add_int(ZHash *h, int64_t key, int64_t size) {
   return e;
 }
 // The key is copied to where the hash lives when it may not last as long.
-void *zs_hash_add_str(ZHash *h, const ZStr *key, int64_t size, uint8_t copy) {
+void *zs_hash_add_str(ZHash *h, const ZStr *key, int64_t size, _Bool copy) {
   uint64_t mark = hash_str(key);
   StrEntry *e = find_str(h, mark, size, key);
   if (e) return e;
@@ -510,8 +534,9 @@ void zs_bytes_str(ZStr *out, ZArena *a, const ZArray *x) {
 // `near` says that the number below is twice as close as the one above.
 typedef struct { uint64_t digits; int exp; } ZDigits;
 static uint64_t times_odd(const uint64_t *g, uint64_t c) {
-  unsigned __int128 low = (unsigned __int128)g[1] * c, high = (unsigned __int128)g[0] * c + (uint64_t)(low >> 64);
-  return (uint64_t)(high >> 64) | ((uint64_t)high > 1);
+  uint64_t rest, low, carry = wide(g[1], c, &rest), high = wide(g[0], c, &low);
+  low += carry;
+  return (high + (low < carry)) | (low > 1);
 }
 static ZDigits shortest(uint64_t c, int q, int near) {
   int k = (q * 1262611 - (near ? 524031 : 0)) >> 22; // the power of ten below
@@ -662,7 +687,7 @@ int64_t zs_sum_byte(const ZArray *a) {
   for (int64_t i = 0; i < a->len; i++) sum += (uint8_t)a->data[i];
   return sum;
 }
-static int64_t sum_int(const int64_t *a, const int64_t *b, int64_t n, uint8_t check, int32_t line, int32_t col) {
+static int64_t sum_int(const int64_t *a, const int64_t *b, int64_t n, _Bool check, int32_t line, int32_t col) {
   uint64_t wrapped = 0;
   if (!check) {
     for (int64_t i = 0; i < n; i++) wrapped += (uint64_t)a[i] * (b ? (uint64_t)b[i] : 1);
@@ -675,10 +700,10 @@ static int64_t sum_int(const int64_t *a, const int64_t *b, int64_t n, uint8_t ch
   }
   return sum;
 }
-int64_t zs_sum_int(const ZArray *a, uint8_t check, int32_t line, int32_t col) {
+int64_t zs_sum_int(const ZArray *a, _Bool check, int32_t line, int32_t col) {
   return sum_int((const int64_t *)a->data, NULL, a->len, check, line, col);
 }
-int64_t zs_dot_int(const ZArray *a, const ZArray *b, uint8_t check, int32_t line, int32_t col) {
+int64_t zs_dot_int(const ZArray *a, const ZArray *b, _Bool check, int32_t line, int32_t col) {
   same_length(a, b, line, col);
   return sum_int((const int64_t *)a->data, (const int64_t *)b->data, a->len, check, line, col);
 }

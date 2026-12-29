@@ -1,5 +1,5 @@
 <%- partial("docs/title", {"title": @page["title"]}) %>
-<%- @page["html"] %>
+<%- @page["html"].replace("<!-- water -->", partial("docs/water", {})) %>
 <nav class="pager" aria-label="Previous and next page">
   <% if @page["previous"] %>
     <a rel="prev" href="<%= Pages.path(@page["previous"][0]) %>"><small>Previous</small><%= @page["previous"][1] %></a>

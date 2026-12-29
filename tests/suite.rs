@@ -406,6 +406,99 @@ fn builds_a_library_for_c() {
     assert_eq!(text(&run.stdout) + &text(&run.stderr), "host ok\n");
 }
 
+fn has_webassembly() -> bool {
+    let has = |program: &str, ask: &str, word: &str| {
+        Command::new(program).arg(ask).output().is_ok_and(|o| text(&o.stdout).contains(word))
+    };
+    let found = has("clang", "--print-targets", "wasm32") && has("node", "--version", "v");
+    if !found {
+        eprintln!("node or the wasm32 target of clang is not here: WebAssembly is not tested");
+    }
+    found
+}
+
+/// Every program gives the same answer in WebAssembly, and its functions are
+/// called from JavaScript.
+#[test]
+fn runs_in_webassembly() {
+    if !has_webassembly() {
+        return;
+    }
+    let tmp = Temp::new("wasm");
+    let build = |f: &str, js: &str, extra: &str| {
+        let out = zeus(
+            &["build", f, "--wasm", extra, "-o", js][..].iter().filter(|a| !a.is_empty()).copied().collect::<Vec<_>>(),
+        );
+        same("build", &text(&out.stderr), "")
+    };
+    let node = |script: &str, args: &[String]| {
+        let out = Command::new("node").arg(script).args(args).output().unwrap();
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        text(&out.stdout)
+    };
+    let copy = |f: &str, extra: &str| tmp.file(&format!("{}{extra}.js", f.replace(['/', '.'], "_")));
+    let folders = ["tests/run", "tests/soli", "tests/fail"];
+    let mut made = Vec::new();
+    for folder in folders {
+        each(folder, |f| ["", "-O0"].iter().try_for_each(|extra| build(f, &copy(f, extra), extra)));
+        for e in std::fs::read_dir(root(folder)).unwrap() {
+            let name = e.unwrap().file_name().to_string_lossy().into_owned();
+            if name.ends_with(".zs") {
+                made.extend(["", "-O0"].map(|extra| copy(&format!("{folder}/{name}"), extra)));
+            }
+        }
+    }
+    node("tests/wasm/run.mjs", &made);
+    for folder in folders {
+        each(folder, |f| {
+            for extra in ["", "-O0"] {
+                let got = read(copy(f, extra) + ".out");
+                let Some(fails) =
+                    read(root(f)).strip_prefix("# fails: ").map(|s| s.lines().next().unwrap().to_string())
+                else {
+                    same(extra, &got, &read(root(f).with_extension("out")))?;
+                    continue;
+                };
+                // The engine stops a recursion, and does not say where.
+                let (message, at) = fails.rsplit_once(" at ").unwrap();
+                let want = match message.strip_prefix("too many nested calls") {
+                    Some(_) => "error: too many nested calls: a function calls itself".into(),
+                    None => format!("error: {message}\n  --> {f}:{at}\n"),
+                };
+                if !got.contains(&want) {
+                    return Err(format!("{extra} {got}\n--- expected\n{want}"));
+                }
+            }
+            Ok(())
+        });
+    }
+
+    for name in ["cores", "names", "results", "singles", "writes"] {
+        build(&format!("tests/lib/{name}.zs"), &tmp.file(&format!("{name}.js")), "").unwrap();
+    }
+    std::fs::copy(root("tests/wasm/calls.mjs"), tmp.file("calls.mjs")).unwrap();
+    assert_eq!(node(&tmp.file("calls.mjs"), &[]), "calls ok\n");
+
+    // The demo of the site is what this compiler makes, and works as it is there.
+    build("examples/ripples.zs", &tmp.file("ripples.js"), "").unwrap();
+    let kept = |name: &str| root("www/public/js").join(name);
+    let again = "run zeus build examples/ripples.zs --wasm -o www/public/js/ripples.js";
+    assert_eq!(read(tmp.file("ripples.js")), read(kept("ripples.js")), "{again}");
+    for folder in [root("www/public/js"), tmp.0.clone()] {
+        let both = [folder.join("ripples.js"), kept("ripples-plain.js")].map(|f| f.to_string_lossy().into_owned());
+        assert_eq!(node("tests/wasm/water.mjs", &both), "water ok\n");
+    }
+
+    // A file that zeus did not write stays.
+    let mine = tmp.file("mine.js");
+    std::fs::write(&mine, "let x;\n").unwrap();
+    assert!(build("tests/lib/names.zs", &mine, "").unwrap_err().contains("choose another name with `-o`"));
+    assert_eq!(read(&mine), "let x;\n");
+    let c = tmp.file("c.zs");
+    std::fs::write(&c, "extern def getpid -> Int\nprint(getpid())\n").unwrap();
+    assert!(build(&c, &tmp.file("c.js"), "").unwrap_err().contains("`getpid` is a function of C"));
+}
+
 #[test]
 fn is_called_from_python() {
     if !has_python() {
@@ -507,6 +600,7 @@ fn agrees_with_the_documentation() {
     let run = |args: &[&str]| compiler().current_dir(&tmp.0).args(args).output().expect("zeus starts");
     let lib = zeus(&["build", "examples/stats.zs", "--lib", "-o", &tmp.file("libstats.so")]);
     assert!(lib.status.success(), "{}", text(&lib.stderr));
+    let web = has_webassembly();
     let mut codes_shown = String::new();
     let mut pages = 0;
     for entry in std::fs::read_dir(root("www/content")).unwrap() {
@@ -525,7 +619,15 @@ fn agrees_with_the_documentation() {
                     assert!(out.status.success(), "{at}\n{}", text(&out.stderr));
                     last = text(&out.stdout);
                 }
-                ["zeus", "in", file] => std::fs::write(tmp.file(file), &body).unwrap(),
+                ["zeus", "in", file] => {
+                    std::fs::write(tmp.file(file), &body).unwrap();
+                    let out = run(&["fmt", file]);
+                    assert_eq!(text(&out.stdout) + &text(&out.stderr), "", "{at}\nshould be\n{}", read(tmp.file(file)));
+                    if page.ends_with("browser.md") && web {
+                        let out = run(&["build", file, "--wasm"]);
+                        assert_eq!(text(&out.stderr), "", "{at}");
+                    }
+                }
                 ["zeus", kind, json @ ..] => {
                     std::fs::write(&main, &body).unwrap();
                     let cmd = if *kind == "stops" { "run" } else { "check" };
@@ -543,7 +645,13 @@ fn agrees_with_the_documentation() {
                     assert!(out.status.success(), "{at}\n{}", text(&out.stderr));
                     last = text(&out.stdout);
                 }
-                ["python"] => last = SKIPPED.to_string(),
+                ["javascript"] if web => {
+                    let mut node = Command::new("node");
+                    let out = node.current_dir(&tmp.0).args(["--input-type=module", "-e", &body]).output().unwrap();
+                    assert!(out.status.success(), "{at}\n{}", text(&out.stderr));
+                    last = text(&out.stdout);
+                }
+                ["python" | "javascript"] => last = SKIPPED.to_string(),
                 ["output"] if last == SKIPPED => {}
                 ["output"] => assert_eq!(body, last, "{at}"),
                 ["error"] => assert_eq!(body.trim(), last.replace("\n1 error\n", "").trim(), "{at}"),
@@ -565,7 +673,7 @@ fn agrees_with_the_documentation() {
         }
         pages += 1;
     }
-    assert!(pages >= 11, "{pages} pages");
+    assert!(pages >= 13, "{pages} pages");
     let sources: String =
         ["lexer", "parser", "check", "source"].iter().map(|f| read(root(&format!("src/{f}.rs")))).collect();
     for (i, _) in sources.match_indices("\"E0") {

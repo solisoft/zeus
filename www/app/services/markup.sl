@@ -52,6 +52,17 @@ const PYTHON_WORDS = [
   "in",
   "try"
 ]
+const JAVASCRIPT_WORDS = [
+  "catch",
+  "const",
+  "from",
+  "if",
+  "import",
+  "instanceof",
+  "new",
+  "throw",
+  "try"
+]
 const C_TYPES = ["char", "double", "int", "void"]
 # The lines of Zeus that have their own `end`, by their first word or by a later
 # one: `x = match n`, `=> begin`, `xs.each do |x|`.
@@ -173,7 +184,7 @@ class Markup
 
     return Markup.paint_shell(safe, "[\\w./]+") if lang == "bash"
     return Markup.paint_shell(safe, "zeus") if lang == "help"
-    unless ["zeus", "soli", "context", "c", "python", "json"].includes?(lang)
+    unless ["zeus", "soli", "context", "c", "python", "javascript", "json"].includes?(lang)
       return safe
     end
 
@@ -182,7 +193,11 @@ class Markup
       return safe.gsub("^(#\\w+)( .*)$", "<span class=\"k\">$1</span><span class=\"s\">$2</span>")
     end
 
-    words = {"c": C_WORDS, "python": PYTHON_WORDS}[lang] ?? RUBY_WORDS
+    words = {
+      "c": C_WORDS,
+      "python": PYTHON_WORDS,
+      "javascript": JAVASCRIPT_WORDS
+    }[lang] ?? RUBY_WORDS
     Markup.paint_code(line, words, lang == "json")
   end
 

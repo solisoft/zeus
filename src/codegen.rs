@@ -16,6 +16,7 @@ pub struct Options {
     pub debug: bool,
     /// LLVM will optimise.
     pub fast: bool,
+    pub wasm: bool,
 }
 
 const HEADER: &str = "%str = type { ptr, i64 }
@@ -74,6 +75,7 @@ declare void @zs_fail_user(ptr, i32, i32) cold noreturn nounwind
 declare {i64, i1} @llvm.sadd.with.overflow.i64(i64, i64)
 declare {i64, i1} @llvm.ssub.with.overflow.i64(i64, i64)
 declare {i64, i1} @llvm.smul.with.overflow.i64(i64, i64)
+declare void @llvm.assume(i1)
 declare ptr @llvm.stacksave()
 declare i64 @llvm.fptosi.sat.i64.f64(double)
 declare i64 @llvm.abs.i64(i64, i1)
@@ -300,6 +302,10 @@ impl<'a> Gen<'a> {
         out.push_str("@.false = private unnamed_addr constant [5 x i8] c\"false\"\n");
         out.push_str(&globals);
         out.push_str(TBAA);
+        // A length is never negative, nor larger than what a memory holds: with
+        // that, LLVM sees that much of the arithmetic on indexes cannot overflow.
+        let most = 1i64 << if self.opts.wasm { 31 } else { 56 };
+        let _ = writeln!(out, "!17 = !{{i64 0, i64 {most}}}\n!18 = !{{}}");
         if let Some(d) = &self.debug {
             out.push_str("declare void @llvm.dbg.declare(metadata, metadata, metadata)\n");
             out.push_str(d.shared());
@@ -503,7 +509,8 @@ impl<'a> Gen<'a> {
             return (code, String::new());
         }
         let body = std::mem::take(&mut self.body);
-        if f.recursive {
+        // An engine of WebAssembly stops a recursion without end by itself.
+        if f.recursive && !self.opts.wasm {
             self.mark(f.span.start);
             self.stack_check(f.span);
         }
@@ -796,9 +803,8 @@ impl<'a> Gen<'a> {
                 self.expr(e);
             }
             TStmt::If { cond, then, els } => {
-                let c = self.expr(cond);
                 let (yes, no, end) = (self.label("then"), self.label("else"), self.label("end"));
-                self.branch(&c, &yes, &no);
+                self.test(cond, &yes, &no);
                 self.open(&yes);
                 self.block(then);
                 let a = self.done;
@@ -815,8 +821,7 @@ impl<'a> Gen<'a> {
                 let (test, run, stop) = (self.label("while"), self.label("do"), self.label("end"));
                 self.jump(&test);
                 self.open(&test);
-                let c = self.expr(cond);
-                self.branch(&c, &run, &stop);
+                self.test(cond, &run, &stop);
                 self.open(&run);
                 self.loop_body(body, &test, &stop);
                 self.jump(&test);
@@ -831,7 +836,13 @@ impl<'a> Gen<'a> {
                 let first = self.tmp(&format!("icmp {} i64 {a}, {b}", if *inclusive { "sle" } else { "slt" }));
                 // The counter lives apart from the variable and stops on the
                 // last value, so `0..n` works up to the largest Int.
-                let last = if *inclusive { b } else { self.tmp(&format!("sub i64 {b}, 1")) };
+                let last = if *inclusive { b.clone() } else { self.tmp(&format!("sub i64 {b}, 1")) };
+                // One comparison without signs says both ends, when it can.
+                let end = if *inclusive { "le" } else { "lt" };
+                let known = match a.parse::<i64>() {
+                    Ok(0..) => vec![format!("u{end} {b}")],
+                    _ => vec![format!("sge {a}"), format!("s{end} {b}")],
+                };
                 self.line(&format!("store i64 {a}, ptr {slot}"));
                 self.branch(&first, &run, &stop);
                 self.open(&run);
@@ -850,11 +861,11 @@ impl<'a> Gen<'a> {
                     self.branch(&ok, &quick, &checked);
                     self.open(&quick);
                     let outer = self.inside.replace((*var, arrays));
-                    self.count(&slot, &last, body, &stop);
+                    self.count(&slot, &last, &known, body, &stop);
                     self.inside = outer;
                     self.open(&checked);
                 }
-                self.count(&slot, &last, body, &stop);
+                self.count(&slot, &last, &known, body, &stop);
                 self.open(&stop);
             }
             TStmt::Parallel(p) => {
@@ -984,11 +995,21 @@ impl<'a> Gen<'a> {
         self.loops.pop();
     }
 
-    /// The turns of a loop, from the number in `slot` to `last`.
-    fn count(&mut self, slot: &str, last: &str, body: &[TStmt], stop: &str) {
+    /// The turns of a loop, from the number in `slot` to `last`. `known` is what
+    /// is true of the counter at each of them.
+    fn count(&mut self, slot: &str, last: &str, known: &[String], body: &[TStmt], stop: &str) {
         let (turn, step) = (self.label("turn"), self.label("next"));
         self.jump(&turn);
         self.open(&turn);
+        if self.opts.fast {
+            // LLVM does not find it by itself, and then knows that much of the
+            // arithmetic on the counter cannot overflow.
+            let i = self.tmp(&format!("load i64, ptr {slot}"));
+            for (is, end) in known.iter().filter_map(|k| k.split_once(' ')) {
+                let true_ = self.tmp(&format!("icmp {is} i64 {i}, {end}"));
+                self.line(&format!("call void @llvm.assume(i1 {true_})"));
+            }
+        }
         self.loop_body(body, &step, stop);
         self.jump(&step);
         self.open(&step);
@@ -1046,7 +1067,10 @@ impl<'a> Gen<'a> {
 
     fn header(&mut self, a: &str, field: usize) -> String {
         let p = self.tmp(&format!("getelementptr %arr, ptr {a}, i32 0, i32 {field}"));
-        self.tmp(&format!("load {}, ptr {p}{HDR}", if field == 0 || field == 3 { "ptr" } else { "i64" }))
+        if field == 0 || field == 3 {
+            return self.tmp(&format!("load ptr, ptr {p}{HDR}"));
+        }
+        self.tmp(&format!("load i64, ptr {p}{HDR}, !range !17"))
     }
 
     fn elem_at(&mut self, a: &str, i: &str, t: &Ty) -> String {
@@ -1373,6 +1397,31 @@ impl<'a> Gen<'a> {
         self.tmp(&format!("call ptr @zs_array_new(ptr {arena}, i64 {n}, i64 {size}, {at})"))
     }
 
+    /// Goes to `yes` or to `no`. Each part of the condition has its own jump, so
+    /// LLVM knows which ones are true further on.
+    fn test(&mut self, cond: &TExpr, yes: &str, no: &str) {
+        match &cond.kind {
+            TKind::And(l, r) => {
+                let more = self.label("and");
+                self.test(l, &more, no);
+                self.open(&more);
+                self.test(r, yes, no);
+            }
+            TKind::Or(l, r) => {
+                let more = self.label("or");
+                self.test(l, yes, &more);
+                self.open(&more);
+                self.test(r, yes, no);
+            }
+            TKind::Not(x) => self.test(x, no, yes),
+            _ => {
+                let c = self.expr(cond);
+                self.branch(&c, yes, no);
+            }
+        }
+    }
+
+    /// The value of `and` and of `or`, which may not need their second part.
     fn short(&mut self, l: &TExpr, r: &TExpr, and: bool) -> String {
         let out = self.slot("i1");
         let (more, end) = (self.label("more"), self.label("end"));
@@ -1446,7 +1495,8 @@ impl<'a> Gen<'a> {
                     let ok = self.tmp(&format!("or i1 {x}, {y}"));
                     self.guard(&ok, &format!("@zs_fail_overflow({at})"));
                 }
-                self.tmp(&format!("{} i64 {a}, {b}", if op == BinOp::Div { "sdiv" } else { "srem" }))
+                let how = if op == BinOp::Div { "sdiv" } else { "srem" };
+                self.tmp(&format!("{how} i64 {a}, {b}"))
             }
             BinOp::BitAnd => self.tmp(&format!("and i64 {a}, {b}")),
             BinOp::BitOr => self.tmp(&format!("or i64 {a}, {b}")),
@@ -1462,8 +1512,17 @@ impl<'a> Gen<'a> {
 
     fn builtin(&mut self, b: Builtin, args: &[TExpr], e: &TExpr) -> String {
         use Builtin as B;
-        let v: Vec<String> = args.iter().map(|a| self.expr(a)).collect();
         let at = self.at(e.span);
+        if b == B::Assert {
+            let (good, bad) = (self.label("ok"), self.label("bad"));
+            self.test(&args[0], &good, &bad);
+            self.open(&bad);
+            self.line(&format!("call void @zs_fail_assert({at})"));
+            self.line("unreachable");
+            self.open(&good);
+            return String::new();
+        }
+        let v: Vec<String> = args.iter().map(|a| self.expr(a)).collect();
         let arena = self.arena();
         match b {
             B::Print => {
@@ -1486,10 +1545,7 @@ impl<'a> Gen<'a> {
                 String::new()
             }
             B::Clock => self.tmp("call double @zs_clock()"),
-            B::Assert => {
-                self.guard(&v[0], &format!("@zs_fail_assert({at})"));
-                String::new()
-            }
+            B::Assert => unreachable!("done before its argument"),
             B::Panic => {
                 let p = self.spill(&v[0]);
                 self.line(&format!("call void @zs_fail_user(ptr {p}, {at})"));

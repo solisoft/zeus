@@ -26,6 +26,14 @@ Almost all the time of a build goes into clang, so Zeus gives it less to do and 
 - A program of more than 5,000 lines of IR, about 500 lines of source, is cut into units that are compiled at the same time. A unit carries a copy of the small functions it calls from another one, so LLVM can still inline them. The cut depends on the program only, and every machine produces the same file.
 - The runtime is compiled once and kept in `~/.cache/zeus`, or in `$XDG_CACHE_HOME/zeus`. A new version of Zeus or of clang makes a new one. The folder can be deleted at any time.
 
+## How WebAssembly is made
+
+`--wasm` uses the same IR: addresses are 32 bits instead of 64, and every size in it is written as a question for LLVM. clang compiles the program and a runtime of its own, `src/runtime/wasm.c`, into one object, and keeps only the functions that are used.
+
+An object is nearly a module already. `src/wasm.rs` moves its addresses to leave room for the stack, gives it a memory, and names what it exports. So there is no linker to install.
+
+A failure calls a function of JavaScript that throws, and the exception goes through the running functions. What was allocated is in arenas, and `zs_close` closes them.
+
 ## How blocks are compiled
 
 The block of `map`, `filter` and the other methods is copied into the loop that the method stands for, before LLVM sees it.

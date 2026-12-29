@@ -1,0 +1,165 @@
+# Calling Zeus from JavaScript
+
+`zeus build --wasm` compiles the exported functions of a file to WebAssembly, for a page or for Node. The same function can then run in the browser and, through [Soli](/docs/soli), on the server.
+
+<!-- water -->
+
+Move over the picture, or touch it. Zeus computes the height of 436,800 points and the colour of as many pixels, 60 times a second, on one core: [`examples/ripples.zs`](https://github.com/solisoft/zeus/blob/main/examples/ripples.zs) makes 5 KB of WebAssembly. JavaScript runs [the same loops](/js/ripples-plain.js), and the time is that of one frame.
+
+```zeus in stats.zs
+export def mean(xs: Float[]) -> Float
+  assert(xs.length > 0)
+  xs.sum / xs.length
+end
+
+export def scale(xs: Float[], by: Float)
+  for i in 0...xs.length
+    xs[i] = xs[i] * by
+  end
+end
+
+export def stars(count: Int) -> String
+  text = ""
+  for i in 0...count
+    text = text + "★"
+  end
+  text
+end
+```
+
+```bash
+zeus build stats.zs --wasm      # stats.wasm, and stats.js that loads it
+```
+
+`stats.js` is a module with one function for each exported one:
+
+```javascript
+import { mean, scale, stars } from "./stats.js";
+
+console.log(mean([2, 4, 9]));
+console.log(stars(3));
+
+const xs = new Float64Array([1, 2]);
+scale(xs, 1.5);
+console.log(xs.join(" "));
+```
+
+```output
+5
+★★★
+1.5 3
+```
+
+Put the two files side by side, in `public/js` for a Soli application, and import `stats.js` from a `<script type="module">`. Nothing else is needed, not even a build step.
+
+A version in the address goes on to the other file: `import("/js/stats.js?v=2")` loads `stats.wasm?v=2`, so a cache cannot give a new one with an old one. A page that sends a `Content-Security-Policy` needs `'wasm-unsafe-eval'` in its `script-src`.
+
+clang does all the work, so the browser build needs no other tool than the ordinary one. On macOS the clang of Xcode cannot do it: `brew install llvm`, and put its folder first in the `PATH`.
+
+## What crosses
+
+| Zeus | JavaScript gives | JavaScript receives |
+|---|---|---|
+| `Int` | a whole number or a `BigInt` | a number, or a `BigInt` beyond 2<sup>53</sup>, where a number would not be exact |
+| `Float`, `Float32` | a number | a number |
+| `Bool` | `true` or `false` | `true` or `false` |
+| `Byte` | a number from 0 to 255 | a number |
+| `String` | a string | a string |
+| `Float[]` | a `Float64Array` or an array of numbers | a `Float64Array` |
+| `Float32[]` | a `Float32Array` or an array of numbers | a `Float32Array` |
+| `Int[]` | a `BigInt64Array` or an array of whole numbers | a `BigInt64Array` |
+| `Byte[]` | a `Uint8Array`, a `Uint8ClampedArray` or an array of numbers | a `Uint8Array` |
+| `Bool[]` | a `Uint8Array` or an array of booleans | an array of booleans |
+
+An argument of the wrong type is a `TypeError` that names it, and a number that does not fit is a `RangeError`. The comments in `stats.js` give these types to an editor.
+
+WebAssembly has a memory of its own, so arrays are copied on the way in, and again on the way out when the function writes in them. Copying 8 MB takes under half a millisecond. A call by itself takes about 0.1 µs, and 0.3 µs with a short array.
+
+An array that the function writes has to be a typed one: an ordinary array would be left as it was, so it is refused.
+
+## Pixels of a canvas
+
+A canvas gives its pixels as bytes, which is what a loop over `Byte[]` wants. [`examples/pixels.zs`](https://github.com/solisoft/zeus/blob/main/examples/pixels.zs) has a `blur` for them:
+
+```text
+import { blur } from "./pixels.js";
+
+const image = context.getImageData(0, 0, canvas.width, canvas.height);
+blur(image.data, image.width, 8);
+context.putImageData(image, 0, 0);
+```
+
+## When the function fails
+
+An index out of bounds, a division by zero, an overflow or a `panic` throws a `zeus.Error`, with the place in the source. `zeus` is the default export of the module.
+
+```javascript
+import zeus, { mean } from "./stats.js";
+
+try {
+  mean([]);
+} catch (e) {
+  if (!(e instanceof zeus.Error)) throw e;
+  console.log(e.message);
+  console.log(e.file, e.line, e.column);
+}
+console.log(mean([1, 2]));
+```
+
+```output
+assertion failed at stats.zs:2:3
+stats.zs 2 3
+1.5
+```
+
+The memory of the call is given back, and the next call works. A function that calls itself without end throws one too, without a line: the browser is what stops it. An array that a function had begun to write is left as it was.
+
+## Printing, and the rest of the file
+
+`print` goes to the console. To send it elsewhere, replace `zeus.print`, which receives one line or more. `zeus.run()` runs what the file has outside its functions, if it has something: that is how a whole program runs in a page.
+
+```zeus in hello.zs
+export def greet(name: String)
+  print("hello", name)
+end
+
+greet("world")
+```
+
+```javascript
+import zeus, { greet } from "./hello.js";
+
+const lines = [];
+zeus.print = (text) => lines.push(text);
+zeus.run();
+greet("page");
+console.log(lines.join(", "));
+```
+
+```output
+hello world, hello page
+```
+
+## What is different there
+
+- `parallel for` runs on one core. The answer is the same.
+- `extern def` reaches the mathematical functions that JavaScript has too, such as `sin`, `exp` or `pow`. The last digit of their answers can differ from the one of the C library. Another function of C is refused when you build.
+- A program has 4 GB of memory at most.
+- `-g` keeps the names of the functions, for the profiler of the browser. The debugger does not know the lines.
+
+The module uses vector instructions, which every browser has had since 2023.
+
+## How fast it is
+
+Milliseconds, best of 5 runs, in Node 26. `bench/web.sh` repeats them.
+
+| Program | WebAssembly | with `--wrap` | JavaScript | Compiled for the processor |
+|---|---|---|---|---|
+| `fib`, calls | 155 | | 746 | 201 |
+| `sieve`, a large array of booleans | 265 | 262 | 335 | 251 |
+| `nbody`, floats in structs | 284 | 284 | 380 | 281 |
+| `words`, small texts | 284 | 260 | 705 | 195 |
+| `dot`, sums of whole numbers | 491 | 125 | 1,342 | 142 |
+| `blur`, an image of 1920 by 1080 | 53 | 57 | 75 | 52 |
+
+WebAssembly has no instruction that says that a sum or a product overflowed, so the check costs more there than on a processor. The compiler removes it where the bounds of a loop show that the number fits, as in `blur`, but not everywhere: the water at the top of this page takes a little longer than in JavaScript. `--wrap` leaves the checks out, for a function that you have tested without it.
