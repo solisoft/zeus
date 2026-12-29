@@ -6,6 +6,10 @@ What each version brings, the newest first.
 
 Not released yet. The language stops changing: this version makes sure of what is there.
 
+**Specification**
+
+- [A page](/docs/specification) says exactly what a program means, with the grammar and the list of all the functions, and what version 1.0 promises not to change.
+
 **Language**
 
 - `panic(message)` is gone: write `throw message`, which does the same and can be caught. `zeus fix` changes it everywhere.
@@ -22,6 +26,7 @@ Not released yet. The language stops changing: this version makes sure of what i
 
 **Tests**
 
+- The grammar of the specification is read by a test, which compares it with the compiler on thousands of programs that it writes or damages.
 - Random programs are part of the repository, eleven kinds of them, each compared with C, Soli, Python or a simpler way to run the same program. New ones run every night. [Random programs](/docs/internals#random-programs) lists them.
 - The programs of every past version are kept, and must give the same answers. Of the 183 from 0.2 to 0.7, two are refused today. One changed a field of a parameter, which [is an error since 0.6](#0-6). The other called `panic`, and `zeus fix` repairs it.
 

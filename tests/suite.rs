@@ -6,6 +6,7 @@
 //! - `fail/`: programs that stop while running, with the message on line 1.
 //! - `fmt/`: programs without layout, and their `.out` with it.
 //! - `past/`: the programs of past versions, which still give the same answers.
+//! - `spec/`: the grammar of the specification, compared with the compiler.
 //! - `random/`: makers of random programs, and what to compare them with.
 //! - `run/`: programs that only Zeus runs. The `.out` file is the answer.
 //!   What they import is in `parts/`.
@@ -167,6 +168,15 @@ fn runs_programs() {
 fn keeps_its_word() {
     if has_python() {
         let out = compiler_for(Command::new(PYTHON).arg(root("tests/past/past.py"))).output().unwrap();
+        assert!(out.status.success(), "{}{}", text(&out.stdout), text(&out.stderr));
+    }
+}
+
+/// The grammar of the specification and the compiler read the same programs.
+#[test]
+fn follows_its_grammar() {
+    if has_python() {
+        let out = compiler_for(Command::new(PYTHON).arg(root("tests/spec/grammar.py"))).output().unwrap();
         assert!(out.status.success(), "{}{}", text(&out.stdout), text(&out.stderr));
     }
 }
@@ -954,6 +964,8 @@ fn agrees_with_the_documentation() {
                         assert!(made.contains(l), "{file} has no such line. {at}");
                     }
                 }
+                // `follows_its_grammar` reads this one.
+                ["grammar"] => {}
                 ["bash" | "c" | "soli" | "text"] => {}
                 _ => panic!("nothing checks this. {at}"),
             }

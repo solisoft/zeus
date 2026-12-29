@@ -139,6 +139,8 @@ The tests run the compiler on programs: the ones in `tests/bad` must be refused 
 
 `tests/past` has the programs that each version ran, as they were then. They must compile and print the same today, and so must the Python and C hosts of these versions with libraries built by this compiler. If a change of the language refuses one of them, `tests/past/changed.txt` has to say so.
 
+The [specification](/docs/specification) is tested too. `tests/spec/grammar.py` reads the grammar in the page and compares it with the compiler in both directions: it recognises the programs of the repository, writes others that the compiler must accept, and damages some, which both must refuse alike. Another test compares the list of names with that of the compiler, which editors show.
+
 The Zeus examples on this site are compiled and run by the same tests, and their output compared. A code block goes in `www/content` as Markdown:
 
 - `zeus` has to compile, and with `run` after it, to print the `output` block that follows;

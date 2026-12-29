@@ -36,6 +36,8 @@ jobs:
       - run: cargo build --release
       - if: contains(matrix.kinds, 'arenas')
         run: python3 tests/random/watched.py
+      - if: contains(matrix.kinds, 'nil')
+        run: python3 tests/spec/grammar.py --seconds 300 --first "${GITHUB_RUN_NUMBER}000000"
       - env:
           SECONDS_EACH: ${{ inputs.seconds || '600' }}
         run: python3 tests/random/run.py ${{ matrix.kinds }} --strict --seconds "$SECONDS_EACH"

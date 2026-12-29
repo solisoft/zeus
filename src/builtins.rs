@@ -346,3 +346,73 @@ pub fn method(t: &Ty, of_enum: bool, name: &str) -> Option<&'static Doc> {
 pub fn named(all: &'static [Doc], name: &str) -> Option<&'static Doc> {
     all.iter().find(|d| d.name() == name)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The names, as the specification lists them.
+    fn listing() -> String {
+        let other = |of_text: bool, name: &str| match (of_text, name) {
+            (true, _) => natives::TEXT.iter().find(|m| m.0[0] == name).map_or(&[][..], |m| &m.0[1..]),
+            (_, "includes?") => &["include?", "contains?", "contains"][..],
+            (_, "filter") => &["select"][..],
+            _ => &[][..],
+        };
+        let parts: &[(&str, &[&[Doc]])] = &[
+            ("Functions", &[FUNCTIONS]),
+            ("The types", &[TYPES]),
+            ("Any value", &[ANY]),
+            ("What can be absent, `T?`", &[ABSENT]),
+            ("Arrays, `T[]`", &[NEW_ARRAY, ARRAY]),
+            ("Arrays of numbers", &[NUMBERS]),
+            ("Arrays of `Float` or `Float32`", &[VECTORS]),
+            ("Arrays of `Byte`", &[BYTES]),
+            ("Arrays of all the other numbers", &[NOT_BYTES]),
+            ("Arrays of `String`", &[TEXTS]),
+            ("Hashes, `Hash<K, V>`", &[HASH]),
+            ("Texts, `String`", &[TEXT]),
+            ("Every number", &[NUMBER]),
+            ("Integers", &[INT, TO_I]),
+            ("Numbers with a point", &[FLOAT, TO_F, TO_F32]),
+            ("Every type of number but `Byte`, as `Float.from_bytes(bytes)`", &[PACKED]),
+            ("Vectors, `Float32x8` and `Floatx4`", &[NEW_LANES, LANES]),
+            ("Structs", &[MADE, STRUCT]),
+            ("Enums", &[ENUM]),
+            ("`Math`", &[MATH]),
+            ("`File`", &[FILE]),
+            ("`System`", &[SYSTEM]),
+        ];
+        let mut out = String::new();
+        for (title, docs) in parts {
+            out += &format!("### {title}\n\n| Name | Is |\n|---|---|\n");
+            for Doc(name, does) in docs.iter().copied().flatten() {
+                let also: Vec<String> =
+                    other(title.starts_with("Texts"), Doc(name, "").name()).iter().map(|n| format!("`{n}`")).collect();
+                let also = if also.is_empty() { String::new() } else { format!(" Also {}.", also.join(", ")) };
+                out += &format!("| `{}` | {}{also} |\n", name.replace('|', "\\|"), does.replace('|', "\\|"));
+            }
+            out += "\n";
+        }
+        out
+    }
+
+    /// `ZEUS_WRITE=1 cargo test names` writes the list again.
+    #[test]
+    fn the_specification_has_all_the_names() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/www/content/specification.md");
+        let page = std::fs::read_to_string(path).unwrap();
+        let start = page.find("## Names that come with the language\n").expect("the title of the list");
+        let start = start + page[start..].find("### ").unwrap_or(0);
+        let want = listing();
+        if std::env::var_os("ZEUS_WRITE").is_some() {
+            std::fs::write(path, format!("{}{}\n", &page[..start], want.trim_end())).unwrap();
+        } else {
+            assert_eq!(
+                page[start..].trim_end(),
+                want.trim_end(),
+                "`ZEUS_WRITE=1 cargo test names` writes the list again"
+            );
+        }
+    }
+}

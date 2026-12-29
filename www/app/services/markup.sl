@@ -1,7 +1,13 @@
 # Markdown to HTML, with what a language reference needs on top: an address for
 # each section, coloured code, and the arenas of a Zeus program made visible.
 
-const COMMENT_OR_TEXT = "(?:#|//)[^\\n]*|\"(?:\\\\.|[^\"\\\\])*\""
+# A text can hold others, up to three between `#{` and `}`. Without groups: Soli
+# limits how deep they go in an expression.
+const HELD = "\"[^\"]*\"[^{}\"]*"
+const INSERTED = ["", HELD, HELD + HELD, HELD + HELD + HELD].map { |held| "#\\{[^{}\"]*" + held + "\\}" }.join("|")
+const TEXT = "\"(?:\\\\.|" + INSERTED + "|[^\"\\\\])*\""
+const TEXT_PARTS = "\\\\.|" + INSERTED + "|[^#\\\\]+|."
+const COMMENT_OR_TEXT = "(?:#|//)[^\\n]*|" + TEXT
 const NUMBER = "0[xb][0-9a-fA-F_]+|\\d[\\d_]*(?:\\.\\d+)?(?:e[-+]?\\d+)?"
 const CODE_TOKENS = COMMENT_OR_TEXT + "|" + NUMBER + "|@?[A-Za-z_][A-Za-z0-9_]*|\\s+|."
 const RUBY_WORDS = [
@@ -242,7 +248,7 @@ class Markup
 
   # The code between `#{` and `}` is code again.
   static def interpolated(text, words)
-    parts = Regex.find_all("#\\{[^}]*\\}|[^#]+|#", text).map do |part|
+    parts = Regex.find_all(TEXT_PARTS, text).map do |part|
       piece = part["match"]
       if piece.starts_with?("#" + "{")
         code = Markup.paint_code(piece.substring(2, piece.length - 1), words, false)

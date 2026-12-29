@@ -17,6 +17,7 @@ const DOC_GROUPS = [
     ["c", "From C"]
   ]},
   {"name": "Look up", "pages": [
+    ["specification", "Specification"],
     ["command-line", "Command line"],
     ["editors", "Editors"],
     ["errors", "Errors"],
@@ -43,6 +44,7 @@ const DIVINE_NAMES = {
   "python": ["ΞΕΝΙΟΣ", "Xenios", "who protects the guest"],
   "browser": ["ΠΑΝΕΛΛΗΝΙΟΣ", "Panhellenios", "of all the Greeks, wherever they are"],
   "c": ["ΠΑΤΡΩΙΟΣ", "Patroos", "of the ancestors"],
+  "specification": ["ΠΙΣΤΙΟΣ", "Pistios", "who keeps his word"],
   "command-line": ["ΒΑΣΙΛΕΥΣ", "Basileus", "the king, who commands"],
   "editors": ["ΕΠΟΨΙΟΣ", "Epopsios", "who watches from above"],
   "errors": ["ΝΑΙΟΣ", "Naios", "who answers at Dodona"],

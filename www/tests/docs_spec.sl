@@ -146,5 +146,11 @@ describe("Markup") do
     assert_contains(method, "@n + <span class=\"k\">self</span>.n")
     inside = Markup.paint("zeus", "\"n = #" + "{n + 1}\"")
     assert_contains(inside, "<span class=\"e\">#" + "{n + <span class=\"n\">1</span>}</span>")
+    nested = Markup.paint("zeus", "\"a #" + "{\"b #" + "{n}\"}\" # c")
+    assert_contains(
+      nested,
+      "{<span class=\"s\">&quot;b <span class=\"e\">#" + "{n}</span>&quot;</span>}</span>&quot;</span>"
+    )
+    assert_contains(nested, "<span class=\"c\"># c</span>")
   end
 end

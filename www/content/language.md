@@ -1,6 +1,6 @@
 # Language
 
-The syntax is Soli's. This page describes what Zeus accepts, and [ends with the differences](#differences-from-soli).
+The syntax is Soli's. This page describes what Zeus accepts, and [ends with the differences](#differences-from-soli). The [specification](/docs/specification) has the exact rules, the grammar and the list of all the functions.
 
 ## Types
 
