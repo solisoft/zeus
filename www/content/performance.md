@@ -4,11 +4,11 @@ These programs exist in C and in Zeus, in the `bench` folder. The table gives th
 
 | Program | C | Zeus | against C | Zeus with `--wrap` | against C |
 |---|---:|---:|---:|---:|---:|
-| `nbody`, floats in structs | 289 ms | 279 ms | 0.97 | 278 ms | 0.96 |
-| `words`, text with one arena per round | 195 ms | 194 ms | 0.99 | 193 ms | 0.99 |
-| `sieve`, an array of 50 million | 266 ms | 285 ms | 1.07 | 285 ms | 1.07 |
-| `dot`, integers in a vector loop | 119 ms | 185 ms | 1.55 | 120 ms | 1.01 |
-| `fib`, integers and recursion | 219 ms | 196 ms | 0.89 | 201 ms | 0.92 |
+| `nbody`, floats in structs | 292 ms | 282 ms | 0.97 | 280 ms | 0.96 |
+| `words`, text with one arena per round | 198 ms | 194 ms | 0.98 | 191 ms | 0.96 |
+| `sieve`, an array of 50 million | 271 ms | 255 ms | 0.94 | 251 ms | 0.93 |
+| `dot`, integers in a vector loop | 122 ms | 185 ms | 1.52 | 124 ms | 1.02 |
+| `fib`, integers and recursion | 223 ms | 192 ms | 0.86 | 204 ms | 0.91 |
 
 ```bash
 cd bench && ./run.sh 10
@@ -28,8 +28,8 @@ Soli 3.11.4 compiles a typed function over numbers and arrays of numbers to mach
 
 | Work | Soli | Zeus, called from Soli |
 |---|---:|---:|
-| Sieve of 5 million that builds its own array | 1127 | 11 |
-| The same loop over an array Soli gives it | 117 | 23 |
+| Sieve of 5 million that builds its own array | 1127 | 10 |
+| The same loop over an array Soli gives it | 117 | 24 |
 | Counting the words of 2.6 MB of text, byte by byte | 236 | 1.3 |
 | `fib(38)`, whole programs | 139 | 75 |
 
@@ -64,11 +64,11 @@ The best of 15 runs. The last column is the same program in C, with `clang -O2`.
 
 | Program | Lines | `zeus check`, ms | `zeus build`, ms | C, ms |
 |---|---:|---:|---:|---:|
-| `fib` | 7 | 0.7 | 62 | 58 |
-| `sieve` | 19 | 0.9 | 62 | 69 |
-| `dot` | 22 | 0.8 | 67 | 68 |
-| `words` | 34 | 0.8 | 64 | 70 |
-| `nbody` | 87 | 1.0 | 74 | 79 |
+| `fib` | 7 | 0.8 | 59 | 59 |
+| `sieve` | 19 | 0.9 | 60 | 65 |
+| `dot` | 22 | 0.9 | 69 | 68 |
+| `words` | 34 | 0.9 | 66 | 66 |
+| `nbody` | 87 | 1.0 | 76 | 75 |
 
 Zeus itself takes about a millisecond, to find the types and the lifetimes. The rest is clang and the linker. The runtime, which is C, is compiled once and kept in `~/.cache/zeus`, so the first build on a machine takes about 250 ms.
 
@@ -76,7 +76,7 @@ Zeus itself takes about a millisecond, to find the types and the lifetimes. The 
 cd bench && ./compile.sh
 ```
 
-A library of 10,000 lines and 834 functions, generated for this test, takes 17 ms to check. Zeus cuts it into parts and compiles them at the same time, so the build depends on the processor: 0.94 s with 16 threads, 1.7 s with 4, 3.3 s with 2.
+A library of 10,000 lines and 834 functions, generated for this test, takes 24 ms to check. Zeus cuts it into parts and compiles them at the same time, so the build depends on the processor: 0.65 s with 16 threads, 1.3 s with 4, 2.4 s with 2.
 
 ## Writing fast code
 
