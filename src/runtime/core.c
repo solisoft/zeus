@@ -1,69 +1,37 @@
-// The Zeus runtime: arenas, strings, printing and failure. It is part of every
+// The part of the Zeus runtime that is the same everywhere: arenas, arrays,
+// hashes, strings and numbers. It is compiled inside `native.c` or `wasm.c`,
+// which say how to fail, to get memory and to print. It is part of every
 // program, so it stays small.
-#define _GNU_SOURCE // pthread_getattr_np
-#include <errno.h>
-#include <math.h>
-#include <pthread.h>
-#ifdef __linux__
-#include <sys/mman.h>
-#endif
-#include <sched.h>
-#include <signal.h>
-#include <stdatomic.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <sys/resource.h>
-#include <time.h>
-#include <unistd.h>
-#ifdef __linux__
-#include <sys/syscall.h>
-#else
-#include <sys/random.h> // getentropy
-#endif
 
-#include "runtime.h"
-
-// The files of the program, and how many lines come before each: a line number
-// counts from the first line of the first file. A null name ends the table.
-typedef struct { const char *name; int32_t before; } ZFile;
-extern const ZFile zs_files[] __attribute__((visibility("hidden")));
+// Writes `v` so that it ends at `end`, and returns where it starts.
+static char *fmt_int(char *end, int64_t v) {
+  uint64_t u = v < 0 ? 0 - (uint64_t)v : (uint64_t)v;
+  do *--end = (char)('0' + u % 10); while (u /= 10);
+  if (v < 0) *--end = '-';
+  return end;
+}
 
 // ---- failure ---------------------------------------------------------------
 
-_Thread_local ZGuard *z_guard;
-_Thread_local char z_error[512];
-_Thread_local ZArena *z_top;
-// In a parallel loop, a failure is not reported before all the turns end. Its
-// place goes there, and only the message in `z_error`.
-static _Thread_local int32_t *z_place;
-
-_Noreturn __attribute__((cold)) void zs_fail(int32_t line, int32_t col, const char *msg) {
-  if (z_place) {
-    snprintf(z_error, sizeof z_error, "%s", msg);
-    z_place[0] = line;
-    z_place[1] = col;
-    while (z_top != z_guard->top) zs_arena_close(z_top);
-    longjmp(z_guard->jump, 1);
-  }
-  const ZFile *file = zs_files;
-  while (file[1].name && line > file[1].before) file++;
-  line -= file->before;
-  if (z_guard) {
-    snprintf(z_error, sizeof z_error, "%s at %s:%d:%d", msg, file->name, line, col);
-    // Closed here and not after the jump: they are on the stack we leave.
-    while (z_top != z_guard->top) zs_arena_close(z_top);
-    longjmp(z_guard->jump, 1);
-  }
-  fflush(stdout);
-  fprintf(stderr, "error: %s\n  --> %s:%d:%d\n", msg, file->name, line, col);
-  exit(1);
+// A message in pieces, cut at the end of its room.
+typedef struct { char text[400]; size_t len; } ZMessage;
+static void say(ZMessage *m, const char *s, size_t len) {
+  size_t left = sizeof m->text - 1 - m->len;
+  if (len > left) len = left;
+  memcpy(m->text + m->len, s, len);
+  m->len += len;
+  m->text[m->len] = 0;
 }
+static void say_int(ZMessage *m, int64_t v) {
+  char b[24], *p = fmt_int(b + 24, v);
+  say(m, p, (size_t)(b + 24 - p));
+}
+#define SAY(m, text) say(m, text, sizeof text - 1)
 
 _Noreturn __attribute__((cold)) void zs_fail_index(int64_t i, int64_t len, int32_t line, int32_t col) {
-  char m[96];
-  snprintf(m, sizeof m, "index %lld is out of bounds (length %lld)", (long long)i, (long long)len);
-  zs_fail(line, col, m);
+  ZMessage m = {.len = 0};
+  SAY(&m, "index "), say_int(&m, i), SAY(&m, " is out of bounds (length "), say_int(&m, len), SAY(&m, ")");
+  zs_fail(line, col, m.text);
 }
 _Noreturn __attribute__((cold)) void zs_fail_overflow(int32_t line, int32_t col) {
   zs_fail(line, col, "integer overflow: the result does not fit in an Int");
@@ -75,23 +43,24 @@ _Noreturn __attribute__((cold)) void zs_fail_deep(int32_t line, int32_t col) {
 }
 _Noreturn __attribute__((cold)) void zs_fail_assert(int32_t line, int32_t col) { zs_fail(line, col, "assertion failed"); }
 _Noreturn __attribute__((cold)) void zs_fail_key_int(int64_t key, int32_t line, int32_t col) {
-  char m[64];
-  snprintf(m, sizeof m, "the key %lld is not in the hash", (long long)key);
-  zs_fail(line, col, m);
+  ZMessage m = {.len = 0};
+  SAY(&m, "the key "), say_int(&m, key), SAY(&m, " is not in the hash");
+  zs_fail(line, col, m.text);
 }
 _Noreturn __attribute__((cold)) void zs_fail_key_str(const ZStr *key, int32_t line, int32_t col) {
-  char m[128];
-  int long_one = key->len > 60;
-  snprintf(m, sizeof m, "the key \"%.*s%s\" is not in the hash", (int)(long_one ? 60 : key->len), key->ptr, long_one ? "…" : "");
-  zs_fail(line, col, m);
+  ZMessage m = {.len = 0};
+  SAY(&m, "the key \""), say(&m, key->ptr, key->len > 60 ? 60 : (size_t)key->len);
+  if (key->len > 60) SAY(&m, "…");
+  SAY(&m, "\" is not in the hash");
+  zs_fail(line, col, m.text);
 }
 _Noreturn __attribute__((cold)) void zs_fail_walk(int32_t line, int32_t col) {
   zs_fail(line, col, "a key was added to the hash during a loop over it");
 }
 _Noreturn __attribute__((cold)) void zs_fail_user(const ZStr *s, int32_t line, int32_t col) {
-  char m[400];
-  snprintf(m, sizeof m, "%.*s", (int)(s->len < 399 ? s->len : 399), s->ptr);
-  zs_fail(line, col, m);
+  ZMessage m = {.len = 0};
+  say(&m, s->ptr, (size_t)s->len);
+  zs_fail(line, col, m.text);
 }
 
 // ---- arenas ----------------------------------------------------------------
@@ -101,42 +70,6 @@ _Noreturn __attribute__((cold)) void zs_fail_user(const ZStr *s, int32_t line, i
 
 // One block is kept per thread, so an arena in a loop does not call malloc.
 static _Thread_local ZBlock *z_spare;
-
-// The lowest address a recursive function may use. Below it there is room for
-// the runtime, and for the functions that do not recurse. Each arena carries
-// it, so a function reads it where its arena is. NULL checks nothing: the
-// caller runs on a stack that is not the thread's own, a coroutine for example.
-static char *stack_limit(void) {
-  static _Thread_local char *low, *high;
-  static _Thread_local int known;
-  if (!known) {
-    known = 1;
-#ifdef __APPLE__
-    high = pthread_get_stackaddr_np(pthread_self());
-    low = high - pthread_get_stacksize_np(pthread_self());
-#else
-    pthread_attr_t attr;
-    void *start;
-    size_t size;
-    struct rlimit max;
-    if (!pthread_getattr_np(pthread_self(), &attr)) {
-      if (!pthread_attr_getstack(&attr, &start, &size)) {
-        // The first thread's stack grows up to a limit, and some C libraries
-        // give the size it has now.
-        if (syscall(SYS_gettid) == getpid() && !getrlimit(RLIMIT_STACK, &max) && max.rlim_cur != RLIM_INFINITY)
-          start = (char *)start + size - max.rlim_cur, size = max.rlim_cur;
-        low = start;
-        high = low + size;
-      }
-      pthread_attr_destroy(&attr);
-    }
-#endif
-  }
-  char *here = __builtin_frame_address(0);
-  if (here < low || here >= high) return NULL;
-  size_t room = (size_t)(high - low) / 4;
-  return low + (room < 128 * 1024 ? room : 128 * 1024);
-}
 
 void zs_arena_open(ZArena *a) {
   a->ptr = a->end = NULL;
@@ -155,22 +88,6 @@ void zs_arena_close(ZArena *a) {
     b = prev;
   }
   z_top = a->outer;
-}
-
-// New memory, or an error. The system gives it one page of 4 KB at a time, on
-// the first write to each, which can take longer than filling it: for a large
-// block, ask for pages of 2 MB. It is a wish, and the memory is as good without.
-void *zs_memory(size_t size) {
-  char *p = malloc(size);
-  if (!p) zs_fail(0, 0, "out of memory");
-#ifdef __linux__
-  size_t huge = 2 << 20;
-  if (size >= 2 * huge) {
-    size_t skip = -(uintptr_t)p % huge;
-    madvise(p + skip, (size - skip) / huge * huge, MADV_HUGEPAGE);
-  }
-#endif
-  return p;
 }
 
 __attribute__((noinline, cold)) static void *alloc_slow(ZArena *a, size_t size) {
@@ -193,6 +110,7 @@ __attribute__((noinline, cold)) static void *alloc_slow(ZArena *a, size_t size) 
 }
 
 void *zs_alloc(ZArena *a, int64_t bytes) {
+  if (sizeof(size_t) < 8 && bytes > INT32_MAX) zs_fail(0, 0, "out of memory");
   size_t size = ((size_t)bytes + 15) & ~(size_t)15;
   if ((size_t)(a->end - a->ptr) >= size && a->ptr) {
     void *p = a->ptr;
@@ -382,23 +300,7 @@ ZArray *zs_sort(ZArena *a, ZArray *x, int64_t size, ZArray *keys, int32_t kind) 
 
 // ---- parallel loops --------------------------------------------------------
 
-// The turns go to the threads in parts, in order. The threads live as long as
-// the loop: a library can be unloaded, and a process can fork.
 typedef void ZTurns(void **env, ZArena *arena, int64_t first, int64_t last);
-typedef struct {
-  ZTurns *run;
-  void **env;
-  int64_t from;
-  uint64_t turns, size;  // of the loop, and of a part
-  _Atomic uint64_t next; // the first part that nobody took
-  _Atomic uint64_t end;  // the first part that failed, or the number of parts
-  pthread_mutex_t lock;
-  char error[512];
-  int32_t place[2];
-} ZLoop;
-
-// A loop inside a parallel one runs on the core of its turn.
-static _Thread_local int z_inside;
 
 static void run_turns(ZTurns *run, void **env, int64_t from, uint64_t first, uint64_t count) {
   ZArena a;
@@ -408,113 +310,10 @@ static void run_turns(ZTurns *run, void **env, int64_t from, uint64_t first, uin
   zs_arena_close(&a);
 }
 
-// Every part before one that failed runs to its end, so the error is always the
-// first one, the same as without `parallel`.
-static void take_parts(ZLoop *l) {
-  ZGuard guard = {.top = z_top}, *outer = z_guard;
-  int32_t place[2], *before = z_place;
-  z_guard = &guard;
-  z_place = place;
-  z_inside = 1;
-  for (;;) {
-    uint64_t part = atomic_fetch_add(&l->next, 1);
-    if (part >= atomic_load(&l->end)) break;
-    if (!setjmp(guard.jump)) {
-      uint64_t first = part * l->size, left = l->turns - first;
-      run_turns(l->run, l->env, l->from, first, left < l->size ? left : l->size);
-    } else {
-      pthread_mutex_lock(&l->lock);
-      if (part < atomic_load(&l->end)) {
-        atomic_store(&l->end, part);
-        memcpy(l->error, z_error, sizeof l->error);
-        memcpy(l->place, place, sizeof place);
-      }
-      pthread_mutex_unlock(&l->lock);
-    }
-  }
-  z_inside = 0;
-  z_place = before;
-  z_guard = outer;
-}
-static void *worker(void *loop) {
-  take_parts(loop);
-  free(z_spare);
-  z_spare = NULL;
-  return NULL;
-}
-
-enum { CORES = 256 };
-static int cores(void) {
-  static _Atomic int known;
-  int n = atomic_load(&known);
-  if (n) return n;
-  const char *asked = getenv("ZEUS_THREADS");
-  n = asked ? atoi(asked) : 0;
-#ifdef __linux__
-  cpu_set_t set;
-  if (n < 1 && !sched_getaffinity(0, sizeof set, &set)) n = CPU_COUNT(&set);
-#endif
-  if (n < 1) n = (int)sysconf(_SC_NPROCESSORS_ONLN);
-  n = n < 1 ? 1 : n > CORES ? CORES : n;
-  atomic_store(&known, n);
-  return n;
-}
-static int64_t nanoseconds(void) {
-  struct timespec t;
-  clock_gettime(CLOCK_MONOTONIC, &t);
-  return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
-}
-
 // What a turn writes must not be in what another one reads.
 _Bool zs_overlap(const ZArray *a, const ZArray *b, int64_t size) {
   uintptr_t x = (uintptr_t)a->data, y = (uintptr_t)b->data;
   return a == b || (a->len && b->len && x < y + (uintptr_t)(b->len * size) && y < x + (uintptr_t)(a->len * size));
-}
-
-void zs_parallel(ZTurns *run, void **env, int64_t from, int64_t to, int32_t inclusive) {
-  if (inclusive ? to < from : to <= from) return;
-  uint64_t turns = (uint64_t)to - (uint64_t)from + (uint64_t)inclusive, first = 0;
-  int threads = z_inside ? 1 : cores();
-  if ((uint64_t)threads > turns) threads = (int)turns;
-  // Starting the threads takes about as long as 0.1 ms of work. When there are
-  // many turns, the time of the first ones tells whether it is worth it.
-  if (threads > 1 && turns >= 1024) {
-    int64_t start = nanoseconds();
-    first = turns / 1024;
-    run_turns(run, env, from, 0, first);
-    if ((nanoseconds() - start) * 1024 < 200000) threads = 1;
-  }
-  if (threads == 1) return run_turns(run, env, from, first, turns - first);
-
-  ZLoop l = {.run = run, .env = env, .from = (int64_t)((uint64_t)from + first), .turns = turns - first};
-  uint64_t parts = (uint64_t)threads * 32;
-  l.size = l.turns / parts + (l.turns % parts != 0);
-  atomic_store(&l.end, (l.turns - 1) / l.size + 1);
-  pthread_mutex_init(&l.lock, NULL);
-  // Like the first thread: as much room to recurse, and no less.
-  pthread_attr_t attr;
-  struct rlimit stack;
-  size_t room = 8 << 20;
-  if (!getrlimit(RLIMIT_STACK, &stack) && stack.rlim_cur != RLIM_INFINITY && stack.rlim_cur > room) room = stack.rlim_cur;
-  pthread_attr_init(&attr);
-  pthread_attr_setstacksize(&attr, room);
-  // A signal is for the threads of the host.
-  sigset_t all, mask;
-  sigfillset(&all);
-  pthread_sigmask(SIG_SETMASK, &all, &mask);
-  pthread_t others[CORES];
-  int started = 0;
-  while (started < threads - 1 && !pthread_create(&others[started], &attr, worker, &l)) started++;
-  pthread_sigmask(SIG_SETMASK, &mask, NULL);
-  pthread_attr_destroy(&attr);
-  take_parts(&l);
-  while (started > 0) pthread_join(others[--started], NULL);
-  pthread_mutex_destroy(&l.lock);
-  if (atomic_load(&l.end) != (l.turns - 1) / l.size + 1) {
-    char error[sizeof l.error];
-    memcpy(error, l.error, sizeof error);
-    zs_fail(l.place[0], l.place[1], error);
-  }
 }
 
 // ---- hashes ----------------------------------------------------------------
@@ -539,8 +338,7 @@ static uint64_t read4(const char *p) { uint32_t v; memcpy(&v, p, 4); return v; }
 static uint64_t kept_seed;
 static uint64_t seed(void) { return __atomic_load_n(&kept_seed, __ATOMIC_RELAXED); }
 __attribute__((noinline, cold)) static void set_seed(void) {
-  uint64_t s, none = 0;
-  if (getentropy(&s, sizeof s)) s = (uint64_t)time(NULL) ^ (uint64_t)(uintptr_t)&none;
+  uint64_t s = any_number(), none = 0;
   __atomic_compare_exchange_n(&kept_seed, &none, s | 1, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
 }
 static uint64_t hash_int(int64_t key) { return mix((uint64_t)key ^ K0, seed() ^ K1) | 1; }
@@ -707,31 +505,74 @@ void zs_bytes_str(ZStr *out, ZArena *a, const ZArray *x) {
   *out = (ZStr){p, x->len};
 }
 
-// The shortest digits that read back as the same number, never with an
-// exponent: what Soli prints. A Float32 needs fewer, so it says so.
-static int fmt_float(char *out, double v, int single) {
-  if (isnan(v)) return sprintf(out, "NaN");
-  if (isinf(v)) return sprintf(out, v < 0 ? "-inf" : "inf");
-  if (v == trunc(v) && fabs(v) < (single ? 1e7 : 1e15)) return sprintf(out, "%.0f", v);
-  char e[40];
-  for (int p = 0; p < 17; p++) {
-    snprintf(e, sizeof e, "%.*e", p, v);
-    if (single ? strtof(e, NULL) == (float)v : strtod(e, NULL) == v) break;
+// The shortest digits that read back as `v`, which is not 0, and among those the
+// closest: Raffaello Giulietti's Schubfach. The value is c times 2 to the q, and
+// `near` says that the number below is twice as close as the one above.
+typedef struct { uint64_t digits; int exp; } ZDigits;
+static uint64_t times_odd(const uint64_t *g, uint64_t c) {
+  unsigned __int128 low = (unsigned __int128)g[1] * c, high = (unsigned __int128)g[0] * c + (uint64_t)(low >> 64);
+  return (uint64_t)(high >> 64) | ((uint64_t)high > 1);
+}
+static ZDigits shortest(uint64_t c, int q, int near) {
+  int k = (q * 1262611 - (near ? 524031 : 0)) >> 22; // the power of ten below
+  int h = q + ((-k * 1741647) >> 19) + 1;
+  const uint64_t *g = powers[292 - k];
+  uint64_t odd = c & 1;
+  uint64_t low = times_odd(g, (4 * c - 2 + (uint64_t)near) << h) + odd;
+  uint64_t mid = times_odd(g, 4 * c << h), high = times_odd(g, (4 * c + 2) << h) - odd;
+  uint64_t s = mid / 4, t = s / 10;
+  if (t) {
+    int below = low <= 40 * t, above = 40 * t + 40 <= high;
+    if (below != above) return (ZDigits){t + (uint64_t)above, k + 1};
   }
-  char digits[24], *w = out;
-  int n = 0, exp = atoi(strchr(e, 'e') + 1);
-  for (char *c = e; *c != 'e'; c++) if (*c >= '0' && *c <= '9') digits[n++] = *c;
-  if (v < 0) *w++ = '-';
-  if (exp < 0) {
+  int below = low <= 4 * s, above = 4 * s + 4 <= high;
+  if (below != above) return (ZDigits){s + (uint64_t)above, k};
+  return (ZDigits){s + (mid > 4 * s + 2 || (mid == 4 * s + 2 && s & 1)), k};
+}
+
+// Never with an exponent: what Soli prints. A Float32 needs fewer digits, so it
+// says so.
+static int fmt_float(char *out, double v, int single) {
+  uint64_t bits, c;
+  char *w = out;
+  int q, near;
+  memcpy(&bits, &v, 8);
+  if (v != v) return memcpy(out, "NaN", 3), 3;
+  if (bits >> 63) *w++ = '-', v = -v;
+  if (v > (single ? 0x1.fffffep127 : 0x1.fffffffffffffp1023)) return memcpy(w, "inf", 3), (int)(w - out) + 3;
+  if (v < (single ? 1e7 : 1e15) && v == (double)(int64_t)v) {
+    char b[24], *p = fmt_int(b + 24, (int64_t)v);
+    memcpy(w, p, (size_t)(b + 24 - p));
+    return (int)(w - out + (b + 24 - p));
+  }
+  if (single) {
+    uint32_t half;
+    float f = (float)v;
+    memcpy(&half, &f, 4);
+    int e = (int)(half >> 23);
+    c = half & 0x7fffff;
+    near = !c && e > 1;
+    q = (e ? c |= 1 << 23, e : 1) - 150;
+  } else {
+    int e = (int)(bits >> 52 & 0x7ff);
+    c = bits & 0xfffffffffffff;
+    near = !c && e > 1;
+    q = (e ? c |= 1ull << 52, e : 1) - 1075;
+  }
+  ZDigits d = shortest(c, q, near);
+  while (d.digits % 10 == 0) d.digits /= 10, d.exp++;
+  char b[24], *p = fmt_int(b + 24, (int64_t)d.digits);
+  int n = (int)(b + 24 - p), whole = n + d.exp; // the digits before the point
+  if (whole <= 0) {
     *w++ = '0';
     *w++ = '.';
-    for (int i = -1; i > exp; i--) *w++ = '0';
-    for (int i = 0; i < n; i++) *w++ = digits[i];
-  } else {
-    for (int i = 0; i < n || i <= exp; i++) {
-      if (i == exp + 1) *w++ = '.';
-      *w++ = i < n ? digits[i] : '0';
-    }
+    for (; whole < 0; whole++) *w++ = '0';
+    memcpy(w, p, (size_t)n);
+    return (int)(w - out) + n;
+  }
+  for (int i = 0; i < n || i < whole; i++) {
+    if (i == whole) *w++ = '.';
+    *w++ = i < n ? p[i] : '0';
   }
   return (int)(w - out);
 }
@@ -740,13 +581,6 @@ static ZStr copy(ZArena *a, const char *s, int n) {
   char *p = zs_alloc(a, n);
   memcpy(p, s, (size_t)n);
   return (ZStr){p, n};
-}
-// Writes `v` so that it ends at `end`, and returns where it starts.
-static char *fmt_int(char *end, int64_t v) {
-  uint64_t u = v < 0 ? 0 - (uint64_t)v : (uint64_t)v;
-  do *--end = (char)('0' + u % 10); while (u /= 10);
-  if (v < 0) *--end = '-';
-  return end;
 }
 void zs_int_str(ZStr *out, ZArena *a, int64_t v) {
   char b[24], *p = fmt_int(b + 24, v);
@@ -808,9 +642,10 @@ WIDER(sum_float32, float)
 
 static void same_length(const ZArray *a, const ZArray *b, int32_t line, int32_t col) {
   if (a->len == b->len) return;
-  char m[120];
-  snprintf(m, sizeof m, "`dot` needs two arrays of the same length, and these have %lld and %lld", (long long)a->len, (long long)b->len);
-  zs_fail(line, col, m);
+  ZMessage m = {.len = 0};
+  SAY(&m, "`dot` needs two arrays of the same length, and these have "), say_int(&m, a->len);
+  SAY(&m, " and "), say_int(&m, b->len);
+  zs_fail(line, col, m.text);
 }
 double zs_sum_float(const ZArray *a) { return sum_float_any((const double *)a->data, NULL, a->len); }
 double zs_sum_float32(const ZArray *a) { return sum_float32_any((const float *)a->data, NULL, a->len); }
@@ -848,36 +683,23 @@ int64_t zs_dot_int(const ZArray *a, const ZArray *b, uint8_t check, int32_t line
   return sum_int((const int64_t *)a->data, (const int64_t *)b->data, a->len, check, line, col);
 }
 
-// ---- output, time ----------------------------------------------------------
+// ---- output ----------------------------------------------------------------
 
-void zs_print_str(const ZStr *s) { fwrite(s->ptr, 1, (size_t)s->len, stdout); }
+void zs_print_str(const ZStr *s) { put(s->ptr, (size_t)s->len); }
 void zs_print_int(int64_t v) {
   char b[24], *p = fmt_int(b + 24, v);
-  fwrite(p, 1, (size_t)(b + 24 - p), stdout);
+  put(p, (size_t)(b + 24 - p));
 }
 void zs_print_float(double v) {
   char b[400];
-  fwrite(b, 1, (size_t)fmt_float(b, v, 0), stdout);
+  put(b, (size_t)fmt_float(b, v, 0));
 }
 void zs_print_float32(float v) {
   char b[400];
-  fwrite(b, 1, (size_t)fmt_float(b, v, 1), stdout);
+  put(b, (size_t)fmt_float(b, v, 1));
 }
-void zs_print_char(int32_t c) { putchar(c); }
-
-double zs_clock(void) {
-  struct timespec t;
-  clock_gettime(CLOCK_REALTIME, &t);
-  return (double)t.tv_sec + (double)t.tv_nsec / 1e9;
+void zs_print_char(int32_t c) {
+  char b = (char)c;
+  put(&b, 1);
 }
 
-#ifndef ZS_LIB
-void zs_main(ZArena *a);
-int main(void) {
-  ZArena a;
-  zs_arena_open(&a);
-  zs_main(&a);
-  zs_arena_close(&a);
-  return fflush(stdout) ? 1 : 0;
-}
-#endif

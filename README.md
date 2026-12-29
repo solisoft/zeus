@@ -71,7 +71,7 @@ cargo fmt -- --check && cargo clippy --all-targets -- -D warnings
 ```
 
 Source goes through `source` → `lexer` → `parser` (`ast`) → `check` (`ir`) → `codegen` →
-clang, with `runtime.c` beside it.
+clang, with the C of `src/runtime` beside it.
 
 `cargo test` also compiles and runs the examples of the documentation. The site
 is a Soli application without a database:

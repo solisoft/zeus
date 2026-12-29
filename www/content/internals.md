@@ -9,7 +9,7 @@ The compiler is about 6,000 lines of Rust without dependencies, and a runtime in
 | Parser | `src/parser.rs` | tokens to the tree in `src/ast.rs`; stops at the first error of a file |
 | Checker | `src/check.rs` | names, types and lifetimes; gives the typed tree in `src/ir.rs` |
 | Generator | `src/codegen.rs` | typed tree to LLVM IR, as text |
-| Build | `src/build.rs` | runs `clang -O2` on the IR and links it with `src/runtime.c`; writes the header and the manifest |
+| Build | `src/build.rs` | runs `clang -O2` on the IR and links it with the C of `src/runtime`; writes the header and the manifest |
 
 `src/fmt.rs` lays out programs from their tokens, `src/debug.rs` describes the lines, the variables and the types for a debugger, `src/context.rs` answers `zeus context`, `src/writes.rs` finds the arrays that a function may change, and `src/diag.rs` prints errors as text and as JSON.
 

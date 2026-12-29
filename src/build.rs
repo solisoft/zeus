@@ -13,8 +13,13 @@ use crate::ir::*;
 use crate::source::Sources;
 use crate::writes;
 
-const RUNTIME: &str = include_str!("runtime.c");
-const RUNTIME_H: &str = include_str!("runtime.h");
+/// The C that is part of every program: what a system gives, and the rest.
+const NATIVE: &str = include_str!("runtime/native.c");
+const SHARED: [(&str, &str); 3] = [
+    ("runtime.h", include_str!("runtime/runtime.h")),
+    ("core.c", include_str!("runtime/core.c")),
+    ("powers.h", include_str!("runtime/powers.h")),
+];
 
 pub struct Options {
     pub overflow: bool,
@@ -77,7 +82,7 @@ fn kept_runtime(lib: bool) -> Option<PathBuf> {
     let clang = clang.canonicalize().ok()?;
     let about = std::fs::metadata(&clang).ok()?;
     let mut key = DefaultHasher::new();
-    (RUNTIME, RUNTIME_H, lib, clang, about.len(), about.modified().ok()?).hash(&mut key);
+    (NATIVE, SHARED, lib, clang, about.len(), about.modified().ok()?).hash(&mut key);
     let absolute = |name| std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute());
     let cache = absolute("XDG_CACHE_HOME").or_else(|| Some(absolute("HOME")?.join(".cache")))?;
     Some(cache.join("zeus").join(format!("runtime-{:016x}.o", key.finish())))
@@ -118,11 +123,13 @@ pub fn compile(m: &Module, src: &Sources, path: &Path, out: &Path, opts: &Option
         parts.push(dir.0.join(file));
         write(&parts[parts.len() - 1], text)
     };
-    write(&dir.0.join("runtime.h"), RUNTIME_H)?;
+    for (name, text) in SHARED {
+        write(&dir.0.join(name), text)?;
+    }
     let kept = kept_runtime(opts.lib);
     let runtime = kept.clone().filter(|p| p.exists());
     if runtime.is_none() {
-        part("runtime.c".into(), RUNTIME)?;
+        part("native.c".into(), NATIVE)?;
     }
     if opts.lib {
         for (i, text) in wrappers(m, src, &name).iter().enumerate() {
@@ -138,7 +145,7 @@ pub fn compile(m: &Module, src: &Sources, path: &Path, out: &Path, opts: &Option
     }
     each(&parts, |part| {
         let mut cmd = Command::new("clang");
-        let runtime = part.ends_with("runtime.c");
+        let runtime = part.ends_with("native.c");
         cmd.args([if opts.fast || runtime { "-O2" } else { "-O0" }, "-Wno-override-module", "-c"]);
         if opts.native && !runtime {
             cmd.arg("-march=native");
@@ -167,7 +174,7 @@ pub fn compile(m: &Module, src: &Sources, path: &Path, out: &Path, opts: &Option
         }
     }
     if let (None, Some(kept)) = (runtime, kept) {
-        keep(&dir.0.join("runtime.o"), &kept);
+        keep(&dir.0.join("native.o"), &kept);
     }
     if opts.lib {
         write(&out.with_file_name(format!("{name}.h")), &header(m, &name))?;
