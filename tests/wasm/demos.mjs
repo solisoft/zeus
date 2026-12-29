@@ -56,4 +56,24 @@ const chance = (n, of) => Float32Array.from({ length: n }, (_, i) => ((i * 7919)
   near([a.light], [b.light], a.light / 1000);
   assert(new Set(a.pixels).size > 50);
 }
+{
+  // Any weights do: both write the same text.
+  const count = 1867776, seen = 256, size = 4 * 192 * seen;
+  const weights = Int8Array.from({ length: count }, (_, i) => (((i * 7919) % 9973) * (i % 101)) % 255 - 127);
+  const scales = new Float32Array(7488).fill(0.002);
+  const [a, b] = (await both("scribe")).map(({ write }) => {
+    const [answers, carried] = [new Float32Array(size), new Float32Array(size)];
+    const text = new Uint8Array(seen + 1), chances = new Float32Array(128 * 16);
+    text.set([90, 101, 117, 115]);
+    let seed = 3;
+    for (let at = 0; at < 48; at += 16) {
+      seed = write(weights, scales, answers, carried, text, at, 4, 16, 1, seed, chances);
+    }
+    return { text, chances, total: [chances.reduce((x, y) => x + y)] };
+  });
+  assert(new Set(a.text).size > 10);
+  assert.deepEqual(a.text, b.text);
+  near(a.chances, b.chances, 1e-4);
+  near(a.total, [16], 1e-3);
+}
 console.log("demos ok");

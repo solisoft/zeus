@@ -12,6 +12,16 @@ This is where Zeus gains the most, five times or more. Nearly all the work is `o
 
 [`examples/network.zs`](https://github.com/solisoft/zeus/blob/main/examples/network.zs) is the whole program, with nothing from a library. [The same in JavaScript](/js/plain/network.js).
 
+## A model that writes
+
+<!-- demo scribe -->
+
+A language model of 1.9 million weights writes pages for this site, one character at a time. It learned from the real ones and from nothing else, so it has our words and no idea of what they mean. On the right are the characters that it hesitates between.
+
+Its weights are [`Int8`](/docs/language#compact-numbers), so the file takes 1.9 MB in place of 7.5, and Zeus writes at least four times as fast as JavaScript. [A language model](/docs/model) tells how it learned, on a computer, in 8 minutes.
+
+[`examples/writer/scribe.zs`](https://github.com/solisoft/zeus/blob/main/examples/writer/scribe.zs), and [the same in JavaScript](/js/plain/scribe.js).
+
 ## Marble dust
 
 <!-- demo dust -->

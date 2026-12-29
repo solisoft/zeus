@@ -10,7 +10,7 @@ zeus run examples/writer/train.zs --native text.txt weights.bin 3000
 zeus run examples/writer/write.zs --native weights.bin "### How" 700 0.7
 ```
 
-The first program takes about 8 minutes on 8 cores. The second one then writes things like this:
+The first program takes about 8 minutes on 8 cores. The second one then writes things like this, as it does [in your browser](/docs/demos#a-model-that-writes):
 
 ```text
 ### How an arm that calls are compiled
@@ -33,6 +33,7 @@ It has read 120 KB of text, 50 times, and nothing else in its life. So it knows 
 | `learn.zs` | the steps that make the error smaller |
 | `train.zs`, `write.zs` | the two programs |
 | `write.c` | the second one in C, to compare |
+| `shrink.zs`, `scribe.zs` | the weights as `Int8`, and the model for a web page |
 
 `error.zs` computes by hand what a library such as PyTorch finds by itself: how the error changes with each weight. Its test moves one weight of each table a little and looks at the error, which is how to find a mistake there:
 

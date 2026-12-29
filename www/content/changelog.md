@@ -20,6 +20,7 @@ Not released yet.
 
 **Speed**
 
+- A page, Python or Soli gets back fewer arrays from a call: the compiler follows which ones a function can give as its result.
 - The threads of a `parallel for` stay for the next one, also between two calls of a library. A loop of 8 turns of 2.6 µs takes 4 µs instead of 110.
 - `Math.exp`, `Math.log` and `Math.tanh` are 3 to 5 times faster on `Float32`, up to 15 times with `--native`. They also take a `Float32x8`.
 - `min` and `max` are 9 times as fast on a `Float[]` or an `Int[]`, and 15 on a `Float32[]`.

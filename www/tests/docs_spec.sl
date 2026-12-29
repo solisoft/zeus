@@ -68,6 +68,7 @@ describe("the documentation") do
   test("puts the demos in their pages, with the files they load") do
     for sample in [["browser", ["water"]], ["demos", [
       "network",
+      "scribe",
       "dust",
       "water"
     ]]]

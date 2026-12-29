@@ -623,10 +623,11 @@ fn runs_in_webassembly() {
     // The demos of the site are what this compiler makes, and work as they are there.
     let (kept, fresh) = (root("www/public/js/zeus"), PathBuf::from(tmp.file("demos")));
     std::fs::create_dir(&fresh).unwrap();
-    for name in ["dust", "network", "ripples"] {
+    for file in ["dust", "network", "ripples", "writer/scribe"] {
+        let name = file.rsplit('/').next().unwrap();
         let js = fresh.join(format!("{name}.js"));
-        build(&format!("examples/{name}.zs"), &js.to_string_lossy(), "").unwrap();
-        let again = format!("run zeus build examples/{name}.zs --wasm -o www/public/js/zeus/{name}.js");
+        build(&format!("examples/{file}.zs"), &js.to_string_lossy(), "").unwrap();
+        let again = format!("run zeus build examples/{file}.zs --wasm -o www/public/js/zeus/{name}.js");
         assert!(read(js) == read(kept.join(format!("{name}.js"))), "{again}");
     }
     for folder in [kept, fresh] {
@@ -692,7 +693,7 @@ fn knows_which_arrays_a_library_writes() {
         assert_eq!(name.rsplit('_').next().unwrap(), got, "{name}");
         seen += 1;
     }
-    assert_eq!(seen, 11);
+    assert_eq!(seen, 16);
 }
 
 /// Each allocation of a call fails in turn, and the library is used again after

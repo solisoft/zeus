@@ -21,6 +21,13 @@ const DEMOS = {
     "unit": "frame",
     "button": "Scatter",
     "label": "The Zeus of Otricoli, in grains of marble that the pointer pushes away"
+  },
+  "scribe": {
+    "program": "scribe",
+    "picture": "water",
+    "unit": "character",
+    "button": "Another page",
+    "label": "A text that a small language model writes, and the characters that could come next"
   }
 }
 
