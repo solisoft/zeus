@@ -13,6 +13,7 @@ use crate::ast::FnKind;
 use crate::diag::{Diag, Span};
 use crate::ir::*;
 use crate::natives::System;
+use crate::places::Places;
 
 /// For each function, whether it may write each of its parameters.
 pub fn written(m: &Module) -> Vec<Vec<bool>> {
@@ -75,7 +76,8 @@ fn race(m: &Module, f: &Func, p: &Parallel, known: &[Vec<bool>], out: &mut Vec<D
     // The variables from outside are to the loop what its parameters are to a
     // function.
     let alias = (0..f.vars.len()).map(|v| if p.turns.own.contains(&v) { Roots::new() } else { [v].into() }).collect();
-    let mut w = Walk { m, known, alias, hit: vec![None; f.vars.len()], turn: Some(p) };
+    let places = Places::new(p.var, &p.turns.own, &p.turns.body);
+    let mut w = Walk { m, known, alias, hit: vec![None; f.vars.len()], turn: Some((p, places)) };
     w.settle(&p.turns.body);
     let turn = &f.vars[p.var].name;
     for (v, (at, how)) in w.hit.iter().enumerate().filter_map(|(v, h)| Some((v, (*h)?))) {
@@ -99,7 +101,7 @@ fn race(m: &Module, f: &Func, p: &Parallel, known: &[Vec<bool>], out: &mut Vec<D
             ),
             (How::Store, Some(own)) => (
                 format!("a turn of a parallel loop can only write its own element, {own}"),
-                "use one flat array, with one turn for each element".into(),
+                format!("or its own row, `{name}[{turn} * n + j]` with `j` in `0...n`, where `n` is the same for all"),
             ),
             (_, Some(own)) => (
                 format!("this may change `{name}`, which the other turns use at the same time"),
@@ -152,7 +154,7 @@ struct Walk<'a> {
     hit: Vec<Option<(Span, How)>>,
     /// The loop to follow: a turn may write the element it counts of an array
     /// from outside, if it names it. `ys = xs` then `ys[i] = 0` hides `xs`.
-    turn: Option<&'a Parallel>,
+    turn: Option<(&'a Parallel, Places<'a>)>,
 }
 
 fn function(m: &Module, f: &Func, known: &[Vec<bool>]) -> Vec<bool> {
@@ -165,7 +167,7 @@ fn function(m: &Module, f: &Func, known: &[Vec<bool>]) -> Vec<bool> {
     w.hit.iter().map(Option::is_some).collect()
 }
 
-impl Walk<'_> {
+impl<'a> Walk<'a> {
     fn arrays(&self, t: &Ty) -> bool {
         match t {
             Ty::Array(_) | Ty::Hash(..) => true,
@@ -181,7 +183,7 @@ impl Walk<'_> {
     }
     /// Visits the statements until nothing new comes out: a loop can give to a
     /// variable what the lines above already used.
-    fn settle(&mut self, b: &[TStmt]) {
+    fn settle(&mut self, b: &'a [TStmt]) {
         loop {
             let before = self.alias.clone();
             self.block(b);
@@ -192,7 +194,7 @@ impl Walk<'_> {
     }
 
     /// Visits an expression, and returns the parameters its arrays may be.
-    fn expr(&mut self, e: &TExpr) -> Roots {
+    fn expr(&mut self, e: &'a TExpr) -> Roots {
         let mut r = Roots::new();
         match &e.kind {
             TKind::Var(v) => r = self.alias[*v].clone(),
@@ -299,7 +301,7 @@ impl Walk<'_> {
         if self.arrays(&e.ty) { r } else { Roots::new() }
     }
 
-    fn block(&mut self, b: &[TStmt]) {
+    fn block(&mut self, b: &'a [TStmt]) {
         for s in b {
             match s {
                 TStmt::Set { var, value, .. } => {
@@ -308,8 +310,10 @@ impl Walk<'_> {
                 }
                 TStmt::Store { arr, idx, value, .. } => {
                     let r = self.expr(arr);
-                    let mine = self.turn.is_some_and(|p| {
-                        matches!((&arr.kind, &idx.kind), (TKind::Var(a), TKind::Var(i)) if (*i == p.var || p.part == Some(*i)) && !p.turns.own.contains(a))
+                    let part = |p: &Parallel| matches!(idx.kind, TKind::Var(i) if p.part == Some(i));
+                    let mine = self.turn.as_ref().is_some_and(|(p, places)| {
+                        matches!(arr.kind, TKind::Var(a) if !p.turns.own.contains(&a))
+                            && (part(p) || places.of(idx).is_some())
                     });
                     let mine = mine && matches!(arr.ty, Ty::Array(_));
                     self.expr(idx);

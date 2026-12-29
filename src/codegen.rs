@@ -49,6 +49,14 @@ declare void @zs_float32_str(ptr, ptr, float) nounwind
 declare void @zs_print_char(i32) nounwind
 declare double @zs_clock() nounwind
 declare double @zs_sum_float(ptr) nounwind memory(read)
+declare double @zs_min_float(ptr) nounwind memory(read)
+declare double @zs_max_float(ptr) nounwind memory(read)
+declare float @zs_min_float32(ptr) nounwind memory(read)
+declare float @zs_max_float32(ptr) nounwind memory(read)
+declare i64 @zs_min_int(ptr) nounwind memory(read)
+declare i64 @llvm.smax.i64(i64, i64)
+declare i64 @llvm.smin.i64(i64, i64)
+declare i64 @zs_max_int(ptr) nounwind memory(read)
 declare double @zs_sum_float32(ptr) nounwind memory(read)
 declare i64 @zs_sum_byte(ptr) nounwind memory(read)
 declare i64 @zs_sum_int(ptr, i1 zeroext, i32, i32) nounwind
@@ -1420,7 +1428,7 @@ impl<'a> Gen<'a> {
             size += 1;
             match n {
                 Node::Sets(v, _) => *sets.entry(v).or_default() += 1,
-                Node::Store(..) => {}
+                Node::Store(..) | Node::Value(..) | Node::Counts(..) => {}
                 Node::Parallel(_) | Node::Try(_) => simple = false,
                 Node::Expr(e) => match &e.kind {
                     TKind::Builtin(B::Pop | B::SetLen, _) | TKind::Block(_) | TKind::CallBlock(..) | TKind::Do(..) => {
@@ -2340,6 +2348,36 @@ impl<'a> Gen<'a> {
             B::IntToFloat => self.tmp(&format!("sitofp i64 {} to {}", v[0], self.reg(&e.ty))),
             B::ToFloat => self.resize(&args[0].ty, &e.ty, &v[0]),
             B::FloatToInt => self.whole(&args[0].ty, &v[0]),
+            B::Min | B::Max => {
+                let how = if b == B::Min { "min" } else { "max" };
+                let name = match e.ty {
+                    Ty::Int => "int",
+                    Ty::Float32 => "float32",
+                    _ => "float",
+                };
+                self.tmp(&format!("call {} @zs_{how}_{name}(ptr {})", self.reg(&e.ty), v[0]))
+            }
+            B::View => {
+                let Ty::Array(t) = &e.ty else { return "undef".into() };
+                let len = self.header(&v[0], 1);
+                // A negative place counts from the end.
+                let [from, to] = [&v[1], &v[2]].map(|at| {
+                    let back = self.tmp(&format!("icmp slt i64 {at}, 0"));
+                    let other = self.tmp(&format!("add i64 {at}, {len}"));
+                    let at = self.tmp(&format!("select i1 {back}, i64 {other}, i64 {at}"));
+                    let at = self.tmp(&format!("call i64 @llvm.smax.i64(i64 {at}, i64 0)"));
+                    self.tmp(&format!("call i64 @llvm.smin.i64(i64 {at}, i64 {len})"))
+                });
+                let count = self.tmp(&format!("sub i64 {to}, {from}"));
+                let count = self.tmp(&format!("call i64 @llvm.smax.i64(i64 {count}, i64 0)"));
+                let first = self.elem_at(&v[0], &from, t);
+                let view = self.slot("%arr");
+                for (i, value) in [(0, format!("ptr {first}")), (1, format!("i64 {count}"))] {
+                    let p = self.tmp(&format!("getelementptr %arr, ptr {view}, i32 0, i32 {i}"));
+                    self.line(&format!("store {value}, ptr {p}{HDR}"));
+                }
+                view
+            }
             B::Sum | B::Dot => {
                 let Ty::Array(t) = &args[0].ty else { return "undef".into() };
                 let check = format!(", i1 zeroext {}", self.opts.overflow);

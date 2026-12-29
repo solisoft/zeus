@@ -1827,6 +1827,7 @@ impl Checker<'_> {
         {
             return self.extreme_of(items, (name, name_span), args, span);
         }
+        let before = self.effects.allocates;
         let r = self.value(recv, None);
         if name == "inspect" && self.method_of(&r.ty, name).is_none() {
             self.count("`inspect`", 0, args.len(), span);
@@ -1875,6 +1876,7 @@ impl Checker<'_> {
         if let Some(Arg { name: Some((_, s)), .. }) = args.iter().find(|a| a.name.is_some()) {
             self.err(Diag::new("E0101", *s, "only `Struct.new` and `with` take named arguments"));
         }
+        let r = if matches!(name, "min" | "max") { self.in_place(vec![r], before).remove(0) } else { r };
         let r = match self.library(r, (name, name_span), args, span) {
             Ok(e) => return e,
             Err(r) => r,
@@ -1988,6 +1990,11 @@ impl Checker<'_> {
             return self.bad(span);
         }
         a = a.into_iter().zip(&params).map(|(e, t)| self.coerce(e, t)).collect();
+        if matches!(b, B::Sum | B::Dot) {
+            a.insert(0, r);
+            let a = self.in_place(a, before);
+            return self.plain(TKind::Builtin(b, a), ret, span);
+        }
         let r = if b == B::Sqrt { self.coerce(r, &ret) } else { r };
         if b == B::Push {
             self.fits_array(&r, &a[0], Some(name_span));

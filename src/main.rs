@@ -10,6 +10,7 @@ mod ir;
 mod lexer;
 mod natives;
 mod parser;
+mod places;
 mod source;
 mod tests;
 mod wasm;

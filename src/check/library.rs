@@ -351,6 +351,32 @@ impl Checker<'_> {
         self.after(out, self.read(var, span))
     }
 
+    /// The arrays that a builtin reads now. A slice among them is not copied, if
+    /// nothing can change its elements before they are read. `before` is whether
+    /// the function allocates without these arrays.
+    pub fn in_place(&mut self, mut arrays: Vec<TExpr>, before: bool) -> Vec<TExpr> {
+        let mut all = true;
+        for a in &mut arrays {
+            if let TKind::Builtin(b, args) = &mut a.kind
+                && matches!(b, Builtin::Native(n) if std::ptr::eq(*n, &natives::SLICE))
+                && args.iter().all(only_reads)
+            {
+                *b = Builtin::View;
+            }
+            all &= only_reads(a);
+        }
+        if all {
+            self.effects.allocates = before;
+            return arrays;
+        }
+        for a in &mut arrays {
+            if let TKind::Builtin(b @ Builtin::View, _) = &mut a.kind {
+                *b = Builtin::Native(&natives::SLICE);
+            }
+        }
+        arrays
+    }
+
     fn no_order(&mut self, t: &Ty, name: &str, at: Span) -> bool {
         let ordered = t.is_number() || matches!(t, Ty::Str | Ty::Error);
         if !ordered {
@@ -401,6 +427,13 @@ impl Checker<'_> {
         out.push(self.set(var, nothing));
         let empty = self.empty(r.clone(), span);
         let cond = self.plain(TKind::Not(Box::new(empty)), Ty::Bool, span);
+        if matches!(t, Ty::Int | Ty::Float | Ty::Float32) {
+            let b = if name == "min" { Builtin::Min } else { Builtin::Max };
+            let found = self.plain(TKind::Builtin(b, vec![r]), t.clone(), span);
+            let found = self.some(found);
+            out.push(TStmt::If { cond, then: vec![self.set(var, found)], els: Vec::new() });
+            return self.after(out, self.read(var, span));
+        }
         let first = self.item(&r, t, self.plain(TKind::Int(0), Ty::Int, span));
         let best = self.new_var("", t.clone(), r.reg, SetBy::Program);
         let x = self.new_var("", t.clone(), r.reg, SetBy::Loop);

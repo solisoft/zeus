@@ -381,7 +381,7 @@ print(xs[0])
 | `xs.min`, `xs.max` | the smallest or the largest, or `nil` |
 | `[a, b].min` | the smallest of values that the program writes: no array is made, and it is never `nil` |
 | `xs.includes?(x)`, `xs.index_of(x)`, `xs.count(x)` | whether `x` is there, its first place or `-1`, how many there are |
-| `xs.take(n)`, `xs.drop(n)`, `xs.slice(from, to)` | a new array with the `n` first elements, with the others, with those from `from` until before `to` |
+| `xs.take(n)`, `xs.drop(n)`, `xs.slice(from, to)` | a new array with the `n` first elements, with the others, with those from `from` until before `to`. `sum`, `dot`, `min` and `max` right after a `slice` copy nothing |
 | `xs.reverse`, `xs + ys` | a new array, from the last to the first; with the elements of both |
 | `xs.join(", ")` | one text with all the elements |
 | `xs.sum` | the sum of an array of numbers: a `Float` for floats, an `Int` for integers |
@@ -987,9 +987,9 @@ print(steps.sum, steps[26])
 
 The result is the one of the same loop without `parallel`. To make sure of it, the compiler refuses a turn that could touch what another one uses:
 
-- A turn can write `xs[i]`, its own element, or a field of it. It cannot write another element, or `push` to an array from outside.
+- A turn can write `xs[i]`, its own element, or a field of it. It can also write [a row](#rows). It cannot write another element, or `push` to an array from outside.
 - It can add to a [total](#totals). It cannot change a variable from outside in another way.
-- It can read everything else. Of an array that the loop writes, it can only read `xs[i]` and `xs.length`.
+- It can read everything else. Of an array that the loop writes, it can only read what it writes, and `xs.length`.
 - It can read files. It cannot write them, read the input, `print` or `exit`, nor leave the loop with `break` or `return`. `next` ends the turn.
 - The functions it calls follow the same rules.
 
@@ -998,6 +998,35 @@ The result is the one of the same loop without `parallel`. To make sure of it, t
 Each turn has its own arena. What it builds is freed when it ends, so it can leave numbers, `Bool` and structs of them, but not a text it has just made.
 
 When a turn fails, the others stop, and the error is always the one of the first turn that fails, in the order of the loop.
+
+### Rows
+
+A matrix is one array, with a row after the other. A turn can have a whole row of `n` elements:
+
+```zeus run
+def product(a: Float32[], b: Float32[], n: Int) -> Float32[]
+  let c: Float32[] = Array.new(n * n, 0)
+  parallel for i in 0...n
+    for k in 0...n
+      x = a[i * n + k]
+      for j in 0...n
+        c[i * n + j] += x * b[k * n + j]
+      end
+    end
+  end
+  c
+end
+
+print(product([1, 2, 3, 4], [5, 6, 7, 8], 2))
+```
+
+```output
+[19, 22, 43, 50]
+```
+
+The compiler wants to see that no other turn has the element. The index is `i * n + j`, where `j` counts in a loop that stops before `n`, and `n` is a number or a variable that no turn changes. The order of the terms does not matter, and a part can be in a variable, as in `row = i * n`. All the places where the loop uses this array have the same `n`.
+
+Two matrices of 512 by 512 take 2.2 ms on 8 cores, and 8.9 without `parallel`.
 
 ### Totals
 

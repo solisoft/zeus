@@ -11,10 +11,13 @@ Not released yet.
 - A `parallel for` can add up: `total += x`, `total *= x`, `best = [best, x].min`. The answer does not depend on the number of cores. [Totals](/docs/language#totals) has the rules.
 - `Math.sin`, `Math.exp`, `Math.atan2`, `Math.pi`, `Math.random` and the others, `x.pow(y)`, and `even?`, `zero?`, `between?`, `nan?`, `gcd`… [Mathematics](/docs/language#mathematics) lists them.
 - `Int8`, `Int16`, `Int32` and `Float16` store numbers in less room. `sum` and `dot` read them directly. [Compact numbers](/docs/language#compact-numbers) has the rules.
+- A turn of a `parallel for` can write a row of a matrix, `c[i * n + j]`. [Rows](/docs/language#rows) has the rule.
 - `let x: Float32 = 1.0 / 3.0` needs no `.to_f32`: the compiler computes it.
 
 **Speed**
 
+- `min` and `max` are 9 times as fast on a `Float[]` or an `Int[]`, and 15 on a `Float32[]`.
+- `xs.slice(a, b).sum`, and the same with `dot`, `min` and `max`, copy nothing. A `dot` of two slices of 256 numbers is 15 times as fast.
 - `round`, `floor` and `ceil` are up to 3 times as fast on a processor without a special instruction, which is what a program is built for without `--native`.
 
 ## 0.5, in progress

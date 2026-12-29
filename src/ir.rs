@@ -143,6 +143,12 @@ pub enum Builtin {
     ToFloat,
     Sum,
     Dot,
+    /// The lowest and the highest number of an array that is not empty.
+    Min,
+    Max,
+    /// `xs.slice(from, to)`, for a builtin that only reads it now: the elements
+    /// stay where they are.
+    View,
     HashLen,
     HashGet,
     HashHas,
@@ -467,6 +473,10 @@ pub enum Node<'a> {
     Expr(&'a TExpr),
     /// A variable that a statement writes, and where.
     Sets(usize, Span),
+    /// The new value of a whole variable.
+    Value(usize, &'a TExpr),
+    /// A loop with this counter stops before this number, and has no negative one.
+    Counts(usize, &'a TExpr),
     /// An element that a statement writes: the array and the index.
     Store(&'a TExpr, &'a TExpr),
     Parallel(&'a Parallel),
@@ -477,8 +487,11 @@ pub enum Node<'a> {
 pub fn walk<'a>(b: &'a [TStmt], see: &mut dyn FnMut(Node<'a>)) {
     for s in b {
         match s {
-            TStmt::Set { var, value, .. } => {
+            TStmt::Set { var, path, value } => {
                 see(Node::Sets(*var, value.span));
+                if path.is_empty() {
+                    see(Node::Value(*var, value));
+                }
                 walk_expr(value, see);
             }
             TStmt::Store { arr, idx, value, .. } => {
@@ -502,8 +515,11 @@ pub fn walk<'a>(b: &'a [TStmt], see: &mut dyn FnMut(Node<'a>)) {
                 walk_expr(cond, see);
                 walk(body, see);
             }
-            TStmt::ForRange { var, from, to, body, .. } => {
+            TStmt::ForRange { var, from, to, inclusive, body } => {
                 see(Node::Sets(*var, from.span));
+                if !inclusive && matches!(from.kind, TKind::Int(n) if n >= 0) {
+                    see(Node::Counts(*var, to));
+                }
                 walk_expr(from, see);
                 walk_expr(to, see);
                 walk(body, see);
@@ -530,6 +546,26 @@ pub fn walk<'a>(b: &'a [TStmt], see: &mut dyn FnMut(Node<'a>)) {
             TStmt::Return(None) | TStmt::Break | TStmt::Next => {}
         }
     }
+}
+
+/// Does computing `e` leave everything as it was? Not every answer is known: no
+/// is always right.
+pub fn only_reads(e: &TExpr) -> bool {
+    let mut quiet = true;
+    walk_expr(e, &mut |n| {
+        quiet &= matches!(n, Node::Expr(e) if matches!(
+            e.kind,
+            TKind::Int(_)
+                | TKind::Float(_)
+                | TKind::Var(_)
+                | TKind::Bin(..)
+                | TKind::Neg(_)
+                | TKind::Field(..)
+                | TKind::Index(..)
+                | TKind::Builtin(Builtin::ArrayLen | Builtin::View | Builtin::Widen, _)
+        ));
+    });
+    quiet
 }
 
 pub fn walk_expr<'a>(e: &'a TExpr, see: &mut dyn FnMut(Node<'a>)) {

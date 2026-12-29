@@ -1,5 +1,5 @@
 //! Parallel loops. The result has to be the one of the same loop on one core, so
-//! a turn writes only its own element of an array, and reads nothing that
+//! a turn writes only its own elements of an array, and reads nothing that
 //! another turn writes. What the functions it calls may write is for `writes`.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -9,6 +9,7 @@ use super::Checker;
 use crate::ast::*;
 use crate::diag::{Diag, Span};
 use crate::ir::*;
+use crate::places::{Place, Places};
 
 /// The body of a loop, once checked.
 pub struct Turns {
@@ -63,12 +64,18 @@ impl Checker<'_> {
 
     /// Checks what the turns share. Two variables can hold the same array, which
     /// only the running program knows: the answer is what it has to check.
-    fn apart(&mut self, body: &[TStmt], turn: usize, own: &Range<usize>, span: Span) -> Vec<TStmt> {
+    fn apart<'b>(&mut self, body: &'b [TStmt], turn: usize, own: &Range<usize>, span: Span) -> Vec<TStmt> {
         let outside = |e: &TExpr| match e.kind {
             TKind::Var(v) if !own.contains(&v) => Some(v),
             _ => None,
         };
-        let mine = |e: &TExpr| matches!(e.kind, TKind::Var(v) if v == turn);
+        let places = Places::new(turn, own, body);
+        // Whether a turn has one element of an array or a row, and where it says so.
+        let mut has: HashMap<usize, (Place, Span)> = HashMap::new();
+        let mut mine = |arr: &TExpr, idx: &'b TExpr| {
+            let (v, place) = (outside(arr)?, places.of(idx)?);
+            has.entry(v).or_insert((place, idx.span)).0.is(place).then_some(v)
+        };
         // An expression of the turn's own element, or of the length, is no risk.
         let mut safe: HashSet<*const TExpr> = HashSet::new();
         let (mut written, mut read, mut used) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
@@ -86,14 +93,16 @@ impl Checker<'_> {
                 };
                 errors.push(Diag::new("E0214", at, msg).help(help));
             }
-            Node::Store(arr, idx) if mine(idx) && matches!(arr.ty, Ty::Array(_)) => {
-                if let Some(v) = outside(arr) {
+            Node::Store(arr, idx) if matches!(arr.ty, Ty::Array(_)) => {
+                if mine(arr, idx).is_some() {
                     safe.insert(arr);
+                }
+                if let (Some(v), Some(_)) = (outside(arr), places.of(idx)) {
                     written.entry(v).or_insert(arr.span);
                 }
             }
             Node::Expr(e) => match &e.kind {
-                TKind::Index(a, i) if mine(i) => {
+                TKind::Index(a, i) if matches!(a.ty, Ty::Array(_)) && mine(a, i).is_some() => {
                     safe.insert(&**a);
                 }
                 TKind::Builtin(Builtin::ArrayLen | Builtin::HashLen, args) => {
@@ -114,10 +123,13 @@ impl Checker<'_> {
             },
             _ => {}
         });
-        let i = self.vars[turn].name.clone();
         for (v, at) in written.keys().filter_map(|v| Some((v, read.get(v)?))) {
             let name = &self.vars[*v].name;
-            let msg = format!("the turns write `{name}` at the same time, so a turn can only use `{name}[{i}]`");
+            let idx = match has[v] {
+                (Place::Item, _) => self.vars[turn].name.as_str(),
+                (_, at) => self.src.slice(at),
+            };
+            let msg = format!("the turns write `{name}` at the same time, so a turn can only use `{name}[{idx}]`");
             errors.push(Diag::new("E0214", *at, msg).help("read one array and write another"));
         }
         let failed = !errors.is_empty();
@@ -138,7 +150,9 @@ impl Checker<'_> {
             }
             for (&r, &at) in used.iter().filter(|(r, _)| **r != w) {
                 let same = self.vars[r].ty == self.vars[w].ty;
-                if same && !read.contains_key(&r) || !self.may_hold(&self.vars[r].ty, &self.vars[w].ty, &mut Vec::new())
+                let alike = has.get(&r).is_none_or(|(place, _)| place.is(has[&w].0));
+                if same && !read.contains_key(&r) && alike
+                    || !self.may_hold(&self.vars[r].ty, &self.vars[w].ty, &mut Vec::new())
                 {
                     continue;
                 }

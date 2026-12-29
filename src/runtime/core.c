@@ -647,6 +647,48 @@ double zs_dot_float32(const ZArray *a, const ZArray *b, int32_t line, int32_t co
   same_length(a, b, line, col);
   return sum_float32_any((const float *)a->data, (const float *)b->data, a->len);
 }
+// The lowest or the highest of `n` numbers, one or more. It is the one that a loop
+// with `if x < best` finds: a NaN is only the answer when it comes first, and of
+// 0.0 and -0.0 the first one is.
+#define EXTREME(NAME, T, LANES, IS) \
+  ALWAYS T NAME(const T *a, int64_t n) { \
+    T best = a[0]; \
+    int64_t i = 0, whole = n / LANES * LANES; \
+    if (whole > 0) { \
+      T s[LANES]; \
+      for (int k = 0; k < LANES; k++) s[k] = best; \
+      for (; i < whole; i += LANES) \
+        for (int k = 0; k < LANES; k++) s[k] = a[i + k] IS s[k] ? a[i + k] : s[k]; \
+      for (int k = 0; k < LANES; k++) best = s[k] IS best ? s[k] : best; \
+    } \
+    for (; i < n; i++) best = a[i] IS best ? a[i] : best; \
+    if ((T)0.5 != 0 && best == 0) { \
+      i = 0; \
+      while (a[i] != 0) i++; \
+      best = a[i]; \
+    } \
+    return best; \
+  }
+#ifdef __x86_64__
+#define EXTREME_ANY(NAME, T, LANES, IS) \
+  EXTREME(NAME, T, LANES, IS) \
+  __attribute__((target("avx2"))) static T NAME##_avx2(const T *a, int64_t n) { return NAME(a, n); } \
+  T zs_##NAME(const ZArray *a) { \
+    const T *items = (const T *)a->data; \
+    return __builtin_cpu_supports("avx2") ? NAME##_avx2(items, a->len) : NAME(items, a->len); \
+  }
+#else
+#define EXTREME_ANY(NAME, T, LANES, IS) \
+  EXTREME(NAME, T, LANES, IS) \
+  T zs_##NAME(const ZArray *a) { return NAME((const T *)a->data, a->len); }
+#endif
+EXTREME_ANY(min_float, double, 16, <)
+EXTREME_ANY(max_float, double, 16, >)
+EXTREME_ANY(min_float32, float, 32, <)
+EXTREME_ANY(max_float32, float, 32, >)
+EXTREME_ANY(min_int, int64_t, 16, <)
+EXTREME_ANY(max_int, int64_t, 16, >)
+
 // Small whole numbers. The products of a block are added in 32 bits.
 #define SMALL_SUMS(NAME, T, WIDE) \
   static int64_t sum_##NAME(const T *a, int64_t n) { \
