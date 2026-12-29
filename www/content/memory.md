@@ -33,7 +33,7 @@ The program uses the memory of one round, not of a thousand. Without the `arena`
 
 On this site, code inside an `arena` is shaded, one shade darker for each level.
 
-What allocates: arrays and hashes, `push` and a new key when they grow, `map`, `filter`, `sort` and `sort_by`, strings built with `+` or `#{}`, and `bytes`. Numbers, structs and `byteslice` do not.
+What allocates: arrays and hashes, `push` and a new key when they grow, `map`, `filter`, `sort` and `sort_by`, strings built with `+`, `#{}`, `join` or `replace`, and `bytes`. `split`, `lines` and `chars` make an array, and no copy of the text. Numbers, structs and what gives one part of a text, such as `trim` or `substring`, do not allocate.
 
 ## What the compiler refuses
 

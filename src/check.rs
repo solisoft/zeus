@@ -14,10 +14,11 @@ mod blocks;
 mod choose;
 mod generics;
 mod keeps;
+mod library;
 mod methods;
 mod parallel;
 
-const BUILTINS: &[&str] = &["fn", "print", "len", "swap", "clock", "assert", "panic"];
+const BUILTINS: &[&str] = &["fn", "print", "len", "swap", "clock", "assert", "panic", "int", "float"];
 const TYPES: &[&str] = &["Int", "Float", "Float32", "Bool", "Byte", "String", "Array", "Hash"];
 
 pub fn check(src: &Sources, prog: &Program) -> Result<Module, Vec<Diag>> {
@@ -682,9 +683,11 @@ impl Checker<'_> {
             StmtKind::ForEach { var, iter, body } => {
                 let over = self.expr(iter, None);
                 let over = self.present(over);
-                if !matches!(over.ty, Ty::Array(_) | Ty::Hash(..) | Ty::Error) {
-                    let msg =
-                        format!("`for` goes over a range, an array or a hash, and this is {}", self.name(&over.ty));
+                if !matches!(over.ty, Ty::Array(_) | Ty::Hash(..) | Ty::Str | Ty::Error) {
+                    let msg = format!(
+                        "`for` goes over a range, an array, a hash or a String, and this is {}",
+                        self.name(&over.ty)
+                    );
                     self.err(Diag::new("E0202", iter.span, msg).help("a range is written `0...n`"));
                 }
                 let stmt = self.each(over, &[var.as_str()], false, body);
@@ -781,12 +784,14 @@ impl Checker<'_> {
         }
     }
 
-    /// A loop over an array, or over the keys of a hash and maybe their values.
+    /// A loop over an array, over the keys of a hash and maybe their values, or
+    /// over the characters of a text.
     fn each(&mut self, over: TExpr, vars: &[&str], indexed: bool, body: &[Stmt]) -> TStmt {
         self.scopes.push(HashMap::new());
         let (first, second) = match &over.ty {
             Ty::Array(t) => ((**t).clone(), if indexed { Ty::Int } else { Ty::Error }),
             Ty::Hash(k, v) => ((**k).clone(), (**v).clone()),
+            Ty::Str => (Ty::Str, Ty::Error),
             _ => (Ty::Error, Ty::Error),
         };
         let mut types = [first, second].into_iter();
@@ -1158,6 +1163,12 @@ impl Checker<'_> {
             }
             _ => None,
         };
+        if let (Ty::Str, Ty::Int | Ty::Float) = (&e.ty, want) {
+            let how = if *want == Ty::Int { "int" } else { "float" };
+            let zero = if *want == Ty::Int { "to_i" } else { "to_f" };
+            let help = format!("`{how}(…)` reads a number and fails if there is none, and `.{zero}` then gives 0");
+            d = d.help(help).fix(span, format!("{how}({})", self.text(span)), false);
+        }
         if let Some((method, help)) = how {
             let text = self.text(span);
             let simple =
@@ -1340,7 +1351,9 @@ impl Checker<'_> {
                     t => {
                         let mut d = Diag::new("E0202", span, format!("{} has no `[]`", self.name(&t)));
                         if t == Ty::Str {
-                            d = d.help("`s.byte(i)` reads one byte, and `s.byteslice(start, count)` a part");
+                            d = d.help(
+                                "`for c in s` goes over the characters, and `s.substring(i, i + 1)` is one of them",
+                            );
                         }
                         self.err(d);
                         self.bad(span)
@@ -1478,6 +1491,9 @@ impl Checker<'_> {
             self.effects.allocates = true;
             return self.mk(TKind::Concat(vec![l, r]), Ty::Str, self.fresh(), span);
         }
+        if let Some(e) = self.library_bin(op, &l, &r, span) {
+            return e;
+        }
         if let (Ty::Struct(s), true) = (&l.ty, l.ty == r.ty && matches!(op, BinOp::Eq | BinOp::Ne)) {
             let Some(t) = self.no_equality(&l.ty) else { return self.same_fields(*s, op, l, r, span) };
             let msg = format!("`{}` does not compare {}, which holds {}", op.text(), self.name(&l.ty), self.name(&t));
@@ -1540,7 +1556,14 @@ impl Checker<'_> {
         let near = nearest(name, names.chain(BUILTINS.iter().map(|s| s.to_string())));
         match decl {
             Some((decl, private)) => self.out_of_sight(name, at, decl, private),
-            None => self.unknown("E0201", at, format!("there is no function `{name}`"), near),
+            None if matches!(name, "min" | "max") => {
+                let msg = format!("there is no function `{name}`");
+                self.err(Diag::new("E0201", at, msg).help(format!("write `[a, b].{name}`, which makes no array")));
+            }
+            None => {
+                let near = if matches!(name, "puts" | "println") { Some("print".into()) } else { near };
+                self.unknown("E0201", at, format!("there is no function `{name}`"), near)
+            }
         }
     }
 
@@ -1623,6 +1646,13 @@ impl Checker<'_> {
                 out.push(self.want_bool(c));
                 (Builtin::Assert, Ty::Void)
             }
+            "int" | "float" => {
+                if !self.count(&format!("`{name}`"), 1, out.len(), span) {
+                    return self.bad(span);
+                }
+                let x = out.remove(0);
+                return self.number_of(name, x, span);
+            }
             _ => {
                 if !self.count("`panic`", 1, out.len(), span) {
                     return self.bad(span);
@@ -1669,6 +1699,11 @@ impl Checker<'_> {
             self.count("`nil?`", 0, args.len(), span);
             return self.nil_test(recv, true, span);
         }
+        if let ("min" | "max", ExprKind::Array(items)) = (name, &recv.kind)
+            && !items.is_empty()
+        {
+            return self.extreme_of(items, (name, name_span), args, span);
+        }
         let r = self.value(recv, None);
         let r = self.present(r);
         if r.ty == Ty::Error {
@@ -1699,7 +1734,8 @@ impl Checker<'_> {
             return self.mk(TKind::Field(Box::new(r), i), t, reg, span);
         }
         if let Ty::Array(t) = &r.ty
-            && blocks::METHODS.contains(&name)
+            && (blocks::METHODS.contains(&name)
+                || name == "count" && matches!(args, [Arg { value: Expr { kind: ExprKind::Block(..), .. }, .. }]))
         {
             let t = (**t).clone();
             return self.array_block(r, t, (name, name_span), args, hint, span);
@@ -1707,6 +1743,10 @@ impl Checker<'_> {
         if let Some(Arg { name: Some((_, s)), .. }) = args.iter().find(|a| a.name.is_some()) {
             self.err(Diag::new("E0101", *s, "only `Struct.new` and `with` take named arguments"));
         }
+        let r = match self.library(r, (name, name_span), args, span) {
+            Ok(e) => return e,
+            Err(r) => r,
+        };
         // What an empty array or hash given as an argument is for.
         let want = |i: usize| match (&r.ty, name, i) {
             (Ty::Array(t), "push", 0) | (Ty::Hash(_, t), "get", 1) => Some((**t).clone()),
@@ -1783,51 +1823,12 @@ impl Checker<'_> {
                 return self.bad(span);
             }
             (t, _) => {
-                let all: &[&str] = match t {
-                    Ty::Array(t) if matches!(**t, Ty::Int | Ty::Float | Ty::Float32) => &[
-                        "length",
-                        "push",
-                        "pop",
-                        "sum",
-                        "dot",
-                        "sort",
-                        "each",
-                        "map",
-                        "filter",
-                        "reduce",
-                        "sort_by",
-                        "any?",
-                        "all?",
-                        "find",
-                        "each_with_index",
-                    ],
-                    Ty::Array(_) => &[
-                        "length",
-                        "push",
-                        "pop",
-                        "sort",
-                        "each",
-                        "map",
-                        "filter",
-                        "reduce",
-                        "sort_by",
-                        "any?",
-                        "all?",
-                        "find",
-                        "each_with_index",
-                    ],
-                    Ty::Hash(..) => &["length", "get", "has_key", "delete", "keys", "values"],
-                    Ty::Str => &["length", "bytesize", "byte", "byteslice", "bytes"],
-                    Ty::Float => &["to_i", "to_s", "to_f32", "floor", "ceil", "round", "abs", "sqrt"],
-                    Ty::Float32 => &["to_f", "to_i", "to_s", "floor", "ceil", "round", "abs", "sqrt"],
-                    Ty::Int => &["to_f", "to_f32", "to_s", "to_byte", "abs", "sqrt"],
-                    _ => &["to_s"],
-                };
                 // The type of a generic function decides whether it has it.
                 if matches!(t, Ty::Array(t) if **t == Ty::Error) && ["sum", "dot", "to_s"].contains(&name) {
                     return self.bad(span);
                 }
-                let near = nearest(name, all.iter().map(|s| s.to_string()));
+                let all = library::known(t);
+                let near = library::meant(name, &all);
                 let msg = format!("{} has no method `{name}`", self.name(t));
                 let mut d = Diag::new("E0204", name_span, msg).help(format!("it has {}", all.join(", ")));
                 if let Some(n) = near {

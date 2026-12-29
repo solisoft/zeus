@@ -2,6 +2,7 @@
 
 use crate::ast::{BinOp, FnKind};
 use crate::diag::Span;
+use crate::natives::Native;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Ty {
@@ -107,6 +108,7 @@ pub enum Builtin {
     /// Do two arrays share memory? They are the same one, or a host gave two
     /// parts of one.
     SameArray,
+    Native(&'static Native),
 }
 
 #[derive(Debug, Clone)]
@@ -356,8 +358,8 @@ impl Module {
     }
 }
 
-/// Stands for a type that nobody knows yet. No name in a program has a space.
-pub const UNKNOWN: &str = " ";
+/// Stands for a type that nobody knows yet, and is in no name.
+pub const UNKNOWN: &str = "\0";
 
 pub fn ty_name(structs: &[Struct], t: &Ty) -> String {
     match t {

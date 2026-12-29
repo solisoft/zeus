@@ -354,6 +354,14 @@ print(xs[0])
 | `xs.push_copy(text)` | adds a copy of a string, made [where the array lives](/docs/memory) |
 | `xs.pop` | removes the last element and returns it |
 | `swap(xs, i, j)` | exchanges two elements |
+| `xs.empty?`, `xs.clear` | whether there is no element; removes them all |
+| `xs.first`, `xs.last` | the element at this end, or [`nil`](#values-that-can-be-absent) when there is none |
+| `xs.min`, `xs.max` | the smallest or the largest, or `nil` |
+| `[a, b].min` | the smallest of values that the program writes: no array is made, and it is never `nil` |
+| `xs.includes?(x)`, `xs.index_of(x)`, `xs.count(x)` | whether `x` is there, its first place or `-1`, how many there are |
+| `xs.take(n)`, `xs.drop(n)`, `xs.slice(from, to)` | a new array with the `n` first elements, with the others, with those from `from` until before `to` |
+| `xs.reverse`, `xs + ys` | a new array, from the last to the first; with the elements of both |
+| `xs.join(", ")` | one text with all the elements, for strings, numbers and `Bool` |
 | `xs.sum` | the sum of an array of numbers: a `Float` for floats, an `Int` for integers |
 | `a.dot(b)` | the sum of the products, element by element; both arrays have the same length |
 | `bytes.to_s` | the text of a `Byte[]` |
@@ -398,6 +406,7 @@ labels.each_with_index { |label, i| print(i, label) }
 | `xs.reduce(fn(acc, x) …, start)` | one value, built from `start` and each element in turn |
 | `xs.find { \|x\| … }` | the first element for which the block gives `true`, or [`nil`](#values-that-can-be-absent) |
 | `xs.any? { \|x\| … }`, `xs.all?` | whether the block gives `true` for one element, or for all |
+| `xs.count { \|x\| … }` | for how many elements the block gives `true` |
 | `xs.sort` | a sorted copy, for numbers, `Bool` and strings |
 | `xs.sort_by { \|x\| … }` | a copy in the order of what the block gives: a number, a `Bool` or a string |
 
@@ -655,17 +664,91 @@ Aoé
 | Expression | Gives |
 |---|---|
 | `"n = #{n}"` | text with values in it |
-| `a + b` | both texts, one after the other |
+| `a + b`, `a * 3` | both texts, one after the other; the same one three times |
 | `==`, `!=`, `<`, `<=`, `>`, `>=` | comparison, byte by byte |
 | `s.length` | the number of characters; it reads the whole string |
+| `s.empty?` | whether there is nothing in it |
 | `s.bytesize` | the number of bytes, known at once |
 | `s.byte(i)` | one byte, as an `Int` |
-| `s.byteslice(start, count)` | part of the string, without copying it |
+| `s.byteslice(start, count)` | part of the string, by bytes |
 | `s.bytes` | a new `Byte[]` with its contents |
 
 The escapes are `\n`, `\t`, `\r`, `\0`, `\"`, `\\` and `\#`.
 
-A loop over text uses `bytesize`, `byte` and `byteslice`: they take constant time, where `length` counts.
+### Cutting and searching
+
+```zeus run
+order = "  2 apples, 3 pears, 1 melon\n"
+total = 0
+for part in order.trim.split(", ")
+  words = part.split(" ")
+  total += int(words[0])
+end
+print(total, order.includes?("pears"), order.count(","), order.index_of("3"))
+
+accents = 0
+for c in "déjà vu"
+  accents += 1 if c.bytesize > 1
+end
+print(accents, "déjà".substring(1, 3), "report.csv".delete_suffix(".csv"))
+```
+
+```output
+6 true 2 12
+2 éj report
+```
+
+| Expression | Gives |
+|---|---|
+| `s.split(",")` | a `String[]` of what is between the commas; at each space without an argument |
+| `s.lines` | a `String[]` of the lines, without what ends them |
+| `s.chars` | a `String[]` of the characters |
+| `for c in s` | a loop over the characters, which makes no array |
+| `s.substring(from, to)` | the characters from `from` until before `to`, or until the end without it; `s.substring(-3)` is the last three |
+| `s.trim`, `s.lstrip`, `s.rstrip` | the text without the spaces around it, on the left, on the right |
+| `s.delete_prefix(p)`, `s.delete_suffix(p)` | the text without this start or this end, if it has it |
+| `s.index_of(t)` | the place of `t`, counted in characters, or `-1` |
+| `s.count(t)` | how many times `t` is in it |
+| `s.includes?(t)`, `s.starts_with?(t)`, `s.ends_with?(t)` | a `Bool` |
+
+All those that give a part of a text do not copy it: they point into it, so cutting a file of 15 MB into its million and a half fields takes 4 ms. A part then lives [as long as the text](/docs/memory) it comes from.
+
+### New texts
+
+```zeus run
+print("total".upcase.rpad(10, ".") + "42".lpad(5, "."))
+print("a-b-c".replace("-", " + "), "=" * 10)
+print(["x", "y"].join(", "), [1, 2, 3].join("/"), "stressed".reverse)
+```
+
+```output
+TOTAL........42
+a + b + c ==========
+x, y 1/2/3 desserts
+```
+
+`upcase`, `downcase` and `capitalize` know the letters of all alphabets. `lpad` and `rpad` fill with spaces if they are not given a character. To build a long text, push its parts to a `String[]` and use `join`: each `+` copies the whole text.
+
+`"é".ord` is the number of a character, 233, and `233.chr` is the character.
+
+### Numbers in a text
+
+```zeus run
+print("42".to_i, "4.5 ".to_f, "ff".to_i(16), "nothing".to_i)
+print(int("42"), float("1e3"))
+size = int("12 cm") rescue 0
+print(size)
+```
+
+```output
+42 4.5 255 0
+42 1000
+0
+```
+
+`int(s)` and `float(s)` read a number, and [fail](#errors) if the text is anything else. `s.to_i` and `s.to_f` never fail: they ignore the spaces around, accept a comma for the point, and give 0 when they find no number. The `Float` is always the nearest one to what is written.
+
+A loop over bytes uses `bytesize`, `byte` and `byteslice`: they take constant time, where `length`, `substring` and `index_of` count characters.
 
 ## Numbers
 
@@ -674,6 +757,7 @@ print(7 / 2, -7 / 2, -7 % 3, 7 / 2.0)
 print(2.5.round, 2.7.floor, 2.2.ceil, 9.7.to_i)
 print(2.sqrt, (-3).abs, 300.to_byte)
 print(1 << 10, 0xff & 0x0f, 6 ^ 3, 5 | 2)
+print(3.14159.round(2), 12.clamp(0, 10), [2, 9, 4].max, 255.to_s(16))
 ```
 
 ```output
@@ -681,7 +765,10 @@ print(1 << 10, 0xff & 0x0f, 6 ^ 3, 5 | 2)
 3 2 3 9
 1.4142135623730951 3 44
 1024 15 5 7
+3.14 10 9 ff
 ```
+
+`x.clamp(low, high)` keeps a number between two others. For the smallest or the largest of two values, write `[a, b].min` or `[a, b].max`, as in Soli. `x.round(2)` rounds the digits that `print` shows, so `1.005.round(2)` is `1.01`.
 
 From the tightest to the loosest: `* / %`, `+ -`, `<< >>`, `&`, `| ^`, comparisons, `== !=`, `and`, `or`. So `flags & 1 == 1` tests the bit, unlike in C.
 
@@ -740,6 +827,7 @@ The loop starts its threads and waits for them, which takes about 0.1 ms. A loop
 | `print(a, b, …)` | writes the values separated by spaces, then a new line |
 | `len(x)` | the length of an array or a string |
 | `swap(xs, i, j)` | exchanges two elements |
+| `int(x)`, `float(x)` | a number, from [a text](#numbers-in-a-text) or from another number |
 | `clock()` | seconds, as a `Float`, to measure a duration |
 | `assert(condition)` | stops the program when the condition is false |
 | `panic(message)` | the same as `throw message`, written as a call |
@@ -778,7 +866,7 @@ A program that uses only what the two languages share prints the same thing in b
 - `next` and `break` work in the block of `each`, and are refused in a block that gives a value.
 - A block cannot be kept in a variable.
 - A `Float` divided by zero is `inf`, not an error.
-- A negative index is an error, except for a literal such as `xs[-1]`.
+- A negative index is an error, except for a literal such as `xs[-1]`. A text has no `[]`: write `s.substring(i, i + 1)`, or `for c in s`.
 - An integer that overflows stops the program.
 - A `match` that forgets a case is refused, where Soli warns, and an `if` that gives a value needs an `else`. The arms can be separated by new lines alone, and can be a `return`, a `next` or a `break`.
 - A pattern is one of those [listed here](#enums): there are none for arrays, for hashes or for types.

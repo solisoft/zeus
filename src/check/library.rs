@@ -1,0 +1,504 @@
+//! The methods of texts, and those of arrays and numbers that take no block.
+
+use super::{Checker, nearest};
+use crate::ast::*;
+use crate::diag::{Diag, Span};
+use crate::ir::*;
+use crate::natives::{self, Kind, Method, Native};
+
+/// The methods of an array found here.
+const ARRAY: &[&str] = &[
+    "empty?",
+    "first",
+    "last",
+    "min",
+    "max",
+    "includes?",
+    "include?",
+    "contains?",
+    "contains",
+    "index_of",
+    "count",
+    "reverse",
+    "take",
+    "drop",
+    "slice",
+    "join",
+    "clear",
+];
+const NUMBER: &[&str] = &["clamp", "round", "to_s", "chr"];
+
+/// What other languages call what Zeus has.
+const ELSEWHERE: &[(&str, &str)] = &[
+    ("size", "length"),
+    ("len", "length"),
+    ("count", "length"),
+    ("append", "push"),
+    ("add", "push"),
+    ("upper", "upcase"),
+    ("to_upper", "upcase"),
+    ("toUpperCase", "upcase"),
+    ("to_uppercase", "upcase"),
+    ("lower", "downcase"),
+    ("to_lower", "downcase"),
+    ("toLowerCase", "downcase"),
+    ("to_lowercase", "downcase"),
+    ("startswith", "starts_with?"),
+    ("startsWith", "starts_with?"),
+    ("start_with?", "starts_with?"),
+    ("endswith", "ends_with?"),
+    ("endsWith", "ends_with?"),
+    ("end_with?", "ends_with?"),
+    ("substr", "substring"),
+    ("indexOf", "index_of"),
+    ("index", "index_of"),
+    ("find", "index_of"),
+    ("includes", "includes?"),
+    ("has", "includes?"),
+    ("replace_all", "replace"),
+    ("replaceAll", "replace"),
+    ("gsub", "replace"),
+    ("trim_start", "lstrip"),
+    ("trimStart", "lstrip"),
+    ("trim_end", "rstrip"),
+    ("trimEnd", "rstrip"),
+    ("pad_start", "lpad"),
+    ("padStart", "lpad"),
+    ("rjust", "lpad"),
+    ("pad_end", "rpad"),
+    ("padEnd", "rpad"),
+    ("ljust", "rpad"),
+    ("concat", "+"),
+    ("each_char", "chars"),
+    ("is_empty", "empty?"),
+    ("isEmpty", "empty?"),
+    ("to_int", "to_i"),
+    ("to_float", "to_f"),
+    ("to_string", "to_s"),
+    ("toString", "to_s"),
+    ("str", "to_s"),
+    ("contains_key", "has_key"),
+    ("has_key?", "has_key"),
+    ("key?", "has_key"),
+    ("remove", "delete"),
+    ("reversed", "reverse"),
+    ("sorted", "sort"),
+    ("select", "filter"),
+    ("inject", "reduce"),
+    ("fold", "reduce"),
+];
+
+/// All the methods of a type that has no fields, for a message.
+pub fn known(t: &Ty) -> Vec<&'static str> {
+    let own: &[&str] = match t {
+        Ty::Array(t) => {
+            let mut all: Vec<_> = ["length", "push", "pop"].to_vec();
+            if matches!(**t, Ty::Int | Ty::Float | Ty::Float32) {
+                all.extend(["sum", "dot"]);
+            }
+            all.extend(["sort", "sort_by", "each", "each_with_index", "map", "filter", "reduce", "find"]);
+            all.extend(["any?", "all?"]);
+            all.extend(ARRAY.iter().filter(|n| !n.starts_with("contain") && **n != "include?"));
+            return all;
+        }
+        Ty::Hash(..) => &["length", "empty?", "get", "has_key", "delete", "keys", "values"],
+        Ty::Str => {
+            let mut all: Vec<_> = ["length", "empty?", "bytesize", "byte", "byteslice", "bytes"].to_vec();
+            natives::TEXT.iter().for_each(|m| all.push(m.0[0]));
+            all.dedup();
+            return all;
+        }
+        Ty::Float => &["to_i", "to_s", "to_f32", "floor", "ceil", "round", "clamp", "abs", "sqrt"],
+        Ty::Float32 => &["to_f", "to_i", "to_s", "floor", "ceil", "round", "clamp", "abs", "sqrt"],
+        Ty::Int => &["to_f", "to_f32", "to_s", "to_byte", "chr", "clamp", "abs", "sqrt"],
+        _ => &["to_s"],
+    };
+    own.to_vec()
+}
+
+/// The method that is meant by a name that none has.
+pub fn meant(name: &str, all: &[&'static str]) -> Option<String> {
+    let there = |n: &&str| all.contains(n);
+    let usual = ELSEWHERE.iter().find(|(n, _)| *n == name).map(|(_, m)| *m).filter(there);
+    usual.map(str::to_string).or_else(|| nearest(name, all.iter().map(|s| s.to_string())))
+}
+
+impl Checker<'_> {
+    /// Calls a function of the runtime. The checker gives its arguments in full,
+    /// except for a text at the end.
+    fn native(&mut self, n: &'static Native, args: Vec<TExpr>, span: Span) -> TExpr {
+        self.effects.allocates |= n.makes;
+        let ty = match n.ret {
+            Kind::Int => Ty::Int,
+            Kind::Float => Ty::Float,
+            Kind::Bool => Ty::Bool,
+            Kind::Str => Ty::Str,
+            Kind::Array => Ty::Array(Box::new(Ty::Str)),
+            Kind::Items => args[0].ty.clone(),
+        };
+        let mut reg = if n.makes { self.fresh() } else { Region::NONE };
+        if n.shares {
+            let from = if n.ret == Kind::Items { &args[..] } else { &args[..1] };
+            reg = from.iter().fold(reg, |r, a| r.join(a.reg));
+        }
+        self.mk(TKind::Builtin(Builtin::Native(n), args), ty, reg, span)
+    }
+
+    /// The method `name` of a text, of an array or of a number, if it is one of
+    /// those above.
+    pub fn library(
+        &mut self,
+        r: TExpr,
+        (name, name_span): (&str, Span),
+        args: &[Arg],
+        span: Span,
+    ) -> Result<TExpr, TExpr> {
+        let given: Vec<&Expr> = args.iter().map(|a| &a.value).collect();
+        match r.ty.clone() {
+            Ty::Str => {
+                let same: Vec<&'static Method> = natives::TEXT.iter().filter(|m| m.0.contains(&name)).collect();
+                if same.is_empty() && name != "empty?" {
+                    return Err(r);
+                }
+                Ok(self.of_text(r, name, &same, &given, span))
+            }
+            Ty::Array(t) if ARRAY.contains(&name) => Ok(self.of_array(r, *t, (name, name_span), &given, span)),
+            Ty::Hash(..) if name == "empty?" => {
+                self.count("`empty?`", 0, given.len(), span);
+                Ok(self.empty(r, span))
+            }
+            Ty::Int | Ty::Byte | Ty::Float | Ty::Float32 if NUMBER.contains(&name) => {
+                self.of_number(r, name, &given, span)
+            }
+            _ => Err(r),
+        }
+    }
+
+    fn of_text(&mut self, r: TExpr, name: &str, same: &[&'static Method], args: &[&Expr], span: Span) -> TExpr {
+        if same.is_empty() {
+            self.count("`empty?`", 0, args.len(), span);
+            return self.empty(r, span);
+        }
+        let most = |m: &Method| m.2.params.len() - 1;
+        let Some(m) = same.iter().find(|m| m.1 <= args.len() && args.len() <= most(m)) else {
+            let least = same.iter().map(|m| m.1).min().unwrap_or(0);
+            let most = same.iter().map(|m| most(m)).max().unwrap_or(0);
+            for a in args {
+                self.expr(a, None);
+            }
+            return self.wrong_count(name, least, most, args.len(), span);
+        };
+        let mut all = vec![r];
+        for (a, k) in args.iter().zip(&m.2.params[1..]) {
+            let v = self.typed(a, if *k == Kind::Int { &Ty::Int } else { &Ty::Str });
+            all.push(v);
+        }
+        self.native(&m.2, all, span)
+    }
+
+    fn wrong_count(&mut self, name: &str, least: usize, most: usize, got: usize, span: Span) -> TExpr {
+        if least == most {
+            self.count(&format!("`{name}`"), most, got, span);
+        } else {
+            let msg = format!("`{name}` takes {least} to {most} arguments, and got {got}");
+            let msg = if most - least == 1 { msg.replacen(" to ", " or ", 1) } else { msg };
+            let msg = if most == 1 { msg.replacen("arguments", "argument", 1) } else { msg };
+            self.err(Diag::new("E0203", span, msg));
+        }
+        self.bad(span)
+    }
+
+    fn empty(&mut self, r: TExpr, span: Span) -> TExpr {
+        let len = match r.ty {
+            Ty::Str => self.plain(TKind::Builtin(Builtin::StrByteSize, vec![r]), Ty::Int, span),
+            _ => self.length(r, span),
+        };
+        let zero = self.plain(TKind::Int(0), Ty::Int, span);
+        self.plain(TKind::Bin(BinOp::Eq, Box::new(len), Box::new(zero)), Ty::Bool, span)
+    }
+
+    fn of_array(&mut self, r: TExpr, t: Ty, (name, at): (&str, Span), args: &[&Expr], span: Span) -> TExpr {
+        let (least, most) = match name {
+            "includes?" | "include?" | "contains?" | "contains" | "index_of" | "take" | "drop" => (1, 1),
+            "slice" => (1, 2),
+            "join" | "count" => (0, 1),
+            _ => (0, 0),
+        };
+        if args.len() < least || args.len() > most {
+            args.iter().for_each(|a| drop(self.expr(a, None)));
+            return self.wrong_count(name, least, most, args.len(), span);
+        }
+        match name {
+            "empty?" => self.empty(r, span),
+            "count" if args.is_empty() => self.length(r, span),
+            "reverse" => self.native(&natives::REVERSE, vec![r], span),
+            "take" | "drop" => {
+                let n = self.typed(args[0], &Ty::Int);
+                self.native(if name == "take" { &natives::TAKE } else { &natives::DROP }, vec![r, n], span)
+            }
+            "slice" => {
+                let from = self.typed(args[0], &Ty::Int);
+                let to = match args.get(1) {
+                    Some(to) => self.typed(to, &Ty::Int),
+                    None => self.plain(TKind::Int(i64::MAX), Ty::Int, span),
+                };
+                self.native(&natives::SLICE, vec![r, from, to], span)
+            }
+            "join" => self.join(r, &t, args.first(), at, span),
+            "clear" => {
+                self.effects.shortens = true;
+                let zero = self.plain(TKind::Int(0), Ty::Int, span);
+                self.plain(TKind::Builtin(Builtin::SetLen, vec![r, zero]), Ty::Void, span)
+            }
+            "first" | "last" => self.end_item(r, &t, name == "first", span),
+            "min" | "max" => self.extreme(r, &t, name, at, span),
+            _ => self.look_for(r, &t, name, at, args[0], span),
+        }
+    }
+
+    fn join(&mut self, r: TExpr, t: &Ty, by: Option<&&Expr>, at: Span, span: Span) -> TExpr {
+        let kind = match t {
+            Ty::Str => 0,
+            Ty::Int => 1,
+            Ty::Byte => 2,
+            Ty::Bool => 3,
+            Ty::Float => 4,
+            Ty::Float32 => 5,
+            Ty::Error => return self.bad(span),
+            t => {
+                let msg = format!("{} has no text form, so `join` cannot write it", self.name(t));
+                self.err(Diag::new("E0202", at, msg).help("say how: `xs.map { |x| … }.join(\", \")`"));
+                return self.bad(span);
+            }
+        };
+        let by = match by {
+            Some(by) => self.typed(by, &Ty::Str),
+            None => self.plain(TKind::Str(String::new()), Ty::Str, span),
+        };
+        let kind = self.plain(TKind::Int(kind), Ty::Int, span);
+        self.native(&natives::JOIN, vec![r, by, kind], span)
+    }
+
+    fn set(&self, var: usize, value: TExpr) -> TStmt {
+        TStmt::Set { var, path: Vec::new(), value }
+    }
+    fn after(&self, first: Vec<TStmt>, value: TExpr) -> TExpr {
+        let (ty, reg, span) = (value.ty.clone(), value.reg, value.span);
+        self.mk(TKind::Do(first, Box::new(value)), ty, reg, span)
+    }
+    fn item(&self, arr: &TExpr, t: &Ty, index: TExpr) -> TExpr {
+        let (reg, span) = (arr.reg, arr.span);
+        self.mk(TKind::Index(Box::new(arr.clone()), Box::new(index)), t.clone(), reg, span)
+    }
+
+    /// The first item or the last one, and nil when there is none.
+    fn end_item(&mut self, r: TExpr, t: &Ty, first: bool, span: Span) -> TExpr {
+        let mut out = Vec::new();
+        let r = self.hold(r, &mut out);
+        let len = self.length(r.clone(), span);
+        let len = self.hold(len, &mut out);
+        let nothing = self.nil(t, span);
+        let var = self.new_var("", nothing.ty.clone(), r.reg, SetBy::Loop);
+        out.push(self.set(var, nothing));
+        let int = |c: &Self, n| c.plain(TKind::Int(n), Ty::Int, span);
+        let some = TKind::Bin(BinOp::Gt, Box::new(len.clone()), Box::new(int(self, 0)));
+        let at = if first {
+            int(self, 0)
+        } else {
+            self.plain(TKind::Bin(BinOp::Sub, Box::new(len), Box::new(int(self, 1))), Ty::Int, span)
+        };
+        let item = self.some(self.item(&r, t, at));
+        let cond = self.plain(some, Ty::Bool, span);
+        out.push(TStmt::If { cond, then: vec![self.set(var, item)], els: Vec::new() });
+        self.after(out, self.read(var, span))
+    }
+
+    fn no_order(&mut self, t: &Ty, name: &str, at: Span) -> bool {
+        let ordered = matches!(t, Ty::Int | Ty::Byte | Ty::Float | Ty::Float32 | Ty::Str | Ty::Error);
+        if !ordered {
+            let msg = format!("{} has no order", self.name(t));
+            let help = format!("compare what matters: `xs.map {{ |x| … }}.{name}`, or `xs.sort_by {{ |x| … }}.first`");
+            self.err(Diag::new("E0202", at, msg).help(help));
+        }
+        !ordered
+    }
+
+    /// `if x < best` or `if x > best`, then x is the best one.
+    fn better(&mut self, best: usize, x: TExpr, name: &str, span: Span) -> TStmt {
+        let op = if name == "min" { BinOp::Lt } else { BinOp::Gt };
+        let cond = self.bin(op, x.clone(), self.read(best, span), span);
+        TStmt::If { cond, then: vec![self.set(best, x)], els: Vec::new() }
+    }
+
+    /// `[a, b].min`: no array is made, and there is always an answer.
+    pub fn extreme_of(&mut self, items: &[Expr], (name, at): (&str, Span), args: &[Arg], span: Span) -> TExpr {
+        let values = items.iter().map(|e| self.value(e, None)).collect();
+        let Some((t, values)) = self.alike(None, values) else { return self.bad(span) };
+        if t == Ty::Error || !self.count(&format!("`{name}`"), 0, args.len(), span) || self.no_order(&t, name, at) {
+            return self.bad(span);
+        }
+        let mut out = Vec::new();
+        let reg = values.iter().fold(Region::NONE, |r, v| r.join(v.reg));
+        let values: Vec<TExpr> = values.into_iter().map(|v| self.hold(v, &mut out)).collect();
+        let mut values = values.into_iter();
+        let best = self.new_var("", t, reg, SetBy::Program);
+        if let Some(first) = values.next() {
+            out.push(self.set(best, first));
+        }
+        for v in values {
+            let next = self.better(best, v, name, span);
+            out.push(next);
+        }
+        self.after(out, self.read(best, span))
+    }
+
+    fn extreme(&mut self, r: TExpr, t: &Ty, name: &str, at: Span, span: Span) -> TExpr {
+        if *t == Ty::Error || self.no_order(t, name, at) {
+            return self.bad(span);
+        }
+        let mut out = Vec::new();
+        let r = self.hold(r, &mut out);
+        let nothing = self.nil(t, span);
+        let var = self.new_var("", nothing.ty.clone(), r.reg, SetBy::Loop);
+        out.push(self.set(var, nothing));
+        let empty = self.empty(r.clone(), span);
+        let cond = self.plain(TKind::Not(Box::new(empty)), Ty::Bool, span);
+        let first = self.item(&r, t, self.plain(TKind::Int(0), Ty::Int, span));
+        let best = self.new_var("", t.clone(), r.reg, SetBy::Program);
+        let x = self.new_var("", t.clone(), r.reg, SetBy::Loop);
+        let next = self.better(best, self.read(x, span), name, span);
+        let found = self.some(self.read(best, span));
+        let then = vec![
+            self.set(best, first),
+            TStmt::ForEach { var: x, index: None, arr: r, body: vec![next] },
+            self.set(var, found),
+        ];
+        out.push(TStmt::If { cond, then, els: Vec::new() });
+        self.after(out, self.read(var, span))
+    }
+
+    /// `includes?`, `index_of` and `count`: a loop that compares.
+    fn look_for(&mut self, r: TExpr, t: &Ty, name: &str, at: Span, what: &Expr, span: Span) -> TExpr {
+        if let Some(inner) = self.no_equality(t) {
+            let msg = format!("`{name}` compares the items, and {} has no `==`", self.name(&inner));
+            let help = if name == "count" { "xs.count { |x| … }" } else { "xs.any? { |x| … }" };
+            self.err(Diag::new("E0202", at, msg).help(format!("say what to look for: `{help}`")));
+            self.expr(what, None);
+            return self.bad(span);
+        }
+        let mut out = Vec::new();
+        let r = self.hold(r, &mut out);
+        let what = self.typed(what, if *t == Ty::Byte { &Ty::Int } else { t });
+        if what.ty == Ty::Error {
+            return what;
+        }
+        let what = self.hold(what, &mut out);
+        let x = self.new_var("", t.clone(), r.reg, SetBy::Loop);
+        let cond = self.equal(self.read(x, span), what, span);
+        let (index, start) = (
+            self.new_var("", Ty::Int, Region::NONE, SetBy::Loop),
+            match name {
+                "count" => self.plain(TKind::Int(0), Ty::Int, span),
+                "index_of" => self.plain(TKind::Int(-1), Ty::Int, span),
+                _ => self.plain(TKind::Bool(false), Ty::Bool, span),
+            },
+        );
+        let answer = self.new_var("", start.ty.clone(), Region::NONE, SetBy::Program);
+        out.push(self.set(answer, start));
+        let then = match name {
+            "count" => {
+                let (n, one) = (self.read(answer, span), self.plain(TKind::Int(1), Ty::Int, span));
+                vec![self.set(answer, self.plain(TKind::Bin(BinOp::Add, Box::new(n), Box::new(one)), Ty::Int, span))]
+            }
+            "index_of" => vec![self.set(answer, self.read(index, span)), TStmt::Break],
+            _ => vec![self.set(answer, self.plain(TKind::Bool(true), Ty::Bool, span)), TStmt::Break],
+        };
+        let body = vec![TStmt::If { cond, then, els: Vec::new() }];
+        out.push(TStmt::ForEach { var: x, index: Some(index), arr: r, body });
+        self.after(out, self.read(answer, span))
+    }
+
+    fn of_number(&mut self, r: TExpr, name: &str, args: &[&Expr], span: Span) -> Result<TExpr, TExpr> {
+        let whole = matches!(r.ty, Ty::Int | Ty::Byte);
+        match name {
+            "clamp" => {
+                let t = if whole { Ty::Int } else { r.ty.clone() };
+                if args.len() != 2 {
+                    args.iter().for_each(|a| drop(self.expr(a, None)));
+                    return Ok(self.wrong_count(name, 2, 2, args.len(), span));
+                }
+                let mut out = Vec::new();
+                let r = self.coerce(r, &t);
+                let x = self.hold(r, &mut out);
+                let ends = [self.typed(args[0], &t), self.typed(args[1], &t)];
+                if ends.iter().any(|e| e.ty == Ty::Error) {
+                    return Ok(self.bad(span));
+                }
+                let ends = ends.map(|e| self.hold(e, &mut out));
+                let best = self.new_var("", t, Region::NONE, SetBy::Program);
+                out.push(self.set(best, x));
+                // What is not a number becomes the lowest one, as in Soli.
+                for (end, op) in ends.into_iter().zip([BinOp::Gt, BinOp::Lt]) {
+                    let inside = self.bin(op, self.read(best, span), end.clone(), span);
+                    let cond = self.plain(TKind::Not(Box::new(inside)), Ty::Bool, span);
+                    out.push(TStmt::If { cond, then: vec![self.set(best, end)], els: Vec::new() });
+                }
+                Ok(self.after(out, self.read(best, span)))
+            }
+            "round" | "to_s" if args.len() > 1 && whole == (name == "to_s") => {
+                args.iter().for_each(|a| drop(self.expr(a, None)));
+                Ok(self.wrong_count(name, 0, 1, args.len(), span))
+            }
+            "round" if !whole && args.len() == 1 => {
+                let short = r.ty == Ty::Float32;
+                let (x, places) = (self.coerce(r, &Ty::Float), self.typed(args[0], &Ty::Int));
+                let kind = self.plain(TKind::Bool(short), Ty::Bool, span);
+                let v = self.native(&natives::ROUND_TO, vec![x, places, kind], span);
+                Ok(if short { self.plain(TKind::Builtin(Builtin::ToFloat, vec![v]), Ty::Float32, span) } else { v })
+            }
+            "to_s" if whole && args.len() == 1 => {
+                let (x, base) = (self.coerce(r, &Ty::Int), self.typed(args[0], &Ty::Int));
+                Ok(self.native(&natives::TO_BASE, vec![x, base], span))
+            }
+            "chr" if whole => {
+                self.count("`chr`", 0, args.len(), span);
+                let x = self.coerce(r, &Ty::Int);
+                Ok(self.native(&natives::CHR, vec![x], span))
+            }
+            _ => Err(r),
+        }
+    }
+
+    /// `text * 3` and `xs + ys`.
+    pub fn library_bin(&mut self, op: BinOp, l: &TExpr, r: &TExpr, span: Span) -> Option<TExpr> {
+        match (op, &l.ty, &r.ty) {
+            (BinOp::Mul, Ty::Str, Ty::Int | Ty::Byte) => {
+                let n = self.coerce(r.clone(), &Ty::Int);
+                Some(self.native(&natives::REPEAT, vec![l.clone(), n], span))
+            }
+            (BinOp::Add, Ty::Array(a), Ty::Array(b)) if a == b => {
+                Some(self.native(&natives::ADD, vec![l.clone(), r.clone()], span))
+            }
+            _ => None,
+        }
+    }
+
+    /// `int(x)` and `float(x)`: a text has to be a number and nothing else.
+    pub fn number_of(&mut self, name: &str, x: TExpr, span: Span) -> TExpr {
+        let to = if name == "int" { Ty::Int } else { Ty::Float };
+        match x.ty {
+            Ty::Error => x,
+            Ty::Str if name == "int" => self.native(&natives::READ_INT, vec![x], span),
+            Ty::Str => self.native(&natives::READ_FLOAT, vec![x], span),
+            Ty::Float | Ty::Float32 if name == "int" => {
+                self.plain(TKind::Builtin(Builtin::FloatToInt, vec![x]), Ty::Int, span)
+            }
+            Ty::Int | Ty::Byte | Ty::Float | Ty::Float32 => TExpr { span, ..self.coerce(x, &to) },
+            _ => {
+                let msg = format!("`{name}` takes a String or a number, and this is {}", self.name(&x.ty));
+                self.err(Diag::new("E0202", x.span, msg));
+                self.bad(span)
+            }
+        }
+    }
+}

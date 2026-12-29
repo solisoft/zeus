@@ -8,6 +8,7 @@ mod diag;
 mod fmt;
 mod ir;
 mod lexer;
+mod natives;
 mod parser;
 mod source;
 

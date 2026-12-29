@@ -11,7 +11,7 @@ The compiler is about 6,000 lines of Rust without dependencies, and a runtime in
 | Generator | `src/codegen.rs` | typed tree to LLVM IR, as text |
 | Build | `src/build.rs` | runs `clang -O2` on the IR and links it with the C of `src/runtime`; writes the header and the manifest |
 
-`src/fmt.rs` lays out programs from their tokens, `src/debug.rs` describes the lines, the variables and the types for a debugger, `src/context.rs` answers `zeus context`, `src/writes.rs` finds the arrays that a function may change, and `src/diag.rs` prints errors as text and as JSON.
+`src/fmt.rs` lays out programs from their tokens, `src/debug.rs` describes the lines, the variables and the types for a debugger, `src/natives.rs` lists the functions of the runtime that a method calls, `src/context.rs` answers `zeus context`, `src/writes.rs` finds the arrays that a function may change, and `src/diag.rs` prints errors as text and as JSON.
 
 `--emit-ir` shows what the generator produced:
 
@@ -106,7 +106,7 @@ A variable keeps the bounds of everything assigned to it. A call is assumed to r
 
 An arena is a list of blocks, the first of 64 KB and each next one twice as large, up to 8 MB. Allocating moves a pointer. One block is kept for each thread, so an arena in a loop does not call `malloc`.
 
-An array is a header (address, length, capacity, arena) and its data. When it is the last thing allocated, it grows where it is; otherwise its data moves. A string is an address and a length, which is why `byteslice` copies nothing.
+An array is a header (address, length, capacity, arena) and its data. When it is the last thing allocated, it grows where it is; otherwise its data moves. A string is an address and a length, which is why `split`, `trim` and `byteslice` copy nothing.
 
 A hash keeps its pairs in one block, in the order they were added, and a separate index that finds them. The hash function starts from a number drawn when the program starts, so nobody can prepare keys that all fall in the same place.
 

@@ -8,6 +8,7 @@ use crate::ast::{BinOp, FnKind};
 use crate::debug::Debug;
 use crate::diag::Span;
 use crate::ir::*;
+use crate::natives::{self, Kind, Native};
 use crate::source::Sources;
 
 pub struct Options {
@@ -32,7 +33,9 @@ declare noalias nonnull ptr @zs_array_new(ptr, i64, i64, i32, i32) nounwind
 declare void @zs_array_grow(ptr, i64) nounwind
 declare void @zs_concat(ptr, ptr, ptr, i64) nounwind
 declare i32 @zs_str_cmp(ptr, ptr) nounwind memory(read)
-declare i64 @zs_str_chars(ptr) nounwind
+declare i32 @memcmp(ptr nocapture, ptr nocapture, i64) nounwind willreturn memory(argmem: read)
+declare i64 @zs_str_chars(ptr) nounwind memory(read)
+declare i64 @zs_char_end(ptr, i64) cold nounwind memory(read)
 declare void @zs_str_slice(ptr, ptr, i64, i64, i32, i32) nounwind
 declare noalias nonnull ptr @zs_str_bytes(ptr, ptr) nounwind
 declare void @zs_bytes_str(ptr, ptr, ptr) nounwind
@@ -293,6 +296,7 @@ impl<'a> Gen<'a> {
     /// ones for LLVM to inline.
     fn unit(&self, pieces: &[Piece], ids: &[usize], first: bool, whole: bool) -> String {
         let mut out = String::from(HEADER);
+        natives::all().for_each(|n| out.push_str(&n.declaration()));
         for s in &self.m.structs {
             let fields: Vec<String> = s.fields.iter().map(|(_, t)| self.mem(t)).collect();
             let _ = writeln!(out, "%S.{} = type {{ {} }}", s.name, fields.join(", "));
@@ -946,18 +950,20 @@ impl<'a> Gen<'a> {
                 TKind::Concat(_) | TKind::Array(_) | TKind::ArrayFill(..) | TKind::ArrayRoom(_) => true,
                 TKind::Hash(_) | TKind::CallBlock(..) => true,
                 TKind::Call(f, _) => self.m.fns[*f].effects.allocates,
-                TKind::Builtin(b, _) => matches!(
-                    b,
-                    B::Push
-                        | B::PushCopy
-                        | B::ToStr
-                        | B::StrBytes
-                        | B::BytesToStr
-                        | B::HashKeys
-                        | B::HashValues
-                        | B::Sort
-                        | B::SortBy
-                ),
+                TKind::Builtin(b, _) => {
+                    matches!(
+                        b,
+                        B::Push
+                            | B::PushCopy
+                            | B::ToStr
+                            | B::StrBytes
+                            | B::BytesToStr
+                            | B::HashKeys
+                            | B::HashValues
+                            | B::Sort
+                            | B::SortBy
+                    ) || matches!(b, B::Native(n) if n.makes)
+                }
                 _ => false,
             }
         });
@@ -1108,6 +1114,7 @@ impl<'a> Gen<'a> {
                 let last = p.inclusive as i32;
                 self.line(&format!("call void @zs_parallel(ptr {name}, ptr {env}, i64 {a}, i64 {b}, i32 {last})"));
             }
+            TStmt::ForEach { var, arr, body, .. } if arr.ty == Ty::Str => self.each_char(*var, arr, body),
             TStmt::ForEach { var, index, arr, body } => {
                 let Ty::Array(t) = &arr.ty else { return };
                 let a = self.expr(arr);
@@ -1254,7 +1261,7 @@ impl<'a> Gen<'a> {
                 Node::Store(..) => {}
                 Node::Parallel(_) | Node::Try(_) => simple = false,
                 Node::Expr(e) => match &e.kind {
-                    TKind::Builtin(B::Pop, _) | TKind::Block(_) | TKind::CallBlock(..) | TKind::Do(..) => {
+                    TKind::Builtin(B::Pop | B::SetLen, _) | TKind::Block(_) | TKind::CallBlock(..) | TKind::Do(..) => {
                         simple = false
                     }
                     TKind::Call(f, _) if self.m.fns[*f].effects.shortens => simple = false,
@@ -1718,6 +1725,113 @@ impl<'a> Gen<'a> {
         self.tmp(&format!("load i1, ptr {out}"))
     }
 
+    /// Most texts that differ do not have the same length.
+    fn same_text(&mut self, a: &str, b: &str, same: bool) -> String {
+        let out = self.slot("i1");
+        self.line(&format!("store i1 {}, ptr {out}", !same));
+        let (la, lb) = (self.tmp(&format!("extractvalue %str {a}, 1")), self.tmp(&format!("extractvalue %str {b}, 1")));
+        let c = self.tmp(&format!("icmp eq i64 {la}, {lb}"));
+        let (look, end) = (self.label("look"), self.label("end"));
+        self.branch(&c, &look, &end);
+        self.open(&look);
+        let c = if self.opts.wasm {
+            let (pa, pb) = (self.spill(a), self.spill(b));
+            self.tmp(&format!("call i32 @zs_str_cmp(ptr {pa}, ptr {pb})"))
+        } else {
+            // LLVM knows this one, and compares a short literal in one go.
+            let (pa, pb) =
+                (self.tmp(&format!("extractvalue %str {a}, 0")), self.tmp(&format!("extractvalue %str {b}, 0")));
+            self.tmp(&format!("call i32 @memcmp(ptr {pa}, ptr {pb}, i64 {lb})"))
+        };
+        let v = self.tmp(&format!("icmp {} i32 {c}, 0", if same { "eq" } else { "ne" }));
+        self.line(&format!("store i1 {v}, ptr {out}"));
+        self.jump(&end);
+        self.open(&end);
+        self.tmp(&format!("load i1, ptr {out}"))
+    }
+
+    /// `for c in text`: each character is a part of the text. It ends before a
+    /// byte that does not continue it, which is the next one in most texts.
+    fn each_char(&mut self, var: usize, text: &TExpr, body: &[TStmt]) {
+        let s = self.expr(text);
+        self.show(var, text.span);
+        let (whole, at) = (self.spill(&s), self.slot("i64"));
+        let (data, len) =
+            (self.tmp(&format!("extractvalue %str {s}, 0")), self.tmp(&format!("extractvalue %str {s}, 1")));
+        let (test, first, look, more, run, stop) = (
+            self.label("each"),
+            self.label("char"),
+            self.label("look"),
+            self.label("more"),
+            self.label("do"),
+            self.label("end"),
+        );
+        self.line(&format!("store i64 0, ptr {at}"));
+        let end = self.slot("i64");
+        self.jump(&test);
+        self.open(&test);
+        let from = self.tmp(&format!("load i64, ptr {at}"));
+        let c = self.tmp(&format!("icmp slt i64 {from}, {len}"));
+        self.branch(&c, &first, &stop);
+        self.open(&first);
+        let next = self.tmp(&format!("add nuw nsw i64 {from}, 1"));
+        self.line(&format!("store i64 {next}, ptr {end}"));
+        let last = self.tmp(&format!("icmp eq i64 {next}, {len}"));
+        self.branch(&last, &run, &look);
+        self.open(&look);
+        let p = self.tmp(&format!("getelementptr inbounds i8, ptr {data}, i64 {next}"));
+        let b = self.tmp(&format!("load i8, ptr {p}{}", Self::tag(&Ty::Byte)));
+        let c = self.tmp(&format!("icmp slt i8 {b}, -64")); // 10xxxxxx
+        self.branch(&c, &more, &run);
+        self.open(&more);
+        let e = self.tmp(&format!("call i64 @zs_char_end(ptr {whole}, i64 {next})"));
+        self.line(&format!("store i64 {e}, ptr {end}"));
+        self.jump(&run);
+        self.open(&run);
+        let to = self.tmp(&format!("load i64, ptr {end}"));
+        self.line(&format!("store i64 {to}, ptr {at}"));
+        let size = self.tmp(&format!("sub nuw nsw i64 {to}, {from}"));
+        let p = self.tmp(&format!("getelementptr inbounds i8, ptr {data}, i64 {from}"));
+        let c = self.tmp(&format!("insertvalue %str undef, ptr {p}, 0"));
+        let c = self.tmp(&format!("insertvalue %str {c}, i64 {size}, 1"));
+        let slot = self.vars[var].clone();
+        self.store(&Ty::Str, &c, &slot, "");
+        self.loop_body(body, &test, &stop);
+        self.jump(&test);
+        self.open(&stop);
+    }
+
+    /// Calls a function of the runtime with values as they are.
+    fn native(&mut self, n: &Native, args: &[TExpr], v: &[String], at: &str) -> String {
+        let out = (n.ret == Kind::Str).then(|| self.slot("%str"));
+        let mut list: Vec<String> = out.iter().map(|p| format!("ptr {p}")).collect();
+        if n.makes {
+            list.push(format!("ptr {}", self.arena()));
+        }
+        for (i, k) in n.params.iter().enumerate() {
+            let v = match v.get(i) {
+                Some(v) if *k == Kind::Str => self.spill(v),
+                Some(v) => v.clone(),
+                None => "null".into(),
+            };
+            list.push(format!("{} {v}", k.reg()));
+        }
+        if let (Kind::Items, Ty::Array(t)) = (n.params[0], &args[0].ty) {
+            list.push(format!("i64 {}", self.size(t)));
+        }
+        if n.fails {
+            list.push(at.into());
+        }
+        let call = |ret: &str| format!("call {ret} @zs_{}({})", n.name, list.join(", "));
+        match out {
+            Some(p) => {
+                self.line(&call("void"));
+                self.tmp(&format!("load %str, ptr {p}"))
+            }
+            None => self.tmp(&call(if n.ret == Kind::Bool { "zeroext i1" } else { n.ret.reg() })),
+        }
+    }
+
     fn arith(&mut self, op: &str, a: &str, b: &str, span: Span) -> String {
         if !self.opts.overflow {
             return self.tmp(&format!("{op} i64 {a}, {b}"));
@@ -1734,6 +1848,9 @@ impl<'a> Gen<'a> {
     fn bin(&mut self, op: BinOp, l: &TExpr, r: &TExpr, span: Span) -> String {
         let a = self.expr(l);
         let b = self.expr(r);
+        if l.ty == Ty::Str && matches!(op, BinOp::Eq | BinOp::Ne) {
+            return self.same_text(&a, &b, op == BinOp::Eq);
+        }
         if l.ty == Ty::Str {
             let (pa, pb) = (self.spill(&a), self.spill(&b));
             let c = self.tmp(&format!("call i32 @zs_str_cmp(ptr {pa}, ptr {pb})"));
@@ -2032,6 +2149,7 @@ impl<'a> Gen<'a> {
             }
             B::ByteToInt => self.tmp(&format!("zext i8 {} to i64", v[0])),
             B::IntToByte => self.tmp(&format!("trunc i64 {} to i8", v[0])),
+            B::Native(n) => self.native(n, args, &v, &at),
         }
     }
 

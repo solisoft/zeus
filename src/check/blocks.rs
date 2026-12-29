@@ -312,6 +312,16 @@ impl Checker<'_> {
                 out.push(TStmt::ForEach { var, index: Some(index), arr: src, body: run });
                 self.read(sum, span)
             }
+            "count" => {
+                let start = self.plain(TKind::Int(0), Ty::Int, span);
+                let total = self.new_var("", Ty::Int, Region::NONE, SetBy::Program);
+                out.push(set(total, start));
+                let (n, one) = (self.read(total, span), self.plain(TKind::Int(1), Ty::Int, span));
+                let more = self.plain(TKind::Bin(BinOp::Add, Box::new(n), Box::new(one)), Ty::Int, span);
+                run.push(TStmt::If { cond: gave, then: vec![set(total, more)], els: Vec::new() });
+                out.push(TStmt::ForEach { var, index: Some(index), arr: src, body: run });
+                self.read(total, span)
+            }
             "find" => {
                 let nothing = self.nil(&elem, span);
                 let (each, var) = (var, self.new_var("", nothing.ty.clone(), item.reg, SetBy::Loop));
@@ -416,7 +426,9 @@ fn resizes(b: &[TStmt]) -> bool {
     walk(b, &mut |n| {
         found |= matches!(n, Node::Expr(e) if matches!(
             e.kind,
-            TKind::Call(..) | TKind::CallBlock(..) | TKind::Builtin(Builtin::Push | Builtin::PushCopy | Builtin::Pop, _)
+            TKind::Call(..)
+                | TKind::CallBlock(..)
+                | TKind::Builtin(Builtin::Push | Builtin::PushCopy | Builtin::Pop | Builtin::SetLen, _)
         ));
     });
     found

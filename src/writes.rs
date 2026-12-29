@@ -222,10 +222,13 @@ impl Walk<'_> {
             }
             TKind::Builtin(b, args) => {
                 let roots: Vec<Roots> = args.iter().map(|a| self.expr(a)).collect();
-                if *b == Builtin::HashGet {
+                // A new array can hold arrays that were in another one.
+                let inside = matches!(&e.ty, Ty::Array(t) if self.arrays(t));
+                if *b == Builtin::HashGet || inside {
                     r = roots.iter().flatten().copied().collect();
                 }
-                if matches!(b, Builtin::Push | Builtin::PushCopy | Builtin::Pop | Builtin::Swap | Builtin::HashDelete) {
+                use Builtin::*;
+                if matches!(b, Push | PushCopy | Pop | Swap | HashDelete | SetLen) {
                     roots.iter().for_each(|x| self.write(x.clone(), e.span, How::Other));
                     r = roots.into_iter().next().unwrap_or_default();
                 }

@@ -221,7 +221,7 @@ impl Checker<'_> {
         self.plain(TKind::Do(out, Box::new(answer)), Ty::Bool, span)
     }
 
-    fn equal(&mut self, l: TExpr, r: TExpr, span: Span) -> TExpr {
+    pub fn equal(&mut self, l: TExpr, r: TExpr, span: Span) -> TExpr {
         if matches!(l.ty, Ty::Opt(_)) {
             self.same_or_nil(BinOp::Eq, l, r, span)
         } else {

@@ -81,7 +81,8 @@ A library of 10,000 lines and 834 functions, generated for this test, takes 24 m
 ## Writing fast code
 
 - Put numbers in structs, and structs in one array. The fields sit side by side in memory.
-- Walk text with `bytesize`, `byte` and `byteslice`. `length` reads the whole string.
+- Go through a text with `for c in text`, `split`, `lines`, or `bytesize` and `byte`. `length`, `substring` and `index_of` count characters from the start each time.
+- Build a long text from a `String[]` and `join`. Each `+` copies the whole text.
 - Open an `arena` in a loop that allocates, so the same memory is used again.
 - Give an array its size with `Array.new(n, value)` when you know it, instead of pushing.
 - Use [blocks](/docs/language#blocks) freely: `map`, `reduce` or your own function with a block run as fast as the loop written by hand. Each `map` or `filter` of a chain makes an array, so one loop is faster than a long chain.

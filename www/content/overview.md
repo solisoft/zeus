@@ -3,36 +3,28 @@
 Zeus is a compiled language for the parts of a Soli application that have to be fast: loops over large arrays, parsers, codecs, numeric code. It keeps Soli's syntax, gives every value a type, and frees memory in blocks instead of with a garbage collector.
 
 ```zeus run
-def split(text: String) -> String[]
-  let words: String[] = []
-  start = 0
-  for i in 0..text.bytesize
-    if i == text.bytesize or text.byte(i) == 32
-      words.push(text.byteslice(start, i - start))
-      start = i + 1
-    end
+def longest(line: String) -> String
+  best = ""
+  for word in line.split(" ")
+    best = word if word.length > best.length
   end
-  words
+  best
 end
 
-let longest: String[] = []
+let found: String[] = []
 for line in ["a sky full of thunder", "bolt after bolt"]
   arena
-    best = ""
-    for word in split(line)
-      best = word if word.length > best.length
-    end
-    longest.push_copy(best)
+    found.push_copy(longest(line))
   end
 end
-print(longest[0], longest[1])
+print(found.join(", "))
 ```
 
 ```output
-thunder after
+thunder, after
 ```
 
-The shaded lines run in an `arena`: everything they allocate, the array that `split` returns included, is freed in one step at the `end`. The compiler refuses a program that would use such a value afterwards, so `push_copy` copies the word to where `longest` lives. [Memory](/docs/memory) explains the rule.
+The shaded lines run in an `arena`: everything they allocate, the array that `split` makes included, is freed in one step at the `end`. The compiler refuses a program that would use such a value afterwards, so `push_copy` copies the word to where `found` lives. [Memory](/docs/memory) explains the rule.
 
 ## Which language for what
 

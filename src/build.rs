@@ -17,9 +17,11 @@ use crate::writes;
 /// The C that is part of every program: what a system gives, and the rest.
 const NATIVE: &str = include_str!("runtime/native.c");
 const WASM: &str = include_str!("runtime/wasm.c");
-const SHARED: [(&str, &str); 3] = [
+const SHARED: [(&str, &str); 5] = [
     ("runtime.h", include_str!("runtime/runtime.h")),
     ("core.c", include_str!("runtime/core.c")),
+    ("text.c", include_str!("runtime/text.c")),
+    ("letters.h", include_str!("runtime/letters.h")),
     ("powers.h", include_str!("runtime/powers.h")),
 ];
 
@@ -98,6 +100,9 @@ const WASM_TARGET: [&str; 6] = [
     "-mmutable-globals",
 ];
 
+/// So that the linker can leave out the functions that a program does not use.
+const SECTIONS: [&str; 2] = ["-ffunction-sections", "-fdata-sections"];
+
 /// Where the compiled runtime is kept for the next program: it takes longer to
 /// compile than most of them. The name stands for all it depends on, and the
 /// clang that made it is part of that.
@@ -106,7 +111,7 @@ fn kept_runtime(kind: &str) -> Option<PathBuf> {
     let clang = clang.canonicalize().ok()?;
     let about = std::fs::metadata(&clang).ok()?;
     let mut key = DefaultHasher::new();
-    (NATIVE, WASM, SHARED, kind, clang, about.len(), about.modified().ok()?).hash(&mut key);
+    (NATIVE, WASM, SHARED, SECTIONS, kind, clang, about.len(), about.modified().ok()?).hash(&mut key);
     let absolute = |name| std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute());
     let cache = absolute("XDG_CACHE_HOME").or_else(|| Some(absolute("HOME")?.join(".cache")))?;
     Some(cache.join("zeus").join(format!("runtime-{:016x}.o", key.finish())))
@@ -217,6 +222,9 @@ pub fn compile(m: &Module, src: &Sources, path: &Path, out: &Path, opts: &Option
         let mut cmd = Command::new("clang");
         let runtime = part.ends_with("native.c");
         cmd.args([if opts.fast || runtime { "-O2" } else { "-O0" }, "-Wno-override-module", "-c"]);
+        if runtime {
+            cmd.args(SECTIONS);
+        }
         if opts.native && !runtime {
             cmd.arg("-march=native");
         }
@@ -235,6 +243,7 @@ pub fn compile(m: &Module, src: &Sources, path: &Path, out: &Path, opts: &Option
         }
     }
     link.args(parts.iter().map(|p| p.with_extension("o"))).args(&runtime);
+    link.arg(if cfg!(target_os = "macos") { "-Wl,-dead_strip" } else { "-Wl,--gc-sections" });
     clang(link.arg("-o").arg(out).args(["-lm", "-lpthread"]))?;
     if opts.debug && cfg!(target_os = "macos") {
         // The linker leaves the lines in the objects, which are about to go.

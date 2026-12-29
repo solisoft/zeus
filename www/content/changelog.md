@@ -9,9 +9,23 @@ Not released yet.
 **Language**
 
 - `try`, `catch`, `finally`, `throw` and `x = f() rescue 0`, written as in Soli. A program goes on after an error, even an index out of bounds or a recursion without end. [Errors](/docs/language#errors) shows them.
+- The functions of texts, with the names and the answers of Soli: `split`, `lines`, `chars`, `substring`, `trim`, `index_of`, `count`, `includes?`, `starts_with?`, `ends_with?`, `replace`, `upcase`, `downcase`, `capitalize`, `lpad`, `rpad`, `reverse`, `to_i`, `to_f`, `ord` and others, `text * 3`, and `for c in text`. [Strings](/docs/language#cutting-and-searching) has them all.
+- `int(text)` and `float(text)` read a number or fail.
+- For arrays: `first`, `last`, `min`, `max`, `includes?`, `index_of`, `count`, `take`, `drop`, `slice`, `reverse`, `join`, `empty?`, `clear` and `xs + ys`. For numbers: `clamp`, `round(2)`, `chr` and `to_s(16)`.
+
+**Speed**
+
+- Cutting a text makes parts of it without a copy: `split` on 15 MB takes 4 ms, where Rust takes 25, Soli 48 and Python 70.
+- `==` on two short texts takes 1 ns instead of 8.
+- An executable only has the parts of the runtime that it uses: 21 KB for a program that prints a line, instead of 50.
+
+**Repairs**
+
+- Messages wrote `Hash<String,?Int>` for `Hash<String, Int>`.
 
 **To know when you upgrade**
 
+- `int` and `float` are functions of the language, so a program cannot have its own.
 - `try`, `catch`, `finally`, `rescue` and `throw` are reserved words.
 - An error that nothing catches shows its whole text. It used to stop at 400 bytes.
 
