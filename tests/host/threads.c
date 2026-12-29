@@ -61,7 +61,7 @@ int main(int count, char **arguments) {
   open_library(arguments[1]);
   pthread_t threads[4];
   for (int i = 0; i < 4; i++) pthread_create(&threads[i], NULL, host, NULL);
-  for (int i = 0; i < 30; i++) {
+  for (int i = 0; i < 100; i++) {
     pid_t child = fork();
     if (!child) {
       call();

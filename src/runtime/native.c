@@ -287,25 +287,37 @@ static void gather(ZTeam *t) {
   pthread_cond_init(&t->work, NULL);
   pthread_cond_init(&t->done, NULL);
 }
+// The C library of Linux reuses the stack of a thread that has ended. A fork
+// while another thread prepares one leaves the child with memory that is freed
+// twice, so a fork waits until no thread starts or ends here.
+static pthread_mutex_t z_hiring = PTHREAD_MUTEX_INITIALIZER;
+static void before_fork(void) { pthread_mutex_lock(&z_hiring); }
+static void after_fork(void) { pthread_mutex_unlock(&z_hiring); }
+// The child has none of the helpers.
+static void in_child(void) {
+  pthread_mutex_init(&z_hiring, NULL);
+  gather(&z_team);
+  atomic_store(&team_works, 0);
+}
+static void when_forked(void) { pthread_atfork(before_fork, after_fork, in_child); }
+
 static void dismiss(ZTeam *t) {
   pthread_mutex_lock(&t->lock);
   atomic_store(&t->stop, 1);
   pthread_cond_broadcast(&t->work);
   pthread_mutex_unlock(&t->lock);
+  pthread_mutex_lock(&z_hiring);
   while (t->count > 0) pthread_join(t->threads[--t->count], NULL);
+  pthread_mutex_unlock(&z_hiring);
 }
-// The child of a fork has none of the helpers.
-static void in_child(void) {
-  gather(&z_team);
-  atomic_store(&team_works, 0);
-}
-static void when_forked(void) { pthread_atfork(NULL, NULL, in_child); }
 // Before this library is unloaded, or the process ends.
 __attribute__((destructor)) static void unload(void) {
   if (!atomic_exchange(&team_works, 1)) dismiss(&z_team);
 }
 static void hire(ZTeam *t, int count) {
   if (t->count >= count) return;
+  static pthread_once_t once = PTHREAD_ONCE_INIT;
+  pthread_once(&once, when_forked);
   // Like the first thread: as much room to recurse, and no less.
   pthread_attr_t attr;
   struct rlimit stack;
@@ -317,7 +329,9 @@ static void hire(ZTeam *t, int count) {
   sigset_t all, mask;
   sigfillset(&all);
   pthread_sigmask(SIG_SETMASK, &all, &mask);
+  pthread_mutex_lock(&z_hiring);
   while (t->count < count && !pthread_create(&t->threads[t->count], &attr, helper, t)) t->count++;
+  pthread_mutex_unlock(&z_hiring);
   pthread_sigmask(SIG_SETMASK, &mask, NULL);
   pthread_attr_destroy(&attr);
 }
@@ -343,8 +357,6 @@ void zs_parallel(ZTurns *run, void **env, int64_t from, int64_t to, int32_t incl
   ZTeam *t = own ? malloc(sizeof *t) : &z_team;
   if (!t) zs_fail(0, 0, "out of memory");
   if (own) gather(t);
-  static pthread_once_t once = PTHREAD_ONCE_INIT;
-  if (!own) pthread_once(&once, when_forked);
   ZLoop *l = &t->loop;
   l->lock = &t->lock;
   l->run = run, l->env = env, l->from = (int64_t)((uint64_t)from + first), l->turns = turns - first;
