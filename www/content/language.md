@@ -424,6 +424,52 @@ From the tightest to the loosest: `* / %`, `+ -`, `<< >>`, `&`, `| ^`, compariso
 
 Integer division drops the remainder. An integer that no longer fits in 64 bits, or is divided by zero, stops the program. A `Float` never does: it becomes `inf` or `nan`. A shift uses the low 6 bits of its count.
 
+## Several cores
+
+`parallel for` runs the turns of a loop on all the cores of the machine:
+
+```zeus run
+def collatz(n: Int) -> Int
+  steps = 0
+  while n > 1
+    if n % 2 == 0
+      n /= 2
+    else
+      n = 3 * n + 1
+    end
+    steps += 1
+  end
+  steps
+end
+
+steps = Array.new(100000, 0)
+parallel for i in 0...steps.length
+  steps[i] = collatz(i + 1)
+end
+print(steps.sum, steps[26])
+```
+
+```output
+10753840 111
+```
+
+The result is the one of the same loop without `parallel`. To make sure of it, the compiler refuses a turn that could touch what another one uses:
+
+- A turn can write `xs[i]`, its own element, or a field of it. It cannot write another element, change a variable from outside, or `push` to an array from outside.
+- It can read everything else. Of an array that the loop writes, it can only read `xs[i]` and `xs.length`.
+- It cannot `print`, nor leave the loop with `break` or `return`. `next` ends the turn.
+- The functions it calls follow the same rules.
+
+[E0214](/docs/errors#e0214-a-turn-that-another-one-could-disturb) shows what to write instead. Two variables may hold the same array, and only the running program knows: the loop checks it before its first turn.
+
+To add numbers, give each turn its own element and add them after the loop, as above.
+
+Each turn has its own arena. What it builds is freed when it ends, so it can leave numbers, `Bool` and structs of them, but not a text it has just made.
+
+When a turn fails, the others stop, and the error is always the one of the first turn that fails, in the order of the loop.
+
+The loop starts its threads and waits for them, which takes about 0.1 ms. A loop of many short turns stays on one core when it would gain nothing. Inside a parallel loop, another one runs on the core of its turn. Set `ZEUS_THREADS` to use fewer threads.
+
 ## Built-in functions
 
 | Function | Does |
@@ -458,7 +504,7 @@ A program that uses only what the two languages share prints the same thing in b
 - A condition must be a `Bool`. There is no truthiness, and no `nil`.
 - A variable keeps its type, and one made in a block ends with it.
 - The fields of a struct can be assigned.
-- `Array.new(n, value)`, `swap` and `push_copy` exist only in Zeus.
+- `Array.new(n, value)`, `swap`, `push_copy` and `parallel for` exist only in Zeus.
 - A key that is missing from a hash is an error, not `nil`, and `delete` gives no value.
 - A file uses only the names of the files it imports. In Soli every imported name is visible everywhere.
 - A `return` inside a block is refused. In Soli it leaves only the block.
@@ -471,4 +517,4 @@ A program that uses only what the two languages share prints the same thing in b
 
 ## Not in the language yet
 
-Threads, structs for any type, explicit vectors, GPU code. The compiler runs on Linux and macOS, not on Windows.
+Threads that live longer than a loop, structs for any type, explicit vectors, GPU code. The compiler runs on Linux and macOS, not on Windows.

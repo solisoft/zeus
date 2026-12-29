@@ -10,6 +10,7 @@ use crate::source::Sources;
 
 mod blocks;
 mod generics;
+mod parallel;
 
 const BUILTINS: &[&str] = &["fn", "print", "len", "swap", "clock", "assert", "panic"];
 const TYPES: &[&str] = &["Int", "Float", "Float32", "Bool", "Byte", "String", "Array", "Hash"];
@@ -32,6 +33,7 @@ pub fn check(src: &Sources, prog: &Program) -> Result<Module, Vec<Diag>> {
         ret: Ty::Void,
         ret_ok: false,
         give: None,
+        turn: None,
         calls: Vec::new(),
         effects: Effects::default(),
     };
@@ -49,7 +51,15 @@ pub fn check(src: &Sources, prog: &Program) -> Result<Module, Vec<Diag>> {
     }
     spread_effects(&mut fns);
     find_recursion(&mut fns);
-    Ok(Module { structs: c.structs, fns })
+    let m = Module { structs: c.structs, fns };
+    let mut races = crate::writes::races(&m);
+    if races.is_empty() {
+        return Ok(m);
+    }
+    // The versions of a function have the same ones.
+    races.sort_by_key(|d| d.span.start);
+    races.dedup_by(|a, b| a.span == b.span && a.message == b.message);
+    Err(races)
 }
 
 /// A function has the effects of everything it calls.
@@ -63,6 +73,7 @@ fn spread_effects(fns: &mut [Func]) {
                 e.prints |= o.prints;
                 e.allocates |= o.allocates;
                 e.calls_c |= o.calls_c;
+                e.shortens |= o.shortens;
             }
             changed |= e != fns[i].effects;
             fns[i].effects = e;
@@ -124,6 +135,8 @@ struct Checker<'a> {
     ret_ok: bool,
     /// Where the value of the block around goes.
     give: Option<blocks::Give>,
+    /// How deep the parallel loop around is.
+    turn: Option<usize>,
     calls: Vec<usize>,
     effects: Effects,
 }
@@ -558,9 +571,15 @@ impl Checker<'_> {
                 let body = self.body(body);
                 out.push(TStmt::While { cond, body });
             }
-            StmtKind::ForRange { var, from, to, inclusive, body } => {
+            StmtKind::ForRange { parallel, var, from, to, inclusive, body } => {
                 let from = self.typed(from, &Ty::Int);
                 let to = self.typed(to, &Ty::Int);
+                if *parallel {
+                    let header = Span::new(s.span.start, to.span.end.max(s.span.start));
+                    let p = self.parallel(var, (from, to, *inclusive), body, header);
+                    out.push(TStmt::Parallel(Box::new(p)));
+                    return;
+                }
                 self.scopes.push(HashMap::new());
                 let var = self.bind(var, Ty::Int, Region::NONE, false);
                 let body = self.body(body);
@@ -895,6 +914,9 @@ impl Checker<'_> {
         d = match push {
             Some(span) if v.ty == Ty::Str => {
                 d.help("`push_copy` copies the string to where the array lives").fix(span, "push_copy", true)
+            }
+            _ if self.turn.is_some_and(|l| v.reg.hi >= l && arr.reg.lo < l) => {
+                d.help("what a turn builds is freed with it: it can leave numbers, Bool, and structs of them")
             }
             _ if matches!(arr.ty, Ty::Hash(..)) => d.help("create both in the same `arena`"),
             _ => d.help("create both in the same `arena`; to exchange two elements, use `swap(xs, i, j)`"),
@@ -1560,6 +1582,7 @@ impl Checker<'_> {
         if b == B::Push {
             self.fits_array(&r, &a[0], Some(name_span));
         }
+        self.effects.shortens |= b == B::Pop;
         self.effects.allocates |=
             matches!(b, B::Push | B::PushCopy | B::BytesToStr | B::StrBytes | B::HashKeys | B::HashValues | B::Sort);
         let reg = match b {

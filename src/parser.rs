@@ -258,6 +258,20 @@ impl Parser {
                 let body = self.body(start)?;
                 return self.finish(StmtKind::Arena(body), start);
             }
+            Tok::Ident(n) if n == "parallel" && self.t[self.i + 1].tok == Tok::Kw("for") => {
+                self.i += 1;
+                let mut s = self.stmt()?;
+                match &mut s.kind {
+                    StmtKind::ForRange { parallel, .. } => *parallel = true,
+                    StmtKind::ForEach { iter, .. } => {
+                        return Err(Diag::new("E0101", iter.span, "a parallel loop counts from one number to another")
+                            .help("write `parallel for i in 0...xs.length`, and read `xs[i]`"));
+                    }
+                    _ => {}
+                }
+                s.span = start.to(s.span);
+                return Ok(s);
+            }
             Tok::Kw("for") => {
                 self.i += 1;
                 let (var, _) = self.ident("a variable name")?;
@@ -268,7 +282,7 @@ impl Parser {
                 let inclusive = self.peek() == &Tok::Op("..");
                 let kind = if self.eat_op("..") || self.eat_op("...") {
                     let to = self.expr()?;
-                    StmtKind::ForRange { var, from, to, inclusive, body: self.body(start)? }
+                    StmtKind::ForRange { parallel: false, var, from, to, inclusive, body: self.body(start)? }
                 } else {
                     StmtKind::ForEach { var, iter: from, body: self.body(start)? }
                 };

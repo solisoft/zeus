@@ -1,6 +1,7 @@
 //! The typed tree to LLVM IR, as text. Variables are stack slots, which LLVM
 //! turns into registers.
 
+use std::collections::BTreeSet;
 use std::fmt::Write;
 
 use crate::ast::{BinOp, FnKind};
@@ -13,6 +14,8 @@ pub struct Options {
     /// Integer overflow stops the program, as in Soli. Without it, it wraps.
     pub overflow: bool,
     pub debug: bool,
+    /// LLVM will optimise.
+    pub fast: bool,
 }
 
 const HEADER: &str = "%str = type { ptr, i64 }
@@ -54,6 +57,8 @@ declare nonnull ptr @zs_hash_add_int(ptr, i64, i64) nounwind
 declare nonnull ptr @zs_hash_add_str(ptr, ptr, i64, i1 zeroext) nounwind
 declare void @zs_hash_delete(ptr, ptr) nounwind
 declare void @llvm.memcpy.p0.p0.i64(ptr nocapture writeonly, ptr nocapture readonly, i64, i1)
+declare zeroext i1 @zs_overlap(ptr, ptr, i64) nounwind memory(read)
+declare void @zs_parallel(ptr, ptr, i64, i64, i32) nounwind
 declare noalias nonnull ptr @zs_sort(ptr, ptr, i64, ptr, i32) nounwind
 declare noalias nonnull ptr @zs_hash_list(ptr, ptr, i64, i64, i64) nounwind
 declare void @zs_fail_key_int(i64, i32, i32) cold noreturn nounwind
@@ -195,6 +200,9 @@ struct Gen<'a> {
     var_types: Vec<Ty>,
     arenas: Vec<String>,
     loops: Vec<Loop>,
+    /// The variable of a loop, and the arrays that have an element for each of
+    /// its values.
+    inside: Option<(usize, BTreeSet<usize>)>,
     ret: Ty,
     /// The blocks of the function, each as a function.
     blocks: String,
@@ -219,6 +227,7 @@ impl<'a> Gen<'a> {
             var_types: Vec::new(),
             arenas: Vec::new(),
             loops: Vec::new(),
+            inside: None,
             ret: Ty::Void,
             blocks: String::new(),
         }
@@ -527,9 +536,17 @@ impl<'a> Gen<'a> {
     /// that function, and the one of a list with the arena of the block and
     /// the variables it uses.
     fn block_value(&mut self, b: &Block, span: Span) -> String {
-        let mut used = std::collections::BTreeSet::new();
+        let (name, env) = self.inner(b, span, false);
+        self.tmp(&format!("insertvalue %fn {{ ptr {name}, ptr undef }}, ptr {env}, 1"))
+    }
+
+    /// Writes the function of a block, and the list of what it uses. The one of
+    /// a parallel loop is called by the runtime, with an arena of its own, and
+    /// copies the variables: no turn changes them.
+    fn inner(&mut self, b: &Block, span: Span, parallel: bool) -> (String, String) {
+        let mut used = BTreeSet::new();
         walk(&b.body, &mut |n| match n {
-            Node::Sets(v) | Node::Expr(&TExpr { kind: TKind::Var(v), .. }) => {
+            Node::Sets(v, _) | Node::Expr(&TExpr { kind: TKind::Var(v), .. }) => {
                 used.insert(v);
             }
             _ => {}
@@ -552,16 +569,27 @@ impl<'a> Gen<'a> {
         let (arenas, loops) = (std::mem::take(&mut self.arenas), std::mem::take(&mut self.loops));
         let (vars, ret) = (self.vars.clone(), std::mem::replace(&mut self.ret, b.ret.clone()));
         let (here, outer) = (self.here.take(), self.debug.as_mut().map(|d| d.block(f, span, self.src)));
-        let mut attrs = "nounwind alwaysinline".to_string();
+        let mut attrs = if parallel { "nounwind" } else { "nounwind alwaysinline" }.to_string();
         if let Some((node, _)) = &outer {
             attrs = format!("nounwind uwtable \"frame-pointer\"=\"all\" !dbg !{node}");
         }
         self.mark(span.start);
-        let first = self.tmp(&format!("getelementptr {list}, ptr %env, i64 0, i64 0"));
-        self.line(&format!("%arena = load ptr, ptr {first}"));
+        if !parallel {
+            let first = self.tmp(&format!("getelementptr {list}, ptr %env, i64 0, i64 0"));
+            self.line(&format!("%arena = load ptr, ptr {first}"));
+        }
         for (i, &v) in taken.iter().enumerate() {
             let at = self.tmp(&format!("getelementptr {list}, ptr %env, i64 0, i64 {}", i + 1));
             let p = self.tmp(&format!("load ptr, ptr {at}"));
+            if parallel {
+                let t = self.var_types[v].clone();
+                let value = self.load(&t, &p, "");
+                let slot = self.mem(&t);
+                self.vars[v] = self.slot(&slot);
+                self.store(&t, &value, &self.vars[v].clone(), "");
+                self.show(v, span);
+                continue;
+            }
             if self.debug.is_some() {
                 // The address stays in memory, for the debugger to find it.
                 let slot = self.slot("ptr");
@@ -588,8 +616,9 @@ impl<'a> Gen<'a> {
         self.next += 1;
         let name = format!("@\"z.{}.b{}\"", f.symbol, self.next);
         let code = format!(
-            "\ndefine internal fastcc {} {name}(ptr %env{params}) {attrs} {{\nentry:\n{}{}}}\n",
-            self.reg(&b.ret),
+            "\ndefine internal {} {name}(ptr %env{}{params}) {attrs} {{\nentry:\n{}{}}}\n",
+            if parallel { "void".into() } else { format!("fastcc {}", self.reg(&b.ret)) },
+            if parallel { ", ptr %arena" } else { "" },
             self.slots,
             self.body
         );
@@ -599,7 +628,7 @@ impl<'a> Gen<'a> {
         if let (Some(d), Some((_, outer))) = (&mut self.debug, outer) {
             d.back(outer);
         }
-        self.tmp(&format!("insertvalue %fn {{ ptr {name}, ptr undef }}, ptr {env}, 1"))
+        (name, env)
     }
 
     /// A recursion that never ends stops here, and not on a memory fault.
@@ -685,6 +714,33 @@ impl<'a> Gen<'a> {
         self.here = here;
     }
 
+    fn allocates(&self, b: &[TStmt]) -> bool {
+        use Builtin as B;
+        let mut found = false;
+        walk(b, &mut |n| {
+            let Node::Expr(e) = n else { return };
+            found |= match &e.kind {
+                TKind::Concat(_) | TKind::Array(_) | TKind::ArrayFill(..) | TKind::ArrayRoom(_) => true,
+                TKind::Hash(_) | TKind::CallBlock(..) => true,
+                TKind::Call(f, _) => self.m.fns[*f].effects.allocates,
+                TKind::Builtin(b, _) => matches!(
+                    b,
+                    B::Push
+                        | B::PushCopy
+                        | B::ToStr
+                        | B::StrBytes
+                        | B::BytesToStr
+                        | B::HashKeys
+                        | B::HashValues
+                        | B::Sort
+                        | B::SortBy
+                ),
+                _ => false,
+            }
+        });
+        found
+    }
+
     fn close_arenas(&mut self, keep: usize) {
         for i in (keep..self.arenas.len()).rev() {
             let a = self.arenas[i].clone();
@@ -715,7 +771,7 @@ impl<'a> Gen<'a> {
                 let i = self.expr(idx);
                 let mut v = self.expr(value);
                 let (p, t) = match &arr.ty {
-                    Ty::Array(t) if *known => (self.elem_at(&a, &i, t), t),
+                    Ty::Array(t) if *known || self.is_inside(arr, idx) => (self.elem_at(&a, &i, t), t),
                     Ty::Array(t) => (self.elem(&a, idx, &i, t), t),
                     Ty::Hash(_, t) if path.is_empty() => {
                         if **t == Ty::Str && !outlives(value, arr) {
@@ -765,7 +821,7 @@ impl<'a> Gen<'a> {
                 let b = self.expr(to);
                 self.show(*var, from.span);
                 let slot = self.vars[*var].clone();
-                let (run, step, stop) = (self.label("for"), self.label("next"), self.label("end"));
+                let (run, stop) = (self.label("for"), self.label("end"));
                 let first = self.tmp(&format!("icmp {} i64 {a}, {b}", if *inclusive { "sle" } else { "slt" }));
                 // The counter lives apart from the variable and stops on the
                 // last value, so `0..n` works up to the largest Int.
@@ -773,15 +829,42 @@ impl<'a> Gen<'a> {
                 self.line(&format!("store i64 {a}, ptr {slot}"));
                 self.branch(&first, &run, &stop);
                 self.open(&run);
-                self.loop_body(body, &step, &stop);
-                self.jump(&step);
-                self.open(&step);
-                let i = self.tmp(&format!("load i64, ptr {slot}"));
-                let n = self.tmp(&format!("add nsw i64 {i}, 1"));
-                let end = self.tmp(&format!("icmp eq i64 {i}, {last}"));
-                self.line(&format!("store i64 {n}, ptr {slot}"));
-                self.branch(&end, &stop, &run);
+                let arrays = self.indexed(*var, body);
+                if !arrays.is_empty() {
+                    // The same loop twice. The first one runs when all the
+                    // indexes are right, and does not check them.
+                    let mut ok = self.tmp(&format!("icmp sge i64 {a}, 0"));
+                    for v in &arrays {
+                        let x = self.tmp(&format!("load ptr, ptr {}", self.vars[*v]));
+                        let len = self.header(&x, 1);
+                        let fits = self.tmp(&format!("icmp slt i64 {last}, {len}"));
+                        ok = self.tmp(&format!("and i1 {ok}, {fits}"));
+                    }
+                    let (quick, checked) = (self.label("quick"), self.label("checked"));
+                    self.branch(&ok, &quick, &checked);
+                    self.open(&quick);
+                    let outer = self.inside.replace((*var, arrays));
+                    self.count(&slot, &last, body, &stop);
+                    self.inside = outer;
+                    self.open(&checked);
+                }
+                self.count(&slot, &last, body, &stop);
                 self.open(&stop);
+            }
+            TStmt::Parallel(p) => {
+                let a = self.expr(&p.from);
+                let b = self.expr(&p.to);
+                self.block(&p.guards);
+                let mut turns = p.turns.clone();
+                if let [TStmt::ForRange { body, .. }] = &mut turns.body[..]
+                    && self.allocates(body)
+                {
+                    // What a turn allocates is freed with it.
+                    *body = vec![TStmt::Arena(std::mem::take(body))];
+                }
+                let (name, env) = self.inner(&turns, p.span, true);
+                let last = p.inclusive as i32;
+                self.line(&format!("call void @zs_parallel(ptr {name}, ptr {env}, i64 {a}, i64 {b}, i32 {last})"));
             }
             TStmt::ForEach { var, index, arr, body } => {
                 let Ty::Array(t) = &arr.ty else { return };
@@ -895,6 +978,64 @@ impl<'a> Gen<'a> {
         self.loops.pop();
     }
 
+    /// The turns of a loop, from the number in `slot` to `last`.
+    fn count(&mut self, slot: &str, last: &str, body: &[TStmt], stop: &str) {
+        let (turn, step) = (self.label("turn"), self.label("next"));
+        self.jump(&turn);
+        self.open(&turn);
+        self.loop_body(body, &step, stop);
+        self.jump(&step);
+        self.open(&step);
+        let i = self.tmp(&format!("load i64, ptr {slot}"));
+        let n = self.tmp(&format!("add nsw i64 {i}, 1"));
+        let end = self.tmp(&format!("icmp eq i64 {i}, {last}"));
+        self.line(&format!("store i64 {n}, ptr {slot}"));
+        self.branch(&end, stop, &turn);
+    }
+
+    /// The arrays that a loop reads or writes at the number it counts, if it can
+    /// check them once before the first turn: they stay the same ones, and
+    /// nothing makes them shorter. LLVM can then use vectors. Only for a short
+    /// loop without another one in it, because it is written twice.
+    fn indexed(&self, var: usize, body: &[TStmt]) -> BTreeSet<usize> {
+        use Builtin as B;
+        let (mut used, mut set) = (BTreeSet::new(), BTreeSet::new());
+        let (mut size, mut simple) = (0, self.opts.fast && !has_loop(body));
+        let mut index = |a: &TExpr, i: &TExpr| {
+            if let (TKind::Var(v), TKind::Var(i), Ty::Array(_)) = (&a.kind, &i.kind, &a.ty)
+                && *i == var
+            {
+                used.insert(*v);
+            }
+        };
+        walk(body, &mut |n| {
+            size += 1;
+            match n {
+                Node::Sets(v, _) => drop(set.insert(v)),
+                Node::Store(a, i) => index(a, i),
+                Node::Parallel(_) => simple = false,
+                Node::Expr(e) => match &e.kind {
+                    TKind::Index(a, i) => index(a, i),
+                    TKind::Builtin(B::Pop, _) | TKind::CallBlock(..) | TKind::Do(..) => simple = false,
+                    TKind::Call(f, _) if self.m.fns[*f].effects.shortens => simple = false,
+                    TKind::Var(_) if matches!(e.ty, Ty::Fn(..)) => simple = false,
+                    _ => {}
+                },
+            }
+        });
+        if !simple || size > 200 {
+            return BTreeSet::new();
+        }
+        &used - &set
+    }
+    /// Is this an element of an array that `indexed` found?
+    fn is_inside(&self, a: &TExpr, i: &TExpr) -> bool {
+        match (&self.inside, &a.kind, &i.kind) {
+            (Some((var, arrays)), TKind::Var(v), TKind::Var(i)) => i == var && arrays.contains(v),
+            _ => false,
+        }
+    }
+
     // ---- arrays -------------------------------------------------------------
 
     fn header(&mut self, a: &str, field: usize) -> String {
@@ -982,6 +1123,7 @@ impl<'a> Gen<'a> {
                 let av = self.expr(a);
                 let iv = self.expr(i);
                 match &a.ty {
+                    Ty::Array(t) if self.is_inside(a, i) => Some((self.elem_at(&av, &iv, t), true)),
                     Ty::Array(t) => Some((self.elem(&av, i, &iv, t), true)),
                     _ => Some((self.value_of(&av, a, &iv, i), true)),
                 }
@@ -1360,6 +1502,11 @@ impl<'a> Gen<'a> {
                 self.set_len(&v[0], &len, 1);
                 String::new()
             }
+            B::SameArray => {
+                let Ty::Array(t) = &args[0].ty else { return String::new() };
+                let size = self.size(t);
+                self.tmp(&format!("call i1 @zs_overlap(ptr {}, ptr {}, i64 {size})", v[0], v[1]))
+            }
             B::SetLen => {
                 let p = self.tmp(&format!("getelementptr %arr, ptr {}, i32 0, i32 1", v[0]));
                 self.line(&format!("store i64 {}, ptr {p}{HDR}", v[1]));
@@ -1575,8 +1722,18 @@ fn start(s: &TStmt) -> Option<Span> {
         | TStmt::ForEach { arr: e, .. }
         | TStmt::ForHash { hash: e, .. }
         | TStmt::Return(Some(e)) => e.span,
+        TStmt::Parallel(p) => p.span,
         TStmt::Arena(b) => return b.iter().find_map(start),
         TStmt::Return(None) | TStmt::Break | TStmt::Next => return None,
+    })
+}
+
+fn has_loop(b: &[TStmt]) -> bool {
+    b.iter().any(|s| match s {
+        TStmt::While { .. } | TStmt::ForRange { .. } | TStmt::ForEach { .. } | TStmt::ForHash { .. } => true,
+        TStmt::If { then, els, .. } => has_loop(then) || has_loop(els),
+        TStmt::Arena(b) => has_loop(b),
+        _ => false,
     })
 }
 

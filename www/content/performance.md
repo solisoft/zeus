@@ -16,7 +16,7 @@ cd bench && ./run.sh 10
 
 ## What the checks cost
 
-Array bounds are always checked, and it barely shows: the compiler removes most of these checks from loops, and the processor predicts the others.
+Array bounds are always checked, and it barely shows: a simple loop checks them once before it starts, and the processor predicts the others.
 
 The overflow check shows in `dot`, where it stops the compiler from adding several integers at once. `fib` is nothing but calls and additions, and C with the same check takes 341 ms. Zeus gains that back by copying a small recursive function into itself, which saves most of the calls.
 
@@ -38,6 +38,25 @@ SOLI=path/to/soli bench/soli/run.sh
 ```
 
 A call costs about 100 ns, plus the copies. So move a whole loop to Zeus and not its body, and keep scratch arrays inside. Expect less from a function that only computes on integers, because Soli compiles it too.
+
+## On several cores
+
+The Mandelbrot set, 1200 by 800, with [`parallel for`](/docs/language#several-cores). The processor has 8 cores, and 16 threads.
+
+| Threads | Time | against `for` |
+|---:|---:|---:|
+| `for` | 193 ms | 1 |
+| 1 | 193 ms | 1 |
+| 2 | 97 ms | 2.0 |
+| 4 | 49 ms | 3.9 |
+| 8 | 25 ms | 7.8 |
+| 16 | 16 ms | 11.9 |
+
+```bash
+zeus build bench/cores.zs -o cores && ZEUS_THREADS=8 ./cores
+```
+
+Loops that only move numbers gain less, because the cores share the memory: five million square roots take 4.7 ms on one core, and 2.5 on 8.
 
 ## How long it takes to compile
 
@@ -67,4 +86,5 @@ A library of 10,000 lines and 834 functions, generated for this test, takes 17 m
 - Give an array its size with `Array.new(n, value)` when you know it, instead of pushing.
 - Use [blocks](/docs/language#blocks) freely: `map`, `reduce` or your own function with a block run as fast as the loop written by hand. Each `map` or `filter` of a chain makes an array, so one loop is faster than a long chain.
 - Sort with `sort` and `sort_by`: a million integers take 19 ms, and a million short texts 95 ms.
+- Put `parallel for` on the outer loop, with a function that computes one element. A parallel loop inside another one stays on one core.
 - Try `--native` on the machine that will run the program.

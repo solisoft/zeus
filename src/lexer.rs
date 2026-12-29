@@ -153,6 +153,7 @@ impl Lexer<'_> {
     fn ends(&mut self, word: &str) {
         let first = match self.out.last().map(|t| &t.tok) {
             None | Some(Tok::Newline | Tok::Op("|" | "||" | "{") | Tok::Kw("do" | "else" | "arena")) => true,
+            Some(Tok::Ident(n)) => n == "parallel",
             Some(_) => false,
         };
         let inside = self.depth == 0 && self.outer.last().is_some_and(|o| !o.brace);

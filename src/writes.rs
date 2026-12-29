@@ -3,9 +3,13 @@
 //!
 //! The answer errs on the side of "changed": an array that is stored inside
 //! another one is no longer followed, and counts as written.
+//!
+//! The same analysis finds what a turn of a parallel loop writes and shares with
+//! the others.
 
 use std::collections::BTreeSet;
 
+use crate::diag::{Diag, Span};
 use crate::ir::*;
 
 /// For each function, whether it may write each of its parameters.
@@ -24,14 +28,97 @@ pub fn written(m: &Module) -> Vec<Vec<bool>> {
     }
 }
 
+/// The errors of the parallel loops that write more than their own elements, or
+/// that print.
+pub fn races(m: &Module) -> Vec<Diag> {
+    let mut out = Vec::new();
+    let mut known = None;
+    for f in m.fns.iter().filter(|f| !f.generic) {
+        walk(&f.body, &mut |n| {
+            if let Node::Parallel(p) = n {
+                race(m, f, p, known.get_or_insert_with(|| written(m)), &mut out);
+            }
+        });
+    }
+    out
+}
+
+fn race(m: &Module, f: &Func, p: &Parallel, known: &[Vec<bool>], out: &mut Vec<Diag>) {
+    // The variables from outside are to the loop what its parameters are to a
+    // function.
+    let alias = (0..f.vars.len()).map(|v| if p.turns.own.contains(&v) { Roots::new() } else { [v].into() }).collect();
+    let mut w = Walk { m, known, alias, hit: vec![None; f.vars.len()], turn: Some(p) };
+    w.settle(&p.turns.body);
+    let turn = &f.vars[p.var].name;
+    for (v, (at, how)) in w.hit.iter().enumerate().filter_map(|(v, h)| Some((v, (*h)?))) {
+        let name = &f.vars[v].name;
+        let (own, nested) = match &f.vars[v].ty {
+            Ty::Array(t) => (Some(format!("`{name}[{turn}]`")), w.arrays(t)),
+            _ => (None, false),
+        };
+        let (msg, help) = match (how, own) {
+            (How::Call(g), own) => {
+                let g = m.fns[g].name.split('<').next().unwrap_or_default();
+                let help = match own {
+                    Some(own) if !nested => format!("let it return a value, for {own}"),
+                    _ => "let it return a value, and use it after the loop".into(),
+                };
+                (format!("`{g}` may change `{name}`, which the other turns use at the same time"), help)
+            }
+            (_, Some(_)) if nested => (
+                format!("two elements of `{name}` can be the same array, so a turn cannot change what is in one"),
+                "use one flat array, with one turn for each element".into(),
+            ),
+            (How::Store, Some(own)) => (
+                format!("a turn of a parallel loop can only write its own element, {own}"),
+                "use one flat array, with one turn for each element".into(),
+            ),
+            (_, Some(own)) => (
+                format!("this may change `{name}`, which the other turns use at the same time"),
+                format!("a turn can only write its own element, {own}"),
+            ),
+            (_, None) => (
+                format!("this changes `{name}`, which the other turns use at the same time"),
+                "write each result to its own element of an array, and use them after the loop".into(),
+            ),
+        };
+        out.push(Diag::new("E0214", at, msg).help(help));
+    }
+    walk(&p.turns.body, &mut |n| {
+        let Node::Expr(e) = n else { return };
+        let prints = match &e.kind {
+            TKind::Builtin(Builtin::Print, _) => true,
+            TKind::Call(g, _) => m.fns[*g].effects.prints,
+            _ => false,
+        };
+        if prints {
+            let msg = "a turn of a parallel loop cannot print: the lines would come in any order";
+            let help = "keep the values in an array, and print them after the loop";
+            out.push(Diag::new("E0214", e.span, msg).help(help));
+        }
+    });
+}
+
 type Roots = BTreeSet<usize>;
+
+/// What writes an array.
+#[derive(Clone, Copy)]
+enum How {
+    Store,
+    Call(usize),
+    Other,
+}
 
 struct Walk<'a> {
     m: &'a Module,
     known: &'a [Vec<bool>],
     /// The parameters whose memory each variable may reach.
     alias: Vec<Roots>,
-    hit: Vec<bool>,
+    /// Where each parameter is written first.
+    hit: Vec<Option<(Span, How)>>,
+    /// The loop to follow: a turn may write the element it counts of an array
+    /// from outside, if it names it. `ys = xs` then `ys[i] = 0` hides `xs`.
+    turn: Option<&'a Parallel>,
 }
 
 fn function(m: &Module, f: &Func, known: &[Vec<bool>]) -> Vec<bool> {
@@ -39,14 +126,9 @@ fn function(m: &Module, f: &Func, known: &[Vec<bool>]) -> Vec<bool> {
     for (i, a) in alias.iter_mut().enumerate().take(f.params.len()) {
         a.insert(i);
     }
-    let mut w = Walk { m, known, alias, hit: vec![false; f.params.len()] };
-    loop {
-        let before = w.alias.clone();
-        w.block(&f.body);
-        if w.alias == before {
-            return w.hit;
-        }
-    }
+    let mut w = Walk { m, known, alias, hit: vec![None; f.params.len()], turn: None };
+    w.settle(&f.body);
+    w.hit.iter().map(Option::is_some).collect()
 }
 
 impl Walk<'_> {
@@ -57,9 +139,20 @@ impl Walk<'_> {
             _ => false,
         }
     }
-    fn write(&mut self, roots: Roots) {
+    fn write(&mut self, roots: Roots, at: Span, how: How) {
         for r in roots {
-            self.hit[r] = true;
+            self.hit[r].get_or_insert((at, how));
+        }
+    }
+    /// Visits the statements until nothing new comes out: a loop can give to a
+    /// variable what the lines above already used.
+    fn settle(&mut self, b: &[TStmt]) {
+        loop {
+            let before = self.alias.clone();
+            self.block(b);
+            if self.alias == before {
+                return;
+            }
         }
     }
 
@@ -84,20 +177,20 @@ impl Walk<'_> {
             TKind::Array(items) => {
                 for i in items {
                     let inner = self.expr(i);
-                    self.write(inner);
+                    self.write(inner, i.span, How::Other);
                 }
             }
             TKind::Hash(items) => {
                 for (k, v) in items {
                     self.expr(k);
                     let inner = self.expr(v);
-                    self.write(inner);
+                    self.write(inner, v.span, How::Other);
                 }
             }
             TKind::ArrayFill(n, v) => {
                 self.expr(n);
                 let inner = self.expr(v);
-                self.write(inner);
+                self.write(inner, v.span, How::Other);
             }
             TKind::Struct(fields) => {
                 for (_, f) in fields {
@@ -121,7 +214,7 @@ impl Walk<'_> {
                     }
                     let roots = self.expr(a);
                     if self.known[*f][i] {
-                        self.write(roots.clone());
+                        self.write(roots.clone(), e.span, How::Call(*f));
                     }
                     r.extend(roots);
                 }
@@ -131,8 +224,8 @@ impl Walk<'_> {
                 if *b == Builtin::HashGet {
                     r = roots.iter().flatten().copied().collect();
                 }
-                if matches!(b, Builtin::Push | Builtin::PushCopy | Builtin::Pop | Builtin::Swap) {
-                    roots.iter().for_each(|x| self.write(x.clone()));
+                if matches!(b, Builtin::Push | Builtin::PushCopy | Builtin::Pop | Builtin::Swap | Builtin::HashDelete) {
+                    roots.iter().for_each(|x| self.write(x.clone(), e.span, How::Other));
                     r = roots.into_iter().next().unwrap_or_default();
                 }
             }
@@ -153,7 +246,7 @@ impl Walk<'_> {
                             r.extend(&self.alias[*v]);
                         }
                     });
-                    self.write(r.clone());
+                    self.write(r.clone(), e.span, How::Other);
                 }
                 return r;
             }
@@ -161,7 +254,7 @@ impl Walk<'_> {
                 for a in args {
                     r.extend(self.expr(a));
                 }
-                self.write(r.clone());
+                self.write(r.clone(), e.span, How::Other);
             }
             TKind::Int(_) | TKind::Float(_) | TKind::Bool(_) | TKind::Str(_) | TKind::Error => {}
         }
@@ -177,10 +270,16 @@ impl Walk<'_> {
                 }
                 TStmt::Store { arr, idx, value, .. } => {
                     let r = self.expr(arr);
-                    self.write(r);
+                    let mine = self.turn.is_some_and(|p| {
+                        matches!((&arr.kind, &idx.kind), (TKind::Var(a), TKind::Var(i)) if *i == p.var && !p.turns.own.contains(a))
+                    });
+                    let mine = mine && matches!(arr.ty, Ty::Array(_));
                     self.expr(idx);
                     let inner = self.expr(value);
-                    self.write(inner);
+                    if !mine {
+                        self.write(r, arr.span, How::Store);
+                        self.write(inner, value.span, How::Other);
+                    }
                 }
                 TStmt::Expr(e) | TStmt::Return(Some(e)) => {
                     self.expr(e);
@@ -198,6 +297,11 @@ impl Walk<'_> {
                     self.expr(from);
                     self.expr(to);
                     self.block(body);
+                }
+                TStmt::Parallel(p) => {
+                    self.expr(&p.from);
+                    self.expr(&p.to);
+                    self.block(&p.turns.body);
                 }
                 TStmt::ForEach { var, arr, body, .. } => {
                     let r = self.expr(arr);

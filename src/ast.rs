@@ -143,6 +143,8 @@ pub enum StmtKind {
         body: Vec<Stmt>,
     },
     ForRange {
+        /// `parallel for`
+        parallel: bool,
         var: String,
         from: Expr,
         to: Expr,

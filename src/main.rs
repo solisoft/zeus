@@ -184,7 +184,7 @@ fn run() -> Result<ExitCode, String> {
             println!("{}", text.trim_end());
         }
         "run" | "build" if emit => {
-            print!("{}", codegen::generate(&module, &src, &codegen::Options { overflow: !wrap, debug }));
+            print!("{}", codegen::generate(&module, &src, &codegen::Options { overflow: !wrap, debug, fast }));
         }
         "run" => {
             let dir = build::Scratch::new()?;

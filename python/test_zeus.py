@@ -169,6 +169,40 @@ class Difference(unittest.TestCase):
         finally:
             threading.stack_size(former)
 
+    def test_a_loop_on_several_cores(self):
+        cores = library("cores")
+
+        def rounds(k):
+            for j in range(400):
+                k = (k * 31 + j) % 1000003
+            return k
+
+        want = [rounds(i) for i in range(3000)]
+        with ThreadPoolExecutor(4) as pool:
+            for got in pool.map(cores.rounds, [3000] * 40):
+                self.assertEqual(list(got), want)
+        xs = array("q", range(3000))
+        by = array("q", [1] * 3000)
+        cores.divide(xs, by)
+        self.assertEqual(list(xs), want)
+        by[2900] = by[1234] = 0
+        for _ in range(50):
+            with self.assertRaisesRegex(zeus.Error, r"division by zero at .*cores\.zs:21:13"):
+                cores.divide(xs, by[:2901])
+
+    def test_a_parallel_loop_sees_that_two_arrays_share_memory(self):
+        shift = library("cores").shift
+        xs = array("d", range(10))
+        out = array("d", bytes(80))
+        shift(xs, out)
+        self.assertEqual(list(out[1:]), list(xs[:-1]))
+        view = memoryview(xs)
+        for a, b in [(xs, xs), (view[:5], view[4:9])]:
+            with self.assertRaisesRegex(zeus.Error, "are the same array"):
+                shift(a, b)
+        shift(view[:5], view[5:])
+        self.assertEqual(list(xs), [0, 1, 2, 3, 4, 5, 0, 1, 2, 3])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -408,6 +408,7 @@ fn is_called_from_python() {
         "tests/lib/deep",
         "tests/lib/singles",
         "tests/lib/results",
+        "tests/lib/cores",
     ] {
         let so = tmp.lib(file.rsplit('/').next().unwrap());
         let out = zeus(&["build", &format!("{file}.zs"), "--lib", "-o", &so]);

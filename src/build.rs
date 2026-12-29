@@ -130,7 +130,9 @@ pub fn compile(m: &Module, src: &Sources, path: &Path, out: &Path, opts: &Option
         }
     }
     for (i, unit) in
-        codegen::units(m, src, &codegen::Options { overflow: opts.overflow, debug: opts.debug }).iter().enumerate()
+        codegen::units(m, src, &codegen::Options { overflow: opts.overflow, debug: opts.debug, fast: opts.fast })
+            .iter()
+            .enumerate()
     {
         part(format!("unit{i}.ll"), unit)?;
     }

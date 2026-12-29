@@ -12,6 +12,7 @@ Not released yet.
 - Your own functions can receive a block, with a parameter such as `ok: Fn(Int) -> Bool`.
 - Functions for any type: `def largest<T>(xs: T[]) -> T`, compiled once for each type that a call needs. [Functions for any type](/docs/language#functions-for-any-type) explains it.
 - The name of a function can end with `?`.
+- `parallel for i in 0...n` runs the turns of a loop on all the cores, with the result of the same loop on one. The compiler refuses a turn that could disturb another. [Several cores](/docs/language#several-cores) has the rules.
 
 **Libraries**
 
@@ -19,6 +20,7 @@ Not released yet.
 
 **Speed**
 
+- A simple loop checks its indexes once, before it starts, which lets the compiler use vectors. `ys[i] = xs[i] * 1.5 + 1.0` over 20,000 floats takes 2.2 µs instead of 8.8. With `Float32`, it is 1.2 instead of 8.6.
 - Large arrays fill about three times faster on Linux: adding five million integers one by one takes 18 ms instead of 67. Zeus asks the system for large pages of memory.
 - A long table written in a program compiles at once. An array of 900 texts used to keep the compiler busy for more than 25 s, and now takes 70 ms.
 

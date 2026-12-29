@@ -7,6 +7,9 @@
 #ifdef __linux__
 #include <sys/mman.h>
 #endif
+#include <sched.h>
+#include <signal.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,8 +34,18 @@ extern const ZFile zs_files[] __attribute__((visibility("hidden")));
 _Thread_local ZGuard *z_guard;
 _Thread_local char z_error[512];
 _Thread_local ZArena *z_top;
+// In a parallel loop, a failure is not reported before all the turns end. Its
+// place goes there, and only the message in `z_error`.
+static _Thread_local int32_t *z_place;
 
 _Noreturn __attribute__((cold)) void zs_fail(int32_t line, int32_t col, const char *msg) {
+  if (z_place) {
+    snprintf(z_error, sizeof z_error, "%s", msg);
+    z_place[0] = line;
+    z_place[1] = col;
+    while (z_top != z_guard->top) zs_arena_close(z_top);
+    longjmp(z_guard->jump, 1);
+  }
   const ZFile *file = zs_files;
   while (file[1].name && line > file[1].before) file++;
   line -= file->before;
@@ -365,6 +378,143 @@ ZArray *zs_sort(ZArena *a, ZArray *x, int64_t size, ZArray *keys, int32_t kind) 
   }
   zs_arena_close(&work);
   return out;
+}
+
+// ---- parallel loops --------------------------------------------------------
+
+// The turns go to the threads in parts, in order. The threads live as long as
+// the loop: a library can be unloaded, and a process can fork.
+typedef void ZTurns(void **env, ZArena *arena, int64_t first, int64_t last);
+typedef struct {
+  ZTurns *run;
+  void **env;
+  int64_t from;
+  uint64_t turns, size;  // of the loop, and of a part
+  _Atomic uint64_t next; // the first part that nobody took
+  _Atomic uint64_t end;  // the first part that failed, or the number of parts
+  pthread_mutex_t lock;
+  char error[512];
+  int32_t place[2];
+} ZLoop;
+
+// A loop inside a parallel one runs on the core of its turn.
+static _Thread_local int z_inside;
+
+static void run_turns(ZTurns *run, void **env, int64_t from, uint64_t first, uint64_t count) {
+  ZArena a;
+  zs_arena_open(&a);
+  first += (uint64_t)from;
+  run(env, &a, (int64_t)first, (int64_t)(first + count - 1));
+  zs_arena_close(&a);
+}
+
+// Every part before one that failed runs to its end, so the error is always the
+// first one, the same as without `parallel`.
+static void take_parts(ZLoop *l) {
+  ZGuard guard = {.top = z_top}, *outer = z_guard;
+  int32_t place[2], *before = z_place;
+  z_guard = &guard;
+  z_place = place;
+  z_inside = 1;
+  for (;;) {
+    uint64_t part = atomic_fetch_add(&l->next, 1);
+    if (part >= atomic_load(&l->end)) break;
+    if (!setjmp(guard.jump)) {
+      uint64_t first = part * l->size, left = l->turns - first;
+      run_turns(l->run, l->env, l->from, first, left < l->size ? left : l->size);
+    } else {
+      pthread_mutex_lock(&l->lock);
+      if (part < atomic_load(&l->end)) {
+        atomic_store(&l->end, part);
+        memcpy(l->error, z_error, sizeof l->error);
+        memcpy(l->place, place, sizeof place);
+      }
+      pthread_mutex_unlock(&l->lock);
+    }
+  }
+  z_inside = 0;
+  z_place = before;
+  z_guard = outer;
+}
+static void *worker(void *loop) {
+  take_parts(loop);
+  free(z_spare);
+  z_spare = NULL;
+  return NULL;
+}
+
+enum { CORES = 256 };
+static int cores(void) {
+  static _Atomic int known;
+  int n = atomic_load(&known);
+  if (n) return n;
+  const char *asked = getenv("ZEUS_THREADS");
+  n = asked ? atoi(asked) : 0;
+#ifdef __linux__
+  cpu_set_t set;
+  if (n < 1 && !sched_getaffinity(0, sizeof set, &set)) n = CPU_COUNT(&set);
+#endif
+  if (n < 1) n = (int)sysconf(_SC_NPROCESSORS_ONLN);
+  n = n < 1 ? 1 : n > CORES ? CORES : n;
+  atomic_store(&known, n);
+  return n;
+}
+static int64_t nanoseconds(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
+}
+
+// What a turn writes must not be in what another one reads.
+_Bool zs_overlap(const ZArray *a, const ZArray *b, int64_t size) {
+  uintptr_t x = (uintptr_t)a->data, y = (uintptr_t)b->data;
+  return a == b || (a->len && b->len && x < y + (uintptr_t)(b->len * size) && y < x + (uintptr_t)(a->len * size));
+}
+
+void zs_parallel(ZTurns *run, void **env, int64_t from, int64_t to, int32_t inclusive) {
+  if (inclusive ? to < from : to <= from) return;
+  uint64_t turns = (uint64_t)to - (uint64_t)from + (uint64_t)inclusive, first = 0;
+  int threads = z_inside ? 1 : cores();
+  if ((uint64_t)threads > turns) threads = (int)turns;
+  // Starting the threads takes about as long as 0.1 ms of work. When there are
+  // many turns, the time of the first ones tells whether it is worth it.
+  if (threads > 1 && turns >= 1024) {
+    int64_t start = nanoseconds();
+    first = turns / 1024;
+    run_turns(run, env, from, 0, first);
+    if ((nanoseconds() - start) * 1024 < 200000) threads = 1;
+  }
+  if (threads == 1) return run_turns(run, env, from, first, turns - first);
+
+  ZLoop l = {.run = run, .env = env, .from = (int64_t)((uint64_t)from + first), .turns = turns - first};
+  uint64_t parts = (uint64_t)threads * 32;
+  l.size = l.turns / parts + (l.turns % parts != 0);
+  atomic_store(&l.end, (l.turns - 1) / l.size + 1);
+  pthread_mutex_init(&l.lock, NULL);
+  // Like the first thread: as much room to recurse, and no less.
+  pthread_attr_t attr;
+  struct rlimit stack;
+  size_t room = 8 << 20;
+  if (!getrlimit(RLIMIT_STACK, &stack) && stack.rlim_cur != RLIM_INFINITY && stack.rlim_cur > room) room = stack.rlim_cur;
+  pthread_attr_init(&attr);
+  pthread_attr_setstacksize(&attr, room);
+  // A signal is for the threads of the host.
+  sigset_t all, mask;
+  sigfillset(&all);
+  pthread_sigmask(SIG_SETMASK, &all, &mask);
+  pthread_t others[CORES];
+  int started = 0;
+  while (started < threads - 1 && !pthread_create(&others[started], &attr, worker, &l)) started++;
+  pthread_sigmask(SIG_SETMASK, &mask, NULL);
+  pthread_attr_destroy(&attr);
+  take_parts(&l);
+  while (started > 0) pthread_join(others[--started], NULL);
+  pthread_mutex_destroy(&l.lock);
+  if (atomic_load(&l.end) != (l.turns - 1) / l.size + 1) {
+    char error[sizeof l.error];
+    memcpy(error, l.error, sizeof error);
+    zs_fail(l.place[0], l.place[1], error);
+  }
 }
 
 // ---- hashes ----------------------------------------------------------------

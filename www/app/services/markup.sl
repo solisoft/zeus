@@ -23,6 +23,7 @@ const RUBY_WORDS = [
   "next",
   "not",
   "or",
+  "parallel",
   "return",
   "struct",
   "true",
@@ -43,7 +44,7 @@ const PYTHON_WORDS = [
   "try"
 ]
 const C_TYPES = ["char", "double", "int", "void"]
-const BLOCK_WORDS = ["arena", "def", "export", "for", "if", "struct", "unless", "while"]
+const BLOCK_WORDS = ["arena", "def", "export", "for", "if", "parallel", "struct", "unless", "while"]
 
 class Markup
   # {title, html, blocks, sections}: `blocks` are the pieces of `html`, for a page

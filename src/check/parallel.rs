@@ -1,0 +1,202 @@
+//! Parallel loops. The result has to be the one of the same loop on one core, so
+//! a turn writes only its own element of an array, and reads nothing that
+//! another turn writes. What the functions it calls may write is for `writes`.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::Range;
+
+use super::Checker;
+use crate::ast::*;
+use crate::diag::{Diag, Span};
+use crate::ir::*;
+
+impl Checker<'_> {
+    pub fn parallel(
+        &mut self,
+        name: &str,
+        (from, to, inclusive): (TExpr, TExpr, bool),
+        body: &[Stmt],
+        span: Span,
+    ) -> Parallel {
+        if let Some((word, at)) = body.iter().find_map(|s| leaves(s, true)) {
+            let msg = format!("`{word}` cannot leave a parallel loop: other turns are running");
+            self.err(Diag::new("E0206", at, msg).help("use `for` alone, or `next` to end this turn"));
+        }
+        let first = self.vars.len();
+        let ends = [0, 1].map(|_| self.new_var("", Ty::Int, Region::NONE, false));
+        self.scopes.push(HashMap::new());
+        let var = self.bind(name, Ty::Int, Region::NONE, false);
+        self.level += 1;
+        let outer = self.turn.replace(self.level);
+        let body = self.body(body);
+        self.turn = outer;
+        self.level -= 1;
+        self.scopes.pop();
+        let own = first..self.vars.len();
+        let guards = self.apart(&body, var, &own, span);
+        let [from_part, to_part] = ends.map(|v| self.read(v, span));
+        let body = vec![TStmt::ForRange { var, from: from_part, to: to_part, inclusive: true, body }];
+        let turns = Block { params: ends.to_vec(), own, body, ret: Ty::Void };
+        Parallel { var, from, to, inclusive, guards, turns, span }
+    }
+
+    /// Checks what the turns share. Two variables can hold the same array, which
+    /// only the running program knows: the answer is what it has to check.
+    fn apart(&mut self, body: &[TStmt], turn: usize, own: &Range<usize>, span: Span) -> Vec<TStmt> {
+        let outside = |e: &TExpr| match e.kind {
+            TKind::Var(v) if !own.contains(&v) => Some(v),
+            _ => None,
+        };
+        let mine = |e: &TExpr| matches!(e.kind, TKind::Var(v) if v == turn);
+        // An expression of the turn's own element, or of the length, is no risk.
+        let mut safe: HashSet<*const TExpr> = HashSet::new();
+        let (mut written, mut read, mut used) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
+        let mut errors = Vec::new();
+        walk(body, &mut |n| match n {
+            Node::Sets(v, at) if !own.contains(&v) => {
+                let msg =
+                    format!("every turn would change `{}`, and the turns run at the same time", self.vars[v].name);
+                let help = "give each turn its own element, as in `parts[i] = …`, and put them together after the loop";
+                errors.push(Diag::new("E0214", at, msg).help(help));
+            }
+            Node::Store(arr, idx) if mine(idx) && matches!(arr.ty, Ty::Array(_)) => {
+                if let Some(v) = outside(arr) {
+                    safe.insert(arr);
+                    written.entry(v).or_insert(arr.span);
+                }
+            }
+            Node::Expr(e) => match &e.kind {
+                TKind::Index(a, i) if mine(i) => {
+                    safe.insert(&**a);
+                }
+                TKind::Builtin(Builtin::ArrayLen | Builtin::HashLen, args) => {
+                    safe.insert(&args[0]);
+                }
+                TKind::Var(v) if !own.contains(v) => {
+                    if matches!(e.ty, Ty::Fn(..)) {
+                        let msg =
+                            format!("`{}` is a block, which may change what the other turns use", self.vars[*v].name);
+                        errors.push(Diag::new("E0214", e.span, msg).help("write what it does in the loop"));
+                    }
+                    used.entry(*v).or_insert(e.span);
+                    if !safe.contains(&std::ptr::from_ref(e)) {
+                        read.entry(*v).or_insert(e.span);
+                    }
+                }
+                _ => {}
+            },
+            _ => {}
+        });
+        let i = self.vars[turn].name.clone();
+        for (v, at) in written.keys().filter_map(|v| Some((v, read.get(v)?))) {
+            let name = &self.vars[*v].name;
+            let msg = format!("the turns write `{name}` at the same time, so a turn can only use `{name}[{i}]`");
+            errors.push(Diag::new("E0214", *at, msg).help("read one array and write another"));
+        }
+        let failed = !errors.is_empty();
+        self.diags.extend(errors);
+        let mut guards = Vec::new();
+        if failed {
+            return guards;
+        }
+        for (&w, &at) in &written {
+            let Ty::Array(t) = self.vars[w].ty.clone() else { continue };
+            if self.may_hold(&t, &self.vars[w].ty, &mut Vec::new()) {
+                let msg =
+                    format!("an element of `{0}` can hold `{0}` itself, so a turn cannot write one", self.vars[w].name);
+                self.err(
+                    Diag::new("E0214", at, msg).help("write numbers to another array, and use them after the loop"),
+                );
+                continue;
+            }
+            for (&r, &at) in used.iter().filter(|(r, _)| **r != w) {
+                let same = self.vars[r].ty == self.vars[w].ty;
+                if same && !read.contains_key(&r) || !self.may_hold(&self.vars[r].ty, &self.vars[w].ty, &mut Vec::new())
+                {
+                    continue;
+                }
+                let (a, b) = (&self.vars[w].name, &self.vars[r].name);
+                let what =
+                    if same { format!("`{a}` and `{b}` are the same array") } else { format!("`{b}` holds `{a}`") };
+                let msg = format!("{what}: a turn would read what another one writes");
+                let (r, w) = (self.read(r, span), self.read(w, span));
+                if !self.search(r, &w, &msg, &mut Vec::new(), &mut guards) {
+                    let msg = format!("{what}, perhaps at any depth, and a parallel loop cannot check it");
+                    self.err(Diag::new("E0214", at, msg.replacen("holds", "may hold", 1)));
+                }
+            }
+        }
+        guards
+    }
+
+    /// Can a value of type `t` give an array of type `inner`?
+    fn may_hold(&self, t: &Ty, inner: &Ty, seen: &mut Vec<usize>) -> bool {
+        t == inner
+            || match t {
+                Ty::Array(t) | Ty::Hash(_, t) => self.may_hold(t, inner, seen),
+                Ty::Struct(i) if !seen.contains(i) => {
+                    seen.push(*i);
+                    self.structs[*i].fields.iter().any(|(_, t)| self.may_hold(t, inner, seen))
+                }
+                _ => false,
+            }
+    }
+
+    /// Writes what stops the program if `e` is `w`, or holds it. `false` when a
+    /// struct holds others like itself, and there is no end to the search.
+    fn search(&mut self, e: TExpr, w: &TExpr, msg: &str, path: &mut Vec<usize>, out: &mut Vec<TStmt>) -> bool {
+        let span = w.span;
+        if e.ty == w.ty {
+            let same = TKind::Builtin(Builtin::SameArray, vec![e, w.clone()]);
+            let text = self.plain(TKind::Str(msg.to_string()), Ty::Str, span);
+            let stop = self.plain(TKind::Builtin(Builtin::Panic, vec![text]), Ty::Void, span);
+            let cond = self.plain(same, Ty::Bool, span);
+            out.push(TStmt::If { cond, then: vec![TStmt::Expr(stop)], els: Vec::new() });
+            return true;
+        }
+        if !self.may_hold(&e.ty, &w.ty, &mut Vec::new()) {
+            return true;
+        }
+        let mut body = Vec::new();
+        match e.ty.clone() {
+            Ty::Array(t) => {
+                let var = self.new_var("", *t, e.reg, false);
+                let ok = self.search(self.read(var, span), w, msg, path, &mut body);
+                out.push(TStmt::ForEach { var, index: None, arr: e, body });
+                ok
+            }
+            Ty::Hash(k, t) => {
+                let (key, value) = (self.new_var("", *k, e.reg, false), self.new_var("", *t, e.reg, false));
+                let ok = self.search(self.read(value, span), w, msg, path, &mut body);
+                out.push(TStmt::ForHash { key, value: Some(value), hash: e, body });
+                ok
+            }
+            Ty::Struct(i) if !path.contains(&i) => {
+                path.push(i);
+                let fields = self.structs[i].fields.clone();
+                let ok = fields.into_iter().enumerate().all(|(n, (_, t))| {
+                    let field = self.mk(TKind::Field(Box::new(e.clone()), n), t, e.reg, span);
+                    self.search(field, w, msg, path, out)
+                });
+                path.pop();
+                ok
+            }
+            _ => false,
+        }
+    }
+}
+
+/// The first statement that would leave the loop around `s`.
+fn leaves(s: &Stmt, here: bool) -> Option<(&'static str, Span)> {
+    let first = |b: &[Stmt], here| b.iter().find_map(|s| leaves(s, here));
+    match &s.kind {
+        StmtKind::Return(_) => Some(("return", s.span)),
+        StmtKind::Break if here => Some(("break", s.span)),
+        StmtKind::If { then, els, .. } => first(then, here).or_else(|| first(els, here)),
+        StmtKind::Arena(body) => first(body, here),
+        StmtKind::While { body, .. } | StmtKind::ForRange { body, .. } | StmtKind::ForEach { body, .. } => {
+            first(body, false)
+        }
+        _ => None,
+    }
+}

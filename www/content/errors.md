@@ -193,6 +193,72 @@ error[E0213]: `largest` does not work with `T` = Item
 
 Here, give the function a block that says what to compare, or call it with an array of numbers. The same code reports a `<T>` that no parameter uses, and a function that calls itself with a new type each time.
 
+### E0214: a turn that another one could disturb
+
+The turns of a [parallel loop](/docs/language#several-cores) run at the same time, so one cannot change what another one uses.
+
+```zeus E0214
+xs = [3, 1, 2]
+sum = 0
+parallel for i in 0...xs.length
+  sum += xs[i]
+end
+```
+
+```error
+error[E0214]: every turn would change `sum`, and the turns run at the same time
+ --> main.zs:4:3
+  |
+4 |   sum += xs[i]
+  |   ^^^^^^^^^^^^
+  = help: give each turn its own element, as in `parts[i] = …`, and put them together after the loop
+```
+
+Cut the work into a few large parts, and let each turn compute one:
+
+```zeus run
+def part(xs: Int[], from: Int, to: Int) -> Int
+  total = 0
+  for i in from...to
+    total += xs[i]
+  end
+  total
+end
+
+xs = Array.new(1000, 3)
+parts = Array.new(10, 0)
+parallel for p in 0...parts.length
+  parts[p] = part(xs, p * 100, p * 100 + 100)
+end
+print(parts.sum)
+```
+
+```output
+3000
+```
+
+A turn that reads the neighbours of the element it writes needs a second array: read one, write the other.
+
+```zeus E0214
+xs = [3, 1, 2]
+parallel for i in 1...xs.length
+  xs[i] = xs[i - 1]
+end
+```
+
+A function called by a turn cannot change an array of the outside either. Let it return the value.
+
+```zeus E0214
+def fill(xs: Int[], i: Int)
+  xs[i] = i * i
+end
+
+xs = [3, 1, 2]
+parallel for i in 0...xs.length
+  fill(xs, i)
+end
+```
+
 ## Flow
 
 ### E0205: a function or a block that can end without a result
@@ -211,7 +277,7 @@ Add an `else`, or a last line with the value.
 
 ### E0206: `break`, `next` or `return` in the wrong place
 
-`break` and `next` belong in a loop, `return` in a function. A `return` in a block is refused, because in Soli it leaves only the block: use `for`. A block that gives a value, such as the one of `map`, has no `next` or `break` either: use `if` and `else`.
+`break` and `next` belong in a loop, `return` in a function. A turn of a parallel loop has only `next`. A `return` in a block is refused, because in Soli it leaves only the block: use `for`. A block that gives a value, such as the one of `map`, has no `next` or `break` either: use `if` and `else`.
 
 ```zeus E0206
 break

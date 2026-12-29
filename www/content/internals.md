@@ -38,6 +38,20 @@ A block given to a function of the program becomes a function of its own. The ca
 
 The body of a function with a `<T>` is checked once with a type that agrees with everything. That finds what is wrong for every type, even if nothing calls the function. Each call then decides the types, and the function is checked and compiled again for them, once for each different list of types. What fails there is reported at the call, as `E0213`.
 
+## How parallel loops are compiled
+
+The body becomes a function that runs the turns from one number to another. It receives an arena and a copy of the variables it uses, and nothing in it is shared but the arrays.
+
+The runtime cuts the loop into 32 parts for each thread, and each thread takes the next part when it is free, so a few long turns do not make the others wait. The threads live as long as the loop: a library can be unloaded, and a server can fork, without a pool left behind. When a loop has 1,024 turns or more, the time of the first thousandth tells whether the threads are worth it.
+
+An error stops the parts after its own, and lets the ones before end: one of them may fail too, and its error is the one that a loop on one core would give.
+
+Finding what a turn may write is the work of the analysis that already tells Python and C which arrays a function changes. The test suite was also run with ThreadSanitizer, which found no race.
+
+## How an index is checked
+
+An index is compared with the length of the array, and a wrong one stops the program with its line. In a short loop `for i in a...b` that uses `xs[i]`, Zeus compares `a` and `b` with the length once, before the first turn. When they fit, a copy of the loop without the checks runs, and LLVM can use vectors. When they do not, the other copy runs, and stops at the right turn. A loop that takes elements out of an array, or that holds another loop, checks each index.
+
 ## How lifetimes are checked
 
 Each value has a `Region`: two arena depths, where 0 is the program itself, 1 the caller's arena, and 2 and up the `arena` blocks around the code.

@@ -95,6 +95,9 @@ pub enum Builtin {
     SortBy,
     /// Cuts an array that was made longer than what went in it.
     SetLen,
+    /// Do two arrays share memory? They are the same one, or a host gave two
+    /// parts of one.
+    SameArray,
 }
 
 #[derive(Debug, Clone)]
@@ -129,6 +132,21 @@ pub enum TKind {
     /// Calls the block that a parameter holds.
     CallBlock(Box<TExpr>, Vec<TExpr>),
     Error,
+}
+
+/// A loop whose turns run on several cores.
+#[derive(Debug, Clone)]
+pub struct Parallel {
+    /// The number of the turn.
+    pub var: usize,
+    pub from: TExpr,
+    pub to: TExpr,
+    pub inclusive: bool,
+    /// Stop the program when two arrays that have to differ are the same one.
+    pub guards: Vec<TStmt>,
+    /// Runs the turns from its first parameter to its second one.
+    pub turns: Block,
+    pub span: Span,
 }
 
 /// A block given to a function. Its body uses the variables around it.
@@ -175,6 +193,7 @@ pub enum TStmt {
         inclusive: bool,
         body: Vec<TStmt>,
     },
+    Parallel(Box<Parallel>),
     ForEach {
         var: usize,
         /// Counts from 0, and has the number of turns after the loop.
@@ -199,6 +218,8 @@ pub struct Effects {
     pub prints: bool,
     pub allocates: bool,
     pub calls_c: bool,
+    /// It takes elements out of an array.
+    pub shortens: bool,
     /// It runs a block that it is given, whose own effects count for the caller.
     pub runs_block: bool,
 }
@@ -289,8 +310,11 @@ pub fn ty_name(structs: &[Struct], t: &Ty) -> String {
 /// What `walk` meets.
 pub enum Node<'a> {
     Expr(&'a TExpr),
-    /// A variable that a statement writes.
-    Sets(usize),
+    /// A variable that a statement writes, and where.
+    Sets(usize, Span),
+    /// An element that a statement writes: the array and the index.
+    Store(&'a TExpr, &'a TExpr),
+    Parallel(&'a Parallel),
 }
 
 /// Goes through statements and everything inside them.
@@ -298,10 +322,20 @@ pub fn walk<'a>(b: &'a [TStmt], see: &mut dyn FnMut(Node<'a>)) {
     for s in b {
         match s {
             TStmt::Set { var, value, .. } => {
-                see(Node::Sets(*var));
+                see(Node::Sets(*var, value.span));
                 walk_expr(value, see);
             }
-            TStmt::Store { arr, idx, value, .. } => [arr, idx, value].into_iter().for_each(|e| walk_expr(e, see)),
+            TStmt::Store { arr, idx, value, .. } => {
+                see(Node::Store(arr, idx));
+                [arr, idx, value].into_iter().for_each(|e| walk_expr(e, see));
+            }
+            TStmt::Parallel(p) => {
+                see(Node::Parallel(p));
+                walk_expr(&p.from, see);
+                walk_expr(&p.to, see);
+                walk(&p.guards, see);
+                walk(&p.turns.body, see);
+            }
             TStmt::Expr(e) | TStmt::Return(Some(e)) => walk_expr(e, see),
             TStmt::If { cond, then, els } => {
                 walk_expr(cond, see);
@@ -313,18 +347,18 @@ pub fn walk<'a>(b: &'a [TStmt], see: &mut dyn FnMut(Node<'a>)) {
                 walk(body, see);
             }
             TStmt::ForRange { var, from, to, body, .. } => {
-                see(Node::Sets(*var));
+                see(Node::Sets(*var, from.span));
                 walk_expr(from, see);
                 walk_expr(to, see);
                 walk(body, see);
             }
             TStmt::ForEach { var, index, arr, body } => {
-                [Some(*var), *index].into_iter().flatten().for_each(|v| see(Node::Sets(v)));
+                [Some(*var), *index].into_iter().flatten().for_each(|v| see(Node::Sets(v, arr.span)));
                 walk_expr(arr, see);
                 walk(body, see);
             }
             TStmt::ForHash { key, value, hash, body } => {
-                [Some(*key), *value].into_iter().flatten().for_each(|v| see(Node::Sets(v)));
+                [Some(*key), *value].into_iter().flatten().for_each(|v| see(Node::Sets(v, hash.span)));
                 walk_expr(hash, see);
                 walk(body, see);
             }
