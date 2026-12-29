@@ -897,6 +897,48 @@ fn no_space(s: &str) -> String {
     s.split_whitespace().collect()
 }
 
+/// Thousands of levels, one inside another: `zeus` compiles them or says that
+/// there are too many, and never falls.
+#[test]
+fn answers_to_deep_programs() {
+    type Written = fn(usize) -> String;
+    let kinds: [(&str, Written); 12] = [
+        ("brackets", |n| format!("print({}1{})", "(".repeat(n), ")".repeat(n))),
+        ("arrays", |n| format!("x = {}1{}", "[".repeat(n), "]".repeat(n))),
+        ("signs", |n| format!("a = 1\nprint({}a)", "- ".repeat(n))),
+        ("sums", |n| format!("a = 1\nprint(a{})", " + a".repeat(n))),
+        ("calls", |n| format!("print(\"a\"{})", ".reverse".repeat(n))),
+        ("types", |n| format!("let x: Int{} = []", "[]".repeat(n))),
+        ("texts", |n| format!("print({}1{})", "\"#{".repeat(n), "}\"".repeat(n))),
+        ("nil", |n| format!("let a: Int? = nil\nprint({}1)", "a ?? ".repeat(n))),
+        ("blocks", |n| format!("{}print(1)\n{}", "arena\n".repeat(n), "end\n".repeat(n))),
+        ("ways", |n| format!("a = 1\nif a == 0\n  print(0)\n{}end", "elsif a == 1\n  print(1)\n".repeat(n))),
+        ("cases", |n| format!("a = 1\ncase a\n{}end", "when 1 then print(1)\n".repeat(n))),
+        ("errors", |n| format!("print({}1)", "1 rescue ".repeat(n))),
+    ];
+    let tmp = Temp::new("deep");
+    std::thread::scope(|s| {
+        for (name, written) in &kinds {
+            let file = tmp.file(&format!("{name}.zs"));
+            s.spawn(move || {
+                std::fs::write(&file, written(900)).unwrap();
+                let out = zeus(&["build", &file, "--emit-ir"]);
+                assert!(out.status.success(), "{name}: {:?} {:.300}", out.status, text(&out.stderr));
+                for n in [5100, 20_000] {
+                    std::fs::write(&file, written(n)).unwrap();
+                    for command in [&["check", &file, "--json"][..], &["fmt", &file, "--check"], &["check", &file]] {
+                        let out = zeus(command);
+                        assert_eq!(out.status.code(), Some(1), "{name}, {n}, {command:?}");
+                        let said = text(&out.stdout) + &text(&out.stderr);
+                        assert!(said.contains("there are more than 5000 levels here"), "{name}, {n}: {said:.300}");
+                        assert!(said.len() < 1000, "{name}, {n}: {} bytes", said.len());
+                    }
+                }
+            });
+        }
+    });
+}
+
 const SKIPPED: &str = "not run here";
 
 /// What the documentation shows is what the compiler does.

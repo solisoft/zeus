@@ -9,6 +9,8 @@ Not released yet. Nothing new: from this version on, a program [keeps its meanin
 **Repairs**
 
 - A recursion without end stopped a whole Soli server in production, when the call ran on the stack that Soli gives to a request. On Linux it is now an error, which the application can catch.
+- A program with thousands of levels, one inside another, stopped the compiler without an answer. It can have 5,000 of them, and has an [error](/docs/errors#e0101) past that.
+- An error on a very long line shows the part of the line around it, and only the first hundred errors are written.
 
 ## 0.8
 

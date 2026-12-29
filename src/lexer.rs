@@ -2,6 +2,7 @@
 //! before a line that starts with `.method`.
 
 use crate::diag::{Diag, Span};
+use crate::parser::{DEEPEST, too_deep};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Tok {
@@ -112,6 +113,13 @@ struct Lexer<'a> {
     /// The blocks inside brackets, where a new line counts again.
     outer: Vec<Outer>,
     mend: Option<Mend>,
+}
+
+/// Why a string has no end.
+#[derive(PartialEq)]
+enum Endless {
+    Open,
+    Deep,
 }
 
 /// What a block inside brackets goes back to.
@@ -388,11 +396,14 @@ impl<'a> Lexer<'a> {
                 }
                 b'#' if self.at(self.i + 1) == b'{' => {
                     let from = self.i + 2;
-                    let Some(to) = self.interpolation_end(from, short) else {
-                        self.fail(open)?;
-                        let rest = &self.src[from..self.end];
-                        self.i = from + rest.find('\n').unwrap_or(rest.len()) - 1;
-                        break;
+                    let to = match self.interpolation_end(from, short, DEEPEST) {
+                        Ok(to) => to,
+                        Err(why) => {
+                            self.fail(if why == Endless::Deep { too_deep(open.span) } else { open })?;
+                            let rest = &self.src[from..self.end];
+                            self.i = from + rest.find('\n').unwrap_or(rest.len()) - 1;
+                            break;
+                        }
                     };
                     if !lit.is_empty() {
                         parts.push(StrPart::Lit(utf8(&mut lit)));
@@ -418,37 +429,40 @@ impl<'a> Lexer<'a> {
         Ok(())
     }
 
-    /// The offset of the `}` that closes an interpolation, past nested strings.
-    fn interpolation_end(&self, from: usize, short: bool) -> Option<usize> {
+    /// The offset of the `}` that closes an interpolation, past nested strings,
+    /// which can have so many `levels`.
+    fn interpolation_end(&self, from: usize, short: bool, levels: usize) -> Result<usize, Endless> {
         let (mut j, mut depth) = (from, 0usize);
         while j < self.end {
             match self.at(j) {
-                b'}' if depth == 0 => return Some(j),
+                b'}' if depth == 0 => return Ok(j),
                 b'}' => depth -= 1,
                 b'{' => depth += 1,
-                b'\n' if short => return None,
-                b'"' => j = self.string_end(j + 1, short)?,
+                b'\n' if short => return Err(Endless::Open),
+                b'"' => j = self.string_end(j + 1, short, levels)?,
                 _ => {}
             }
             j += 1;
         }
-        None
+        Err(Endless::Open)
     }
 
     /// The offset of the quote that closes a string, which can have others in
     /// its `#{…}`.
-    fn string_end(&self, from: usize, short: bool) -> Option<usize> {
+    fn string_end(&self, from: usize, short: bool, levels: usize) -> Result<usize, Endless> {
         let mut j = from;
         while j < self.end {
             match self.at(j) {
-                b'"' => return Some(j),
+                b'"' => return Ok(j),
                 b'\\' => j += 1,
-                b'#' if self.at(j + 1) == b'{' => j = self.interpolation_end(j + 2, short)?,
+                b'#' if self.at(j + 1) == b'{' => {
+                    j = self.interpolation_end(j + 2, short, levels.checked_sub(1).ok_or(Endless::Deep)?)?;
+                }
                 _ => {}
             }
             j += 1;
         }
-        None
+        Err(Endless::Open)
     }
 }
 

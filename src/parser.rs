@@ -9,6 +9,15 @@ use crate::lexer::{StrPart, Tok, Token, indent};
 
 type Res<T> = Result<T, Diag>;
 
+/// How many levels a program can have, one inside another. What reads the tree
+/// calls itself for each of them, on the stack that `main` makes.
+pub const DEEPEST: usize = 5000;
+
+pub fn too_deep(at: Span) -> Diag {
+    let d = Diag::new("E0101", at, format!("there are more than {DEEPEST} levels here, one inside another"));
+    d.help("give a name to a part, or put it in a function")
+}
+
 pub fn parse(tokens: Vec<Token>) -> Res<Program> {
     Parser::new(tokens, None).program()
 }
@@ -17,6 +26,7 @@ pub fn parse(tokens: Vec<Token>) -> Res<Program> {
 pub fn mend(src: &str, tokens: Vec<Token>) -> (Program, Vec<Diag>) {
     let mut p = Parser::new(tokens, Some(src));
     let prog = p.program().unwrap_or_default();
+    p.diags.truncate(p.last);
     (prog, p.diags)
 }
 
@@ -30,11 +40,15 @@ struct Parser<'a> {
     diags: Vec<Diag>,
     /// The indentation of the statement that is read.
     margin: usize,
+    /// How many levels are around.
+    depth: usize,
+    /// The errors that count: nothing is read after a program is too deep.
+    last: usize,
 }
 
 impl<'a> Parser<'a> {
     fn new(t: Vec<Token>, mend: Option<&'a str>) -> Self {
-        Parser { t, i: 0, braces: 0, mend, diags: Vec::new(), margin: 0 }
+        Parser { t, i: 0, braces: 0, mend, diags: Vec::new(), margin: 0, depth: 0, last: usize::MAX }
     }
 
     fn program(&mut self) -> Res<Program> {
@@ -45,6 +59,26 @@ impl<'a> Parser<'a> {
             self.newlines();
         }
         Ok(prog)
+    }
+
+    /// Reads what is one level deeper.
+    fn inside<T>(&mut self, read: impl FnOnce(&mut Self) -> Res<T>) -> Res<T> {
+        self.room(1)?;
+        self.depth += 1;
+        let done = read(self);
+        self.depth -= 1;
+        done
+    }
+    /// Each operator of a chain, as in `a + b + c`, puts what is before it one
+    /// level deeper.
+    fn room(&mut self, levels: usize) -> Res<()> {
+        if self.depth + levels <= DEEPEST {
+            return Ok(());
+        }
+        let d = too_deep(self.span());
+        self.last = self.last.min(self.diags.len() + 1);
+        self.i = self.t.len() - 1;
+        Err(d)
     }
 
     /// What stands at the top of a file.
@@ -102,8 +136,8 @@ impl<'a> Parser<'a> {
         // The next line that is not deeper than this one.
         while self.peek() != &Tok::Eof {
             let first = self.t[self.i - 1].tok == Tok::Newline;
-            let at = indent(src, self.span().start).0;
-            if first && at <= margin {
+            let at = if first { indent(src, self.span().start).0 } else { usize::MAX };
+            if at <= margin {
                 match self.peek() {
                     // The rest of what could not be read.
                     Tok::Kw("else" | "elsif" | "catch" | "finally" | "when") if at == margin => {}
@@ -250,6 +284,9 @@ impl<'a> Parser<'a> {
     }
 
     fn ty(&mut self) -> Res<TypeExpr> {
+        self.inside(Self::any_type)
+    }
+    fn any_type(&mut self) -> Res<TypeExpr> {
         let (name, span) = self.ident("a type")?;
         let mut ty = if name == "Fn" && self.eat_op("(") {
             let mut params = Vec::new();
@@ -278,16 +315,18 @@ impl<'a> Parser<'a> {
         } else {
             TypeExpr::Name(name, span)
         };
-        loop {
+        for chain in 1.. {
+            self.room(chain)?;
             if self.eat_op("[") {
                 self.op("]")?;
                 ty = TypeExpr::Array(Box::new(ty), span.to(self.prev()));
             } else if self.eat_op("?") {
                 ty = TypeExpr::Opt(Box::new(ty), span.to(self.prev()));
             } else {
-                return Ok(ty);
+                break;
             }
         }
+        Ok(ty)
     }
 
     /// The `>` after types.
@@ -510,7 +549,7 @@ impl<'a> Parser<'a> {
     }
 
     fn stmt(&mut self) -> Res<Stmt> {
-        let s = self.open_stmt()?;
+        let s = self.inside(Self::open_stmt)?;
         self.end_of_stmt()?;
         Ok(s)
     }
@@ -649,7 +688,7 @@ impl<'a> Parser<'a> {
             return Err(d.help("write `if`, with the opposite condition"));
         }
         let els = if self.eat_kw("elsif") {
-            let kind = self.if_rest(false, here)?;
+            let kind = self.inside(|p| p.if_rest(false, here))?;
             return Ok(StmtKind::If { cond, then, els: vec![Stmt { kind, span: here.to(self.prev()) }] });
         } else if self.eat_kw("else") {
             self.end_of_stmt()?;
@@ -739,6 +778,9 @@ impl<'a> Parser<'a> {
     }
 
     fn pattern(&mut self) -> Res<Pat> {
+        self.inside(Self::any_pattern)
+    }
+    fn any_pattern(&mut self) -> Res<Pat> {
         let start = self.span();
         let dot = *self.after() == Tok::Op(".");
         let kind = match self.peek().clone() {
@@ -793,7 +835,8 @@ impl<'a> Parser<'a> {
             let here = self.span();
             self.i += 1;
             let mut cond = None;
-            loop {
+            for chain in 1.. {
+                self.room(chain)?;
                 let test = self.test(me.as_ref())?;
                 let span = test.span;
                 cond = Some(match cond {
@@ -806,6 +849,8 @@ impl<'a> Parser<'a> {
                 self.newlines();
             }
             let body = self.way(&["when", "else", "end"], start, self.peek() == &Tok::Ident("then".into()))?;
+            // Each one is in the `else` of the one before.
+            self.room(ways.len() + 1)?;
             ways.push((cond, body, here.to(self.prev())));
         }
         if ways.is_empty() {
@@ -879,11 +924,11 @@ impl<'a> Parser<'a> {
             Tok::Op("??=") => {
                 self.i += 1;
                 self.newlines();
+                let value = self.expr()?;
                 if !is_path(&target) {
-                    return Err(Diag::new("E0101", target.span, "`??=` is for a variable, or a field of one")
+                    return Err(Diag::new("E0207", target.span, "`??=` is for a variable, or a field of one")
                         .help("write the test with `if … == nil`"));
                 }
-                let value = self.expr()?;
                 let span = target.span;
                 let nil = Expr { kind: ExprKind::Nil, span };
                 let cond = ExprKind::Bin(BinOp::Eq, Box::new(target.clone()), Box::new(nil));
@@ -971,8 +1016,11 @@ impl<'a> Parser<'a> {
 
     fn expr(&mut self) -> Res<Expr> {
         let mut e = self.binary(0)?;
+        let mut chain = 0;
         // The loosest of all, as in Soli: `a ?? b == c` is `a ?? (b == c)`.
         while self.eat_op("??") {
+            chain += 1;
+            self.room(chain)?;
             self.newlines();
             let other = self.binary(0)?;
             let span = e.span.to(other.span);
@@ -980,7 +1028,7 @@ impl<'a> Parser<'a> {
         }
         if self.eat_kw("rescue") {
             self.newlines();
-            let other = self.expr()?;
+            let other = self.inside(Self::expr)?;
             let span = e.span.to(other.span);
             let [body, other] = [e, other].map(|e| vec![Stmt { span: e.span, kind: StmtKind::Expr(e) }]);
             let kind = StmtKind::Try { body, catch: Some((None, other)), finally: None };
@@ -991,6 +1039,7 @@ impl<'a> Parser<'a> {
 
     fn binary(&mut self, min: u8) -> Res<Expr> {
         let mut left = self.unary()?;
+        let mut chain = 0;
         loop {
             let (prec, op) = match self.peek() {
                 Tok::Op("||") | Tok::Kw("or") => (1, None),
@@ -1016,6 +1065,8 @@ impl<'a> Parser<'a> {
             if prec <= min {
                 return Ok(left);
             }
+            chain += 1;
+            self.room(chain)?;
             self.i += 1;
             if op == Some(BinOp::Mul) && matches!(self.peek(), Tok::Op("*")) {
                 let at = self.t[self.i - 1].span.to(self.span());
@@ -1036,6 +1087,9 @@ impl<'a> Parser<'a> {
     }
 
     fn unary(&mut self) -> Res<Expr> {
+        self.inside(Self::operand)
+    }
+    fn operand(&mut self) -> Res<Expr> {
         let start = self.span();
         if self.eat_op("-") {
             let e = self.unary()?;
@@ -1058,7 +1112,8 @@ impl<'a> Parser<'a> {
 
     fn postfix(&mut self) -> Res<Expr> {
         let mut e = self.primary()?;
-        loop {
+        for chain in 1.. {
+            self.room(chain)?;
             if self.eat_op(".") {
                 let (name, name_span) = self.ident("a field or method name")?;
                 e = self.member(e, name, name_span)?;
@@ -1068,9 +1123,10 @@ impl<'a> Parser<'a> {
                 let span = e.span.to(self.prev());
                 e = Expr { kind: ExprKind::Index(Box::new(e), Box::new(idx)), span };
             } else {
-                return Ok(e);
+                break;
             }
         }
+        Ok(e)
     }
 
     /// The rest of `recv.name`, or of `@name`.
@@ -1114,7 +1170,7 @@ impl<'a> Parser<'a> {
             Tok::Kw("nil") => ExprKind::Nil,
             Tok::Str(parts) => {
                 self.i += 1;
-                return Ok(Expr { kind: string(parts, start)?, span: start });
+                return Ok(Expr { kind: string(parts, start, self.depth)?, span: start });
             }
             Tok::Kw("self") => ExprKind::Name("self".into()),
             Tok::Kw("if" | "unless" | "match" | "case" | "try") => {
@@ -1215,7 +1271,7 @@ fn negated(cond: Expr, negate: bool) -> Expr {
     if negate { Expr { kind: ExprKind::Not(Box::new(cond)), span } } else { cond }
 }
 
-fn string(parts: Vec<StrPart>, span: Span) -> Res<ExprKind> {
+fn string(parts: Vec<StrPart>, span: Span, depth: usize) -> Res<ExprKind> {
     if let [StrPart::Lit(s)] = parts.as_slice() {
         return Ok(ExprKind::Str(s.clone()));
     }
@@ -1224,7 +1280,7 @@ fn string(parts: Vec<StrPart>, span: Span) -> Res<ExprKind> {
         out.push(match part {
             StrPart::Lit(s) => Expr { kind: ExprKind::Str(s), span },
             StrPart::Code(tokens) => {
-                let mut p = Parser::new(tokens, None);
+                let mut p = Parser { depth, ..Parser::new(tokens, None) };
                 let e = p.expr()?;
                 p.newlines();
                 if p.peek() != &Tok::Eof {

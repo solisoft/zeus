@@ -25,7 +25,7 @@ ZEUS = os.environ.get("ZEUS", str(ROOT / "target/release/zeus"))
 PAGE = ROOT / "www/content/specification.md"
 SYNTAX = {"E0101", "E0102", "E0103"}
 # These have the code of a mistake in the syntax, and are not one of the grammar.
-MEANING = re.compile("only `Struct.new` and `with` take named|takes a name, and what it holds|takes no argument|stands at the top")
+MEANING = re.compile("only `Struct.new` and `with` take named|takes a name, and what it holds|takes no argument|stands at the top|a text or a variable")
 
 # ---- the words of a program --------------------------------------------------
 

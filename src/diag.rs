@@ -51,12 +51,36 @@ impl Diag {
     }
 }
 
-pub fn render(src: &Sources, d: &Diag) -> String {
+/// What is shown of a line that is too long to be read, around the column `col`,
+/// and where this column is then.
+fn part_of(line: &str, col: usize) -> (std::borrow::Cow<'_, str>, usize) {
+    const WIDTH: usize = 160;
+    if line.len() <= WIDTH || line.chars().count() <= WIDTH {
+        return (line.into(), col);
+    }
+    let from = col.saturating_sub(WIDTH / 2);
+    let part: String = line.chars().skip(from).take(WIDTH).collect();
+    let (before, after) = (from > 0, line.chars().nth(from + WIDTH).is_some());
+    let (left, right) = (if before { "…" } else { "" }, if after { "…" } else { "" });
+    (format!("{left}{part}{right}").into(), col - from + before as usize)
+}
+
+/// All the errors of a program, or the first ones when nobody would read them.
+pub fn render_all(src: &Sources, diags: &[Diag]) -> String {
+    const SHOWN: usize = 100;
+    let mut out: Vec<String> = diags.iter().take(SHOWN).map(|d| render(src, d)).collect();
+    if diags.len() > SHOWN {
+        out.push(format!("… and {} more\n", diags.len() - SHOWN));
+    }
+    out.join("\n")
+}
+
+fn render(src: &Sources, d: &Diag) -> String {
     let (file, line, col) = src.at(d.span.start);
-    let text = src.line(file.line + line);
+    let (text, at) = part_of(src.line(file.line + line), col);
     let gutter = line.to_string();
     let pad = " ".repeat(gutter.len());
-    let room = text.chars().count().saturating_sub(col - 1).max(1);
+    let room = text.chars().count().saturating_sub(at - 1).max(1);
     let end = d.span.end.min(src.text.len()).max(d.span.start);
     let width = src.text[d.span.start.min(end)..end].chars().count().clamp(1, room);
     let mut out = format!(
@@ -64,7 +88,7 @@ pub fn render(src: &Sources, d: &Diag) -> String {
         d.code,
         d.message,
         file.path,
-        " ".repeat(col - 1),
+        " ".repeat(at - 1),
         "^".repeat(width),
     );
     if let Some(h) = &d.help {

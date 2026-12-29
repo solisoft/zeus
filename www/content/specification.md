@@ -159,7 +159,9 @@ What the rules do not say:
 - When a statement starts with `if`, `unless`, `case`, `match` or `try`, it ends with its `end`. To go on, as in `(match n … end) + 1`, write parentheses.
 - `<` after a name that starts with a capital opens types if they close right before a `.`. If not, it compares.
 - `>>` closes two lists of types at once.
+- The key of a hash is not a name alone before a `:`, since it could be read as a text. Write `{"a": 1}`, or `{a => 1}`.
 - A `test` and a `describe` are calls with a text and a block, at the top of a file or in a `describe`.
+- A program can have 5,000 levels, one inside another. In `a + b + c`, `x.f.g` or a list of `elsif`, each one more counts for a level.
 
 ## Files and names
 

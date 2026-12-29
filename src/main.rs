@@ -75,9 +75,7 @@ fn front(file: &str, edited: &Edited, tested: bool) -> Result<(Sources, Result<i
 }
 
 fn report(src: &Sources, diags: &[Diag]) {
-    for d in diags {
-        eprintln!("{}", diag::render(src, d));
-    }
+    eprintln!("{}", diag::render_all(src, diags));
     let n = diags.len();
     eprintln!("{n} error{}", if n == 1 { "" } else { "s" });
 }
@@ -303,9 +301,32 @@ fn run() -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// The C library of Linux gives each thread a heap of its own, which grows by
+/// small steps: a check would take a fifth more time.
+fn one_heap() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        unsafe extern "C" {
+            safe fn mallopt(what: i32, value: i32) -> i32;
+        }
+        const M_ARENA_MAX: i32 = -8;
+        mallopt(M_ARENA_MAX, 1);
+    }
+}
+
+/// Room for a program as deep as `parser::DEEPEST` allows.
+const STACK: usize = 256 << 20;
+
 fn main() -> ExitCode {
-    run().unwrap_or_else(|e| {
-        eprintln!("zeus: {e}");
-        ExitCode::FAILURE
-    })
+    let work = || {
+        run().unwrap_or_else(|e| {
+            eprintln!("zeus: {e}");
+            ExitCode::FAILURE
+        })
+    };
+    one_heap();
+    match std::thread::Builder::new().stack_size(STACK).spawn(work) {
+        Ok(t) => t.join().unwrap_or(ExitCode::from(101)),
+        Err(_) => work(),
+    }
 }

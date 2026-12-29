@@ -56,14 +56,6 @@ struct Server {
 }
 
 pub fn serve() {
-    // A program can be deep, and a server has to survive it.
-    let run = std::thread::Builder::new().stack_size(256 << 20).spawn(run);
-    if let Ok(t) = run {
-        let _ = t.join();
-    }
-}
-
-fn run() {
     let (send, messages) = mpsc::channel();
     std::thread::spawn(move || {
         let mut input = std::io::stdin().lock();
