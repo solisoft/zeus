@@ -19,6 +19,10 @@ Not released yet.
 - `zeus build file.zs --wasm` makes a module for the browser and for Node, with the JavaScript that loads it. A failure is an exception with its line. [Calling Zeus from JavaScript](/docs/browser) shows how, with the time of six programs in Zeus and in JavaScript.
 - [Three demos](/docs/demos) of it: a neural network that learns a picture in front of you, grains of marble, and water.
 
+**From Soli**
+
+- `Floats.new(n)` in Soli makes an array of numbers that a function in Zeus reads and writes without a copy: 1.3 ms instead of 13 to change five million of them. [Floats](/docs/soli#floats) shows it. It is not in a released version of Soli yet.
+
 **Speed**
 
 - Turning a `Float` into text takes 0.05 microseconds instead of 3.6, for a number with all its digits.

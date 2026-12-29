@@ -34,7 +34,8 @@ Loading a library runs native code with the rights of the application. Never bui
 | `Bool` | a boolean | a boolean |
 | `Byte` | an integer from 0 to 255 | an integer |
 | `String` | a string | a string |
-| `Int[]`, `Float[]`, `Float32[]`, `Bool[]` | an array | an array |
+| `Int[]`, `Bool[]` | an array | an array |
+| `Float[]`, `Float32[]` | an array, or a [`Floats`](#floats) | an array |
 | `Byte[]` | an array, or a string or `Bytes` that the function only reads | `Bytes` |
 
 An array that a function returns is a new one, even when it returns one of its arguments. Structs, hashes, arrays of arrays and values that may be `nil` do not cross.
@@ -47,11 +48,23 @@ A Soli array holds values of any type, and a Zeus array is a flat block of memor
 
 Copying five million values in and out takes about 12 ms, and a call by itself 100 ns. So keep scratch arrays inside the function, and make one call over an array instead of one for each element.
 
+### Floats
+
+A `Floats` of Soli is a flat block of memory too. A function that takes a `Float[]` reads and writes it in place, so it is the type for numbers that stay between calls, such as samples or the weights of a model:
+
+```soli
+samples = Floats.new(5_000_000)      # as many zeros
+Signal.filter(samples, 0.5)          # def filter(xs: Float[], by: Float)
+print(samples[0], samples.length)
+```
+
+To change five million numbers, a call takes 1.3 ms with a `Floats` and 13 ms with an array. [The page of Soli](https://soli.solisoft.net/docs/language/zeus#floats) lists its methods.
+
 To pass a lot of binary data, use a string or `Bytes`: neither is converted element by element. [Performance](/docs/performance#against-soli) compares both languages.
 
 ## When the function fails
 
-An index out of bounds, a division by zero, an overflow or a `panic` becomes an error that Soli can catch. The arrays keep the values they had before the call.
+An index out of bounds, a division by zero, an overflow or a `panic` becomes an error that Soli can catch. The arrays keep the values they had before the call. A `Floats` keeps what the function wrote before it failed.
 
 ```soli
 try
