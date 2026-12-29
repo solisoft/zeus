@@ -54,7 +54,7 @@ Put the two files side by side, in `public/js` for a Soli application, and impor
 
 A version in the address goes on to the other file: `import("/js/stats.js?v=2")` loads `stats.wasm?v=2`, so a cache cannot give a new one with an old one. A page that sends a `Content-Security-Policy` needs `'wasm-unsafe-eval'` in its `script-src`.
 
-A file of 50 lines builds in 0.16 s, and one of 10,000 lines in 4. clang does all the work, so there is no other tool to install. On macOS the clang of Xcode cannot do it: `brew install llvm`, and put its folder first in the `PATH`.
+A file of 50 lines builds in 0.16 s, and one of 10,000 lines in 2. clang does all the work, so there is no other tool to install. On macOS the clang of Xcode cannot do it: `brew install llvm`, and put its folder first in the `PATH`.
 
 ## What crosses
 
@@ -158,11 +158,11 @@ Milliseconds, best of 5 runs, in Node 26. `bench/web.sh` repeats them.
 
 | Program | WebAssembly | with `--wrap` | JavaScript | Compiled for the processor |
 |---|---|---|---|---|
-| `fib`, calls | 155 | | 742 | 202 |
-| `sieve`, a large array of booleans | 251 | 252 | 315 | 255 |
-| `nbody`, floats in structs | 284 | 283 | 380 | 282 |
-| `words`, small texts | 280 | 259 | 677 | 194 |
-| `dot`, sums of whole numbers | 530 | 126 | 1,350 | 143 |
-| `blur`, an image of 1920 by 1080 | 49 | 45 | 75 | 52 |
+| `fib`, calls | 155 | | 760 | 199 |
+| `sieve`, a large array of booleans | 257 | 253 | 313 | 243 |
+| `nbody`, floats in structs | 290 | 282 | 385 | 280 |
+| `words`, small texts | 280 | 264 | 693 | 194 |
+| `dot`, sums of whole numbers | 489 | 126 | 1,350 | 142 |
+| `blur`, an image of 1920 by 1080 | 50 | 45 | 74 | 33 |
 
 WebAssembly has no instruction that says that a sum overflowed, so the check costs more there than on a processor: that is what `dot` shows. The compiler removes the check where the bounds of a loop show that the number fits. `--wrap` leaves the checks out, for a function that you have tested without it.

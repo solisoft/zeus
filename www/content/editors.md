@@ -41,14 +41,16 @@ Any editor that has the Language Server Protocol can start `zeus lsp`, which tal
 
 ## How fast it is
 
-Each change is checked again from the start, and nothing is kept that could be out of date. This is the time between a change and the answer, on a library of 10,000 lines generated for this test, with a Ryzen 7 255:
+Each change is checked again from the start, and nothing is kept that could be out of date. This is the time between a change and the answer, on a library of 10,000 lines written for this test, with a Ryzen 7 255:
 
 | Question | Time |
 |---|---:|
-| Errors | 21 ms |
-| What is this name | 22 ms |
-| What can come next | 44 ms |
+| Errors | 23 ms |
+| What is this name | 23 ms |
+| What can come next | 48 ms |
 | Everywhere it is used | 44 ms |
-| Another name | 70 ms |
+| Another name | 69 ms |
+
+`python3 bench/library.py` repeats it.
 
 On a file of 250 lines, these answers take 1 to 3 ms.

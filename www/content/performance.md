@@ -4,11 +4,11 @@ These programs exist in C and in Zeus, in the `bench` folder. The table gives th
 
 | Program | C | Zeus | against C | Zeus with `--wrap` | against C |
 |---|---:|---:|---:|---:|---:|
-| `nbody`, floats in structs | 292 ms | 282 ms | 0.97 | 282 ms | 0.97 |
-| `words`, text with one arena per round | 198 ms | 194 ms | 0.98 | 191 ms | 0.96 |
-| `sieve`, an array of 50 million | 271 ms | 255 ms | 0.94 | 251 ms | 0.93 |
-| `dot`, integers in a vector loop | 122 ms | 143 ms | 1.17 | 125 ms | 1.02 |
-| `fib`, integers and recursion | 223 ms | 192 ms | 0.86 | 204 ms | 0.91 |
+| `nbody`, floats in structs | 292 ms | 280 ms | 0.96 | 281 ms | 0.96 |
+| `words`, text with one arena per round | 201 ms | 194 ms | 0.97 | 190 ms | 0.95 |
+| `sieve`, an array of 50 million | 264 ms | 243 ms | 0.92 | 242 ms | 0.92 |
+| `dot`, integers in a vector loop | 123 ms | 142 ms | 1.15 | 124 ms | 1.01 |
+| `fib`, integers and recursion | 221 ms | 199 ms | 0.90 | 203 ms | 0.92 |
 
 ```bash
 cd bench && ./run.sh 10
@@ -18,26 +18,26 @@ cd bench && ./run.sh 10
 
 Array bounds are always checked, and it barely shows: a simple loop checks them [once before it starts](/docs/internals#how-an-index-is-checked), and the processor predicts the others.
 
-The overflow check shows in `dot`, where it stops the compiler from adding several integers at once. `fib` is nothing but calls and additions, and C with the same check takes 341 ms. Zeus gains that back by copying a small recursive function into itself, which saves most of the calls.
+The overflow check shows in `dot`, where it stops the compiler from adding several integers at once. `fib` is nothing but calls and additions, and C with the same check takes 339 ms. Zeus gains that back by copying a small recursive function into itself, which saves most of the calls.
 
 Keep the check while you develop. Use `--wrap` for a kernel where you know the values stay small, or where wrapping is what you want, as in a hash function. `Float` code never pays for it.
 
 ## Against Soli
 
-Soli 3.11.4 compiles a typed function over numbers and arrays of numbers to machine code by itself. It does not when the function builds an array, or works on text. The times are in milliseconds, best of 3, and "called from Soli" includes copying the arrays.
+Soli 3.11.6 compiles a typed function over numbers and arrays of numbers to machine code by itself. It does not when the function builds an array, or works on text. The times are in milliseconds, best of 3, and "called from Soli" includes copying the arrays.
 
 | Work | Soli | Zeus, called from Soli |
 |---|---:|---:|
-| Sieve of 5 million that builds its own array | 1127 | 10 |
-| The same loop over an array Soli gives it | 117 | 24 |
-| Counting the words of 2.6 MB of text, byte by byte | 236 | 1.3 |
-| `fib(38)`, whole programs | 139 | 75 |
+| Sieve of 5 million that builds its own array | 1,205 | 9 |
+| The same loop over an array Soli gives it | 132 | 20 |
+| Counting the words of 2.6 MB of text, byte by byte | 256 | 1.4 |
+| `fib(38)`, whole programs | 142 | 75 |
 
 ```bash
 SOLI=path/to/soli bench/soli/run.sh
 ```
 
-A call costs about 100 ns, plus the copies. So move a whole loop to Zeus and not its body, and keep scratch arrays inside. Expect less from a function that only computes on integers, because Soli compiles it too.
+A call costs about 110 ns, plus the copies. So move a whole loop to Zeus and not its body, and keep scratch arrays inside. Expect less from a function that only computes on integers, because Soli compiles it too.
 
 ## On several cores
 
@@ -48,15 +48,15 @@ The Mandelbrot set, 1200 by 800, with [`parallel for`](/docs/language#several-co
 | `for` | 193 ms | 1 |
 | 1 | 193 ms | 1 |
 | 2 | 97 ms | 2.0 |
-| 4 | 49 ms | 3.9 |
-| 8 | 25 ms | 7.8 |
-| 16 | 16 ms | 11.9 |
+| 4 | 50 ms | 3.9 |
+| 8 | 25 ms | 7.7 |
+| 16 | 16 ms | 12.4 |
 
 ```bash
 zeus build bench/cores.zs -o cores && ZEUS_THREADS=8 ./cores
 ```
 
-Loops that only move numbers gain less, because the cores share the memory: five million square roots take 4.7 ms on one core, and 2.5 on 8.
+Loops that only move numbers gain less, because the cores share the memory: to double five million numbers takes 3.2 ms on one core and 2.2 on 8, when their square roots take 9.8 and 2.4.
 
 ## A language model
 
@@ -68,27 +68,31 @@ The best of 15 runs. "Again" is the same build once more, and the last column is
 
 | Program | Lines | `zeus check`, ms | `zeus build`, ms | Again, ms | C, ms |
 |---|---:|---:|---:|---:|---:|
-| `fib` | 7 | 1.1 | 61 | 1.4 | 60 |
-| `sieve` | 19 | 1.2 | 63 | 1.4 | 62 |
-| `dot` | 22 | 1.2 | 70 | 1.6 | 66 |
-| `words` | 34 | 1.2 | 65 | 1.6 | 67 |
-| `nbody` | 87 | 1.3 | 77 | 2.4 | 75 |
+| `fib` | 7 | 1.2 | 63 | 1.6 | 59 |
+| `sieve` | 19 | 1.1 | 63 | 1.7 | 65 |
+| `dot` | 22 | 1.3 | 73 | 1.5 | 66 |
+| `words` | 34 | 1.2 | 69 | 1.8 | 70 |
+| `nbody` | 87 | 1.4 | 82 | 2.2 | 81 |
 
-Zeus itself takes about a millisecond, to find the types and the lifetimes. The rest is clang and the linker. What they make is kept in `~/.cache/zeus`, so `zeus run` starts a program that did not change at once. The runtime, which is C, is compiled for the first program on a machine, which takes about 250 ms.
+Zeus itself takes about a millisecond, to find the types and the lifetimes. The rest is clang and the linker. What they make is kept in `~/.cache/zeus`, so `zeus run` starts a program that did not change at once. The runtime, which is C, is compiled for the first program on a machine, which takes nearly a second.
 
 ```bash
 cd bench && ./compile.sh
 ```
 
-A program of more than about 500 lines is cut into parts, and only the parts that change are compiled again. This is for a library of 10,000 lines and 834 functions, generated for this test, with 16, 4 and 2 threads:
+A program of more than about 500 lines is cut into parts, and only the parts that change are compiled again. This is for a library of 10,000 lines and 400 functions, written for this test, on the 8 cores and on fewer:
 
-| What changed | 16 threads, ms | 4 threads, ms | 2 threads, ms |
+| What changed | 8 cores, ms | 4 cores, ms | 2 cores, ms |
 |---|---:|---:|---:|
-| All: the first build | 930 | 1,900 | 3,360 |
-| One function | 360 | 370 | 380 |
-| A new function in the middle | 310 | 310 | 320 |
-| A comment at the top | 110 | 120 | 120 |
-| Nothing | 54 | 52 | 53 |
+| All: the first build | 659 | 1,269 | 2,357 |
+| One function | 190 | 198 | 192 |
+| A new function in the middle | 196 | 196 | 198 |
+| A comment at the top | 66 | 66 | 72 |
+| Nothing | 66 | 66 | 63 |
+
+```bash
+python3 bench/library.py
+```
 
 With `-g`, every part has the numbers of its lines, so a new line at the top compiles them all again.
 
@@ -100,6 +104,6 @@ With `-g`, every part has the numbers of its lines, so a new line at the top com
 - Open an `arena` in a loop that allocates, so the same memory is used again.
 - Give an array its size with `Array.new(n, value)` when you know it, instead of pushing.
 - Use [blocks](/docs/language#blocks) freely: `map`, `reduce` or your own function with a block run as fast as the loop written by hand. Each `map` or `filter` of a chain makes an array, so one loop is faster than a long chain.
-- Sort with `sort` and `sort_by`: a million integers take 19 ms, and a million short texts 95 ms.
+- Sort with `sort` and `sort_by`: a million integers take 19 ms, and a million short texts 47 ms.
 - Put `parallel for` on the outer loop, with a function that computes one element. A parallel loop inside another one stays on one core.
 - Try `--native` on the machine that will run the program.

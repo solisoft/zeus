@@ -52,7 +52,7 @@ A list is copied, so it is accepted only where the function does not write.
 
 An array that a function returns is copied too. `numpy.frombuffer(result)` makes a NumPy array of it without another copy.
 
-A call by itself takes about 3 µs. Make one call over an array instead of one for each element.
+A call by itself takes about 2 µs. Make one call over an array instead of one for each element.
 
 ## When the function fails
 
@@ -83,10 +83,10 @@ Python's `difflib` compares two sequences in pure Python, and its time grows wit
 
 | Text, compared word by word | `difflib` | Zeus, called from Python |
 |---|---|---|
-| 300 words | 20 ms | 1 ms |
-| 1,500 words | 499 ms | 16 ms |
-| 3,000 words | 2,436 ms | 74 ms |
+| 300 words | 22 ms | 0.5 ms |
+| 1,500 words | 421 ms | 10 ms |
+| 3,000 words | 2,601 ms | 49 ms |
 
-A tenth of the words differ, spaces are compared too, and the times for Zeus include numbering the words in Python.
+The texts use 400 different words and a tenth of them differ, spaces are compared too, and the times for Zeus include numbering the words in Python.
 
 It pays for loops like this one, which Python runs itself. NumPy is already compiled: do not expect the same from what it does in one call.

@@ -1103,7 +1103,7 @@ A row can have rows itself, as in `xs[(i * rows + j) * columns + k]`, with `j` i
 
 For [vectors](#vectors), the index is `i * n + j * 8`, where `j` is one of `0...n / 8`. A second loop on `n / 8 * 8...n` does the elements that are left. To compute several vectors in a turn, take steps of 64: `i * n + j * 64 + 8`, with `j` in `0...n / 64`.
 
-Two matrices of 512 by 512 take 2.2 ms on 8 cores, and 8.9 without `parallel`.
+Two matrices of 512 by 512 take 1.9 ms on 8 cores, and 9.2 without `parallel`.
 
 ### Totals
 

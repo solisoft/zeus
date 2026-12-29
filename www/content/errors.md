@@ -2,7 +2,7 @@
 
 Errors come in two kinds: the ones the compiler reports, which have a code, and the ones that stop a running program.
 
-After a syntax error the compiler stops, because what follows would be noise. It reports all the other errors at once, in every file of the program.
+The compiler reports all the errors of a program at once, in every file. Those of syntax come alone: once they are corrected, it looks for the others.
 
 ## Syntax
 

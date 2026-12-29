@@ -48,7 +48,7 @@ An argument of the wrong type is an error that names it, such as `` Stats.summar
 
 A Soli array holds values of any type, and a Zeus array is a flat block of memory. So each call copies the arrays in, and copies back the ones the function may change. The compiler knows which: they are the ones with `"writes": true` in [the manifest](/docs/c#the-manifest).
 
-Copying five million values in and out takes about 12 ms, and a call by itself 100 ns. So keep scratch arrays inside the function, and make one call over an array instead of one for each element.
+Copying five million values in and out takes about 13 ms, and a call by itself 110 ns. So keep scratch arrays inside the function, and make one call over an array instead of one for each element.
 
 ### Floats
 
@@ -60,7 +60,7 @@ Signal.filter(samples, 0.5)          # def filter(xs: Float[], by: Float)
 print(samples[0], samples.length)
 ```
 
-To change five million numbers, a call takes 1.3 ms with a `Floats` and 13 ms with an array. [The page of Soli](https://soli.solisoft.net/docs/language/zeus#floats) lists its methods.
+To change five million numbers, a call takes 1.4 ms with a `Floats` and 13 ms with an array. [The page of Soli](https://soli.solisoft.net/docs/language/zeus#floats) lists its methods.
 
 To pass a lot of binary data, use a string or `Bytes`: neither is converted element by element. [Performance](/docs/performance#against-soli) compares both languages.
 
