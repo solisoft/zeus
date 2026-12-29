@@ -75,10 +75,11 @@ impl<'a> Checker<'a> {
 
     // ---- calls --------------------------------------------------------------
 
-    pub fn call_function(&mut self, f: usize, name: &str, args: &[Expr], span: Span) -> TExpr {
+    /// `me` is the value that a method runs on.
+    pub fn call_function(&mut self, f: usize, name: &str, args: &[&Expr], me: Option<TExpr>, span: Span) -> TExpr {
         let decl = self.fns.get(f).filter(|f| !f.generics.is_empty());
         let mut types: Types = decl.map_or(Vec::new(), |f| f.generics.iter().map(|(n, _)| (n.clone(), None)).collect());
-        let (params, mut ret) = (self.sigs[f].params.clone(), self.sigs[f].ret.clone());
+        let (params, mut ret) = (self.sigs[f].params.clone(), self.sigs[f].packed.clone());
         if decl.is_none() {
             self.calls.push(f);
         }
@@ -102,7 +103,7 @@ impl<'a> Checker<'a> {
         }
         // The result is new, or was reached through an argument. So is what the
         // function gives to a block, and what the block gives back may be old.
-        let mut reg = out.iter().fold(self.fresh(), |r, a| r.join(a.reg));
+        let mut reg = out.iter().chain(&me).fold(self.fresh(), |r, a| r.join(a.reg));
         let mut takes_reg = reg;
         if params.iter().any(|(_, t)| matches!(t, Ty::Fn(_, gives) if **gives == Ty::Error || self.holds_refs(gives))) {
             takes_reg.lo = 0;
@@ -121,7 +122,7 @@ impl<'a> Checker<'a> {
         let mut f = f;
         if let Some(d) = decl {
             (f, ret) = match self.version(f, d, &types, span) {
-                Some(v) => (v, self.sigs[v].ret.clone()),
+                Some(v) => (v, self.sigs[v].packed.clone()),
                 None => {
                     self.calls.push(f);
                     let ty = d.ret.as_ref().map(|t| self.written(&types, |c| c.ty(t)));
@@ -130,6 +131,7 @@ impl<'a> Checker<'a> {
             };
             self.calls.push(f);
         }
+        out.extend(me);
         self.mk(TKind::Call(f, out), ret, reg, span)
     }
 
@@ -214,14 +216,21 @@ impl<'a> Checker<'a> {
         let names: Vec<String> = types.iter().map(|t| self.name(t)).collect();
         let known = decl.generics.iter().map(|(n, _)| n.clone()).zip(types.iter().cloned().map(Some)).collect();
         let (params, ret) = self.written(&known, |c| c.shape(decl));
+        let of = &self.sigs[f];
+        let (owner, changes) = (of.owner.clone(), of.changes.clone());
+        // No call can write this name.
+        let name = format!("{}<{}>", of.name, names.join(", "));
+        let packed = self.packed(owner.as_ref(), &changes, &name, &ret, decl.name_span);
         let sig = Sig {
-            // No call can write this name.
-            name: format!("{}<{}>", decl.name, names.join(", ")),
+            name,
             private: self.sigs[f].private,
             params,
             ret,
             name_span: decl.name_span,
             generic: false,
+            owner,
+            changes,
+            packed,
         };
         self.sigs.push(sig);
         self.versions.push(Version { of: f, types, call, from: self.current });
@@ -249,8 +258,6 @@ impl<'a> Checker<'a> {
             if let (Some(d), false) = (errors.into_iter().min_by_key(|d| d.span.start), broken[of]) {
                 self.does_not_work(i, d);
             }
-            f.name = self.sigs[first + i].name.clone();
-            f.symbol = f.symbol.replacen(&decl.name, &f.name, 1);
             f.made_from = Some(of);
             fns.push(f);
             i += 1;

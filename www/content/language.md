@@ -183,6 +183,54 @@ A struct is a value: assigning it or passing it copies its fields. An array of s
 
 A struct cannot contain itself. Keep an index into an array instead.
 
+## Methods
+
+A `def` inside a struct is a method. `@x` is the field `x` of the value it runs on, and `self` is the whole value.
+
+```zeus run
+struct Particle
+  x: Float
+  speed: Float
+
+  def energy -> Float
+    @speed * @speed / 2.0
+  end
+
+  def advance(dt: Float)
+    @x += @speed * dt
+  end
+
+  def bounce(wall: Float) -> Bool
+    return false if @x < wall
+
+    @speed = 0.0 - @speed
+    true
+  end
+end
+
+p = Particle.new(x: 0.0, speed: 3.0)
+p.advance(2.0)
+print(p.x, p.energy, p.bounce(5.0), p.speed)
+
+all = [p, p]
+all[1].advance(1.0)
+print(all[0].x, all[1].x)
+```
+
+```output
+6 4.5 true -3
+6 3
+```
+
+- A method that assigns `@x` changes the value it is called on: a variable, a field of one, or an element of an array or of a hash. The compiler refuses it on a value that nothing keeps, such as `Particle.new(0.0, 1.0).advance(1.0)`, and on the variable of a `for` loop, which is a copy.
+- Inside a method, `@other(…)` calls another one of the same struct.
+- A method without arguments is called without parentheses, as in Soli.
+- A method whose name starts with `_` is private to its file.
+- A method can take a [block](#blocks), or have [types that a call decides](#functions-for-any-type).
+- `self` cannot be replaced: assign its fields.
+
+There is no inheritance and there are no hidden calls: `p.advance(2.0)` is a call to one function, which the compiler knows, and costs what the same lines written in the loop would. A method works on a copy of the fields, and those it changes are written back when it ends.
+
 ## Arrays
 
 ```zeus run
@@ -564,7 +612,7 @@ A program that uses only what the two languages share prints the same thing in b
 - A condition must be a `Bool`. There is no truthiness: write `x != nil`, not `if x`.
 - A value that may be `nil` has a type that says so, and the compiler asks for a test. In Soli, using `nil` stops the program.
 - A variable keeps its type, and one made in a block ends with it.
-- The fields of a struct can be assigned.
+- The fields of a struct can be assigned, and a struct can have methods. In Soli, only classes have them.
 - `Array.new(n, value)`, `swap`, `push_copy` and `parallel for` exist only in Zeus.
 - `h[k]` is an error when the key is missing. `h.get(k)` gives `nil`, as in Soli. `delete` gives no value.
 - A file uses only the names of the files it imports. In Soli every imported name is visible everywhere.
@@ -578,4 +626,4 @@ A program that uses only what the two languages share prints the same thing in b
 
 ## Not in the language yet
 
-Methods in structs, `enum` and `match`, structs for any type, threads that live longer than a loop, explicit vectors, GPU code. There are no classes: a struct holds data, and functions work on it. The compiler runs on Linux and macOS, not on Windows.
+`enum` and `match`, structs for any type, threads that live longer than a loop, explicit vectors, GPU code. There are no classes: a struct has [methods](#methods), but no parent. The compiler runs on Linux and macOS, not on Windows.

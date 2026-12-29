@@ -30,7 +30,7 @@ pub struct Token {
 
 const KEYWORDS: &[&str] = &[
     "def", "end", "return", "if", "elsif", "else", "unless", "while", "for", "in", "break", "next", "let", "const",
-    "struct", "arena", "import", "export", "extern", "true", "false", "nil", "and", "or", "not", "do",
+    "struct", "arena", "import", "export", "extern", "true", "false", "nil", "and", "or", "not", "do", "self",
 ];
 
 // Longest first, so that `...` is not read as `..` and `.`.
@@ -94,7 +94,9 @@ impl Lexer<'_> {
                 }
                 b'0'..=b'9' => self.number()?,
                 b'"' => self.string()?,
-                c if c == b'_' || c.is_ascii_alphabetic() => {
+                // `@x` is a field of the value that a method runs on.
+                c if name_start(c) || c == b'@' && name_start(self.at(self.i + 1)) => {
+                    self.i += (c == b'@') as usize;
                     while self.at(self.i) == b'_' || self.at(self.i).is_ascii_alphanumeric() {
                         self.i += 1;
                     }
@@ -308,6 +310,10 @@ impl Lexer<'_> {
         }
         None
     }
+}
+
+fn name_start(c: u8) -> bool {
+    c == b'_' || c.is_ascii_alphabetic()
 }
 
 fn utf8(bytes: &mut Vec<u8>) -> String {

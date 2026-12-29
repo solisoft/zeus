@@ -2,6 +2,23 @@
 
 What each version brings, the newest first.
 
+## 0.4, in progress
+
+Not released yet.
+
+**Language**
+
+- Methods in structs: `def area -> Float` inside a `struct`, with `@x` for a field and `p.area` to call it. A method that assigns `@x` changes the value in place. [Methods](/docs/language#methods) has the rules.
+
+**Tools**
+
+- `zeus context file.zs Circle.area` works on a method, and tells which fields it changes.
+- `zeus fmt` keeps `-x` in one piece at the start of a line.
+
+**To know when you upgrade**
+
+- `self` is a reserved word.
+
 ## 0.3, in progress
 
 Not released yet.

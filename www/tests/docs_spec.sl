@@ -120,6 +120,9 @@ describe("Markup") do
       part.replace("class=\"", "").replace("\">", " ")
     }), ["k export", "k def", "f total", "t Float", "t Int", "c # sum"])
     assert_not(Markup.paint("help", "     header and a manifest").includes?("<span"))
+    method = Markup.paint("zeus", "def next -> Int { @n + self.n }")
+    assert_contains(method, "<span class=\"f\">next</span>")
+    assert_contains(method, "@n + <span class=\"k\">self</span>.n")
     inside = Markup.paint("zeus", "\"n = #" + "{n + 1}\"")
     assert_contains(inside, "<span class=\"e\">#" + "{n + <span class=\"n\">1</span>}</span>")
   end

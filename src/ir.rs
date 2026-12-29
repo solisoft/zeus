@@ -138,6 +138,8 @@ pub enum TKind {
     /// Statements to run first, for the value after them.
     Do(Vec<TStmt>, Box<TExpr>),
     Block(Box<Block>),
+    /// What a method that gives no value leaves after its changes.
+    Nothing,
     /// Calls the block that a parameter holds.
     CallBlock(Box<TExpr>, Vec<TExpr>),
     Error,
@@ -251,6 +253,8 @@ pub struct Func {
     /// are compiled, and `made_from` tells which function they come from.
     pub generic: bool,
     pub made_from: Option<usize>,
+    pub method: Option<Method>,
+    /// The value that a method runs on comes last.
     pub params: Vec<(String, Ty)>,
     pub ret: Ty,
     pub vars: Vec<Var>,
@@ -263,6 +267,14 @@ pub struct Func {
     pub span: Span,
     /// Its first line.
     pub head: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct Method {
+    /// The fields that it may write. It returns them before its own value.
+    pub changes: Vec<String>,
+    /// The type it was declared with.
+    pub ret: Ty,
 }
 
 #[derive(Debug, Clone)]
@@ -284,13 +296,15 @@ impl Module {
         ty_name(&self.structs, t)
     }
     pub fn signature(&self, f: &Func) -> String {
-        let params: Vec<String> = f.params.iter().map(|(n, t)| format!("{n}: {}", self.ty_name(t))).collect();
+        let given = f.params.len() - f.method.is_some() as usize;
+        let params: Vec<String> = f.params[..given].iter().map(|(n, t)| format!("{n}: {}", self.ty_name(t))).collect();
+        let ret = f.method.as_ref().map_or(&f.ret, |m| &m.ret);
         let lead = match f.kind {
             FnKind::Normal => "",
             FnKind::Export => "export ",
             FnKind::Extern => "extern ",
         };
-        let ret = if f.ret == Ty::Void { String::new() } else { format!(" -> {}", self.ty_name(&f.ret)) };
+        let ret = if *ret == Ty::Void { String::new() } else { format!(" -> {}", self.ty_name(ret)) };
         format!("{lead}def {}({}){ret}", f.name, params.join(", "))
     }
 }
@@ -410,6 +424,7 @@ pub fn walk_expr<'a>(e: &'a TExpr, see: &mut dyn FnMut(Node<'a>)) {
             walk_expr(e, see);
         }
         TKind::Block(b) => walk(&b.body, see),
-        TKind::Int(_) | TKind::Float(_) | TKind::Bool(_) | TKind::Str(_) | TKind::Var(_) | TKind::Error => {}
+        TKind::Int(_) | TKind::Float(_) | TKind::Bool(_) | TKind::Str(_) | TKind::Var(_) => {}
+        TKind::Nothing | TKind::Error => {}
     }
 }

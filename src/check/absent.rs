@@ -212,7 +212,11 @@ impl Checker<'_> {
             return;
         }
         let mut names = HashSet::new();
-        assigned(body, &mut names);
+        visit(body, &mut |p| {
+            if let Part::Target(Expr { kind: ExprKind::Name(n), .. }) = p {
+                names.insert(n);
+            }
+        });
         for v in names.iter().filter_map(|n| self.lookup(n)).collect::<Vec<_>>() {
             self.known.remove(&v);
         }
@@ -247,68 +251,5 @@ fn facts(e: &TExpr) -> Facts {
             (&yes & &yes2, &no | &no2)
         }
         _ => Facts::default(),
-    }
-}
-
-/// The names that statements assign, in the blocks inside them too.
-fn assigned(body: &[Stmt], names: &mut HashSet<String>) {
-    for s in body {
-        match &s.kind {
-            StmtKind::Let { value, .. } => in_expr(value, names),
-            StmtKind::Assign { target, value, .. } => {
-                match &target.kind {
-                    ExprKind::Name(n) => drop(names.insert(n.clone())),
-                    _ => in_expr(target, names),
-                }
-                in_expr(value, names);
-            }
-            StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Return(Some(e)) => in_expr(e, names),
-            StmtKind::If { cond, then, els } => {
-                in_expr(cond, names);
-                assigned(then, names);
-                assigned(els, names);
-            }
-            StmtKind::While { cond: e, body }
-            | StmtKind::ForEach { iter: e, body, .. }
-            | StmtKind::Each { iter: e, body, .. } => {
-                in_expr(e, names);
-                assigned(body, names);
-            }
-            StmtKind::ForRange { from, to, body, .. } => {
-                in_expr(from, names);
-                in_expr(to, names);
-                assigned(body, names);
-            }
-            StmtKind::Arena(body) => assigned(body, names),
-            StmtKind::Return(None) | StmtKind::Break | StmtKind::Next => {}
-        }
-    }
-}
-
-fn in_expr(e: &Expr, names: &mut HashSet<String>) {
-    match &e.kind {
-        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Str(_) => {}
-        ExprKind::Nil | ExprKind::Name(_) => {}
-        ExprKind::Not(a) | ExprKind::Neg(a) => in_expr(a, names),
-        ExprKind::Bin(_, a, b)
-        | ExprKind::And(a, b)
-        | ExprKind::Or(a, b)
-        | ExprKind::Index(a, b)
-        | ExprKind::OrElse(a, b) => {
-            in_expr(a, names);
-            in_expr(b, names);
-        }
-        ExprKind::Interp(items) | ExprKind::Array(items) | ExprKind::Call { args: items, .. } => {
-            items.iter().for_each(|e| in_expr(e, names));
-        }
-        ExprKind::Hash(items) => items.iter().for_each(|(k, v)| {
-            in_expr(k, names);
-            in_expr(v, names);
-        }),
-        ExprKind::Method { recv, args, .. } => {
-            in_expr(recv, names);
-            args.iter().for_each(|a| in_expr(&a.value, names));
-        }
-        ExprKind::Block(_, body) => assigned(body, names),
     }
 }

@@ -125,6 +125,8 @@ export def summary(xs: Float[], out: Float[]) -> Bool
 end
 ```
 
+A method is named with its struct, as in `zeus context file.zs Counter.up`, and a line tells which fields it changes. The structs come with the first line of each of their methods.
+
 The effects are `prints`, `allocates` and `calls C`, counted through the functions it calls. A function that receives a block also `runs its block`: what the block does counts for the function that wrote it.
 
 ## Options that change the program

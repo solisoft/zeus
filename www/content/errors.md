@@ -123,6 +123,20 @@ for x in [1, 2]
 end
 ```
 
+The same code refuses a [method](/docs/language#methods) that would change a value that nothing keeps.
+
+```zeus E0207
+struct Counter
+  n: Int
+
+  def up
+    @n += 1
+  end
+end
+
+Counter.new(0).up
+```
+
 ### E0209: a struct that contains itself
 
 Its size would be infinite. Keep an index into an array.

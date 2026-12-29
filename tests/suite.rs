@@ -371,6 +371,17 @@ fn gives_the_context_of_a_function() {
     assert!(json.contains("\"effects\":[\"allocates\"]"), "{json}");
     let out = text(&zeus(&["context", "tests/soli/blocks.zs", "keep"]).stdout);
     assert!(out.contains("# effects: allocates, runs its block\n"), "{out}");
+    let out = text(&zeus(&["context", "tests/run/methods.zs", "Ball.shake"]).stdout);
+    for part in [
+        "# changes: @at, @rng\n# called by: main\n",
+        "# calls: def Point.move(dx: Float, dy: Float)\n#        def Rng.below(n: Int) -> Int\n",
+        "  def below(n: Int) -> Int\nend\n",
+        "\ndef shake -> Float\n  @at.move(",
+    ] {
+        assert!(out.contains(part), "{part} is missing from\n{out}");
+    }
+    let json = text(&zeus(&["context", "tests/run/methods.zs", "Bag.reset", "--json"]).stdout);
+    assert!(json.contains("\"changes\":[\"@items\",\"@count\",\"@label\"]"), "{json}");
     let out = text(&zeus(&["context", "tests/soli/generics.zs", "top"]).stdout);
     assert!(out.contains("# called by: main\n# calls: def reversed<T>(xs: T[]) -> T[]\n"), "{out}");
 }

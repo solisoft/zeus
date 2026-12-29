@@ -11,6 +11,7 @@ use crate::source::Sources;
 mod absent;
 mod blocks;
 mod generics;
+mod methods;
 mod parallel;
 
 const BUILTINS: &[&str] = &["fn", "print", "len", "swap", "clock", "assert", "panic"];
@@ -25,6 +26,7 @@ pub fn check(src: &Sources, prog: &Program) -> Result<Module, Vec<Diag>> {
         current: None,
         structs: Vec::new(),
         sigs: Vec::new(),
+        methods: HashMap::new(),
         consts: HashMap::new(),
         diags: Vec::new(),
         vars: Vec::new(),
@@ -33,6 +35,7 @@ pub fn check(src: &Sources, prog: &Program) -> Result<Module, Vec<Diag>> {
         loops: 0,
         ret: Ty::Void,
         ret_ok: false,
+        pack: None,
         known: BTreeSet::new(),
         give: None,
         turn: None,
@@ -100,6 +103,7 @@ fn find_recursion(fns: &mut [Func]) {
 }
 
 struct Sig {
+    /// `Type.name` for a method, which no call to a function can write.
     name: String,
     /// Its name starts with `_`, and C does not know it.
     private: bool,
@@ -107,6 +111,12 @@ struct Sig {
     ret: Ty,
     name_span: Span,
     generic: bool,
+    /// The type it is a method of.
+    owner: Option<Ty>,
+    /// The fields of its value that it may write.
+    changes: BTreeSet<usize>,
+    /// What it returns with these fields.
+    packed: Ty,
 }
 
 enum Place {
@@ -125,6 +135,8 @@ struct Checker<'a> {
     current: Option<usize>,
     structs: Vec<Struct>,
     sigs: Vec<Sig>,
+    /// The methods of each type, as places in `sigs`.
+    methods: HashMap<Ty, HashMap<String, usize>>,
     /// By name: two files can have a private one of the same name.
     consts: HashMap<String, Vec<(Span, TExpr)>>,
     diags: Vec<Diag>,
@@ -135,6 +147,7 @@ struct Checker<'a> {
     loops: usize,
     ret: Ty,
     ret_ok: bool,
+    pack: Option<methods::Packed>,
     /// The variables of a type such as `Int?` that hold a value here.
     known: BTreeSet<usize>,
     /// Where the value of the block around goes.
@@ -310,11 +323,18 @@ impl Checker<'_> {
         for f in &prog.fns {
             self.generic_names(f);
             let (params, ret) = self.with_unknown(f, |c| c.shape(f));
+            let owner = self.owner(f);
             let private = f.name.starts_with('_') && f.kind == FnKind::Normal;
             let here = self.src.file(f.name_span.start);
+            let name = f.owner.as_ref().map_or(f.name.clone(), |(owner, _)| format!("{owner}.{}", f.name));
             let clash =
-                |s: &&Sig| s.name == f.name && !(private && s.private && self.src.file(s.name_span.start) != here);
-            if BUILTINS.contains(&f.name.as_str()) {
+                |s: &&Sig| s.name == name && !(private && s.private && self.src.file(s.name_span.start) != here);
+            if let Some(owner) = &owner
+                && self.method_name(f, owner)
+            {
+                self.methods.entry(owner.clone()).or_default().entry(f.name.clone()).or_insert(self.sigs.len());
+            }
+            if f.owner.is_none() && BUILTINS.contains(&f.name.as_str()) {
                 self.err(Diag::new("E0207", f.name_span, format!("`{}` is built in", f.name)));
             } else if let Some(first) = self.sigs.iter().find(clash).map(|s| s.name_span) {
                 self.twice(format!("`{}` is defined twice", f.name), f.name_span, first);
@@ -329,7 +349,16 @@ impl Checker<'_> {
                 self.c_types(f, &params, &ret);
             }
             let (generic, name_span) = (!f.generics.is_empty(), f.name_span);
-            self.sigs.push(Sig { name: f.name.clone(), private, params, ret, name_span, generic });
+            let (changes, packed) = (BTreeSet::new(), ret.clone());
+            self.sigs.push(Sig { name, private, params, ret, name_span, generic, owner, changes, packed });
+        }
+        self.changes(&prog.fns);
+        for i in 0..self.sigs.len() {
+            let s = &self.sigs[i];
+            if !s.changes.is_empty() {
+                let (owner, changes, name, ret) = (s.owner.clone(), s.changes.clone(), s.name.clone(), s.ret.clone());
+                self.sigs[i].packed = self.packed(owner.as_ref(), &changes, &name, &ret, self.sigs[i].name_span);
+            }
         }
     }
 
@@ -406,7 +435,8 @@ impl Checker<'_> {
         if let Some(s) = self.structs.iter().find(|s| s.name == name) {
             return self.out_of_sight(name, span, s.span, false);
         }
-        let seen = self.structs.iter().filter(|s| self.sees(span, s.span, false)).map(|s| s.name.clone());
+        let written = |s: &&Struct| !s.name.contains('.') && self.sees(span, s.span, false);
+        let seen = self.structs.iter().filter(written).map(|s| s.name.clone());
         let near = nearest(name, others.iter().map(|s| s.to_string()).chain(seen));
         self.unknown("E0201", span, format!("there is no type `{name}`"), near);
     }
@@ -449,11 +479,13 @@ impl Checker<'_> {
             self.effects.runs_block |= block;
             self.bind(name, ty.clone(), Region { lo: 0, hi: 1 }, !block);
         }
+        self.receive(i);
         let mut src = f.body.clone();
         if ret != Ty::Void {
             return_last(&mut src);
         }
-        let body = self.block(&src);
+        let mut body = self.block(&src);
+        self.pack_at_end(&mut body, f.span);
         if f.kind != FnKind::Extern && ret != Ty::Void && ret != Ty::Error && !returns(&body) {
             let msg = format!("`{}` can end without returning its {}", f.name, self.name(&ret));
             self.err(
@@ -462,7 +494,17 @@ impl Checker<'_> {
             );
         }
         self.effects.calls_c |= f.kind == FnKind::Extern;
-        let mut out = self.leave(&f.name, f.kind, params, ret, body, f.span);
+        let mut params = params;
+        let (owner, gives) = (self.sigs[i].owner.clone(), self.sigs[i].packed.clone());
+        let changes = self.sigs[i].changes.iter().filter_map(|c| match &owner {
+            Some(Ty::Struct(s)) => Some(self.structs[*s].fields[*c].0.clone()),
+            _ => None,
+        });
+        let method = owner.as_ref().map(|_| Method { changes: changes.collect(), ret });
+        params.extend(owner.map(|t| ("self".to_string(), t)));
+        let name = self.sigs[i].name.clone();
+        let mut out = self.leave(&name, f.kind, params, gives, body, f.span);
+        out.method = method;
         out.generic = self.sigs[i].generic;
         out.head = f.head;
         out
@@ -470,6 +512,7 @@ impl Checker<'_> {
 
     fn main(&mut self, stmts: &[Stmt]) -> Func {
         self.enter(Ty::Void, false);
+        self.pack = None;
         let body = self.block(stmts);
         let span = stmts.first().map_or(Span::default(), |s| s.span);
         self.leave("main", FnKind::Normal, Vec::new(), Ty::Void, body, span)
@@ -494,6 +537,7 @@ impl Checker<'_> {
             kind,
             generic: false,
             made_from: None,
+            method: None,
             params,
             ret,
             vars: std::mem::take(&mut self.vars),
@@ -565,6 +609,7 @@ impl Checker<'_> {
             StmtKind::Expr(e) => {
                 let t = self.expr(e, None);
                 let runs = matches!(t.kind, TKind::Call(..) | TKind::CallBlock(..) | TKind::Builtin(..) | TKind::Error);
+                let runs = runs || self.changes_something(&t);
                 if !runs {
                     let mut d = Diag::new("E0208", e.span, "this value is never used");
                     d = d.help(if self.ret_ok && self.ret == Ty::Void {
@@ -687,7 +732,7 @@ impl Checker<'_> {
                         Some(t)
                     }
                 };
-                out.push(TStmt::Return(value));
+                out.push(TStmt::Return(self.pack(value, s.span)));
             }
             StmtKind::Give(e) => self.give(e, out),
             StmtKind::Break | StmtKind::Next => {
@@ -750,6 +795,10 @@ impl Checker<'_> {
             out.push(self.declare_var(n, v, false));
             return;
         }
+        if matches!(&target.kind, ExprKind::Name(n) if n == "self") && self.lookup("self").is_some() {
+            let d = Diag::new("E0207", target.span, "`self` cannot be replaced");
+            return self.err(d.help("assign its fields: `@x = …`"));
+        }
         let place = self.place(target);
         let (mut place, ty) = match place {
             Place::Bad => {
@@ -764,17 +813,7 @@ impl Checker<'_> {
         let value = match op {
             None => self.value(value, Some(&ty)),
             Some(op) => {
-                // `a[f()] += 1` runs `f` once: name the array and the index.
-                if let Place::Elem(arr, idx, _, _) = &mut place {
-                    for e in [arr, idx] {
-                        if !matches!(e.kind, TKind::Var(_) | TKind::Int(_)) {
-                            let v = self.new_var("", e.ty.clone(), e.reg, false);
-                            let read = self.read(v, e.span);
-                            let value = std::mem::replace(e, read);
-                            out.push(TStmt::Set { var: v, path: Vec::new(), value });
-                        }
-                    }
-                }
+                self.once(&mut place, out);
                 let mut now = self.read_place(&place, target.span);
                 if matches!(&place, Place::Var(v, path, _) if path.is_empty() && self.known.contains(v)) {
                     now = self.inner(now);
@@ -817,6 +856,28 @@ impl Checker<'_> {
         }
     }
 
+    /// `a[f()] += 1` runs `f` once: names the array and the index.
+    fn once(&mut self, place: &mut Place, out: &mut Vec<TStmt>) {
+        if let Place::Elem(arr, idx, _, _) = place {
+            for e in [arr, idx] {
+                if !matches!(e.kind, TKind::Var(_) | TKind::Int(_)) {
+                    let value = std::mem::replace(e, self.bad(e.span));
+                    *e = self.hold(value, out);
+                }
+            }
+        }
+    }
+
+    /// Goes to the value of a variable that is known not to be nil.
+    fn open(&self, place: &mut Place) {
+        if let Place::Var(v, path, t) = place
+            && let (true, true, Ty::Opt(inner)) = (path.is_empty(), self.known.contains(v), t.clone())
+        {
+            path.push(1);
+            *t = *inner;
+        }
+    }
+
     fn place(&mut self, e: &Expr) -> Place {
         match &e.kind {
             ExprKind::Name(n) => {
@@ -833,10 +894,12 @@ impl Checker<'_> {
                         self.err(Diag::new("E0207", e.span, format!("`{n}` is a block, and cannot be assigned")));
                         return Place::Bad;
                     }
-                    self.err(
-                        Diag::new("E0207", e.span, format!("`{n}` is set by its loop"))
-                            .help("copy it to another variable, or use `while`"),
-                    );
+                    let d = Diag::new("E0207", e.span, format!("`{n}` is set by its loop"));
+                    self.err(d.help(if matches!(self.vars[v].ty, Ty::Struct(_)) {
+                        "it is a copy of the element: to change the array, go through its indexes and use `xs[i]`"
+                    } else {
+                        "copy it to another variable, or use `while`"
+                    }));
                     return Place::Bad;
                 }
                 Place::Var(v, Vec::new(), self.vars[v].ty.clone())
@@ -858,12 +921,7 @@ impl Checker<'_> {
             ExprKind::Method { recv, name, name_span, args } if args.is_empty() => {
                 let mut base = self.place(recv);
                 // The value of a variable that is not nil, or an error.
-                if let Place::Var(v, path, t) = &mut base
-                    && let (true, true, Ty::Opt(inner)) = (path.is_empty(), self.known.contains(v), t.clone())
-                {
-                    path.push(1);
-                    *t = *inner;
-                }
+                self.open(&mut base);
                 if let Place::Var(_, _, Ty::Opt(_)) | Place::Elem(_, _, _, Ty::Opt(_)) = &base {
                     let e = self.read_place(&base, recv.span);
                     self.present(e);
@@ -998,7 +1056,8 @@ impl Checker<'_> {
         }
         if t.ty == Ty::Void {
             let mut d = Diag::new("E0202", e.span, "this returns nothing, and a value is needed here");
-            if matches!(t.kind, TKind::Call(..)) {
+            let method = matches!(&t.kind, TKind::Do(_, v) if matches!(v.kind, TKind::Nothing));
+            if method || matches!(t.kind, TKind::Call(..)) {
                 d = d.help("declare what the function returns: `def name(…) -> Type`");
             }
             self.err(d);
@@ -1077,6 +1136,18 @@ impl Checker<'_> {
     }
 
     fn undefined(&mut self, n: &str, span: Span) {
+        if n == "self" {
+            let msg = "`self` and `@` are for the methods of a struct";
+            return self.err(Diag::new("E0201", span, msg));
+        }
+        if let Some(v) = self.lookup("self")
+            && let Ty::Struct(s) = self.vars[v].ty
+            && self.structs[s].fields.iter().any(|(f, _)| f == n)
+        {
+            let msg = format!("there is no variable `{n}` here");
+            let d = Diag::new("E0201", span, msg).help(format!("the field is `@{n}`"));
+            return self.err(d.fix(span, format!("@{n}"), false));
+        }
         if let Some((decl, _)) = self.consts.get(n).and_then(|c| c.first()) {
             return self.out_of_sight(n, span, *decl, n.starts_with('_'));
         }
@@ -1109,8 +1180,16 @@ impl Checker<'_> {
         if let Some(i) = st.fields.iter().position(|(n, _)| n == name) {
             return Some((i, st.fields[i].1.clone()));
         }
-        let near = nearest(name, st.fields.iter().map(|(n, _)| n.clone()));
-        let msg = format!("{} has no field `{name}`", st.name);
+        let methods = self.methods.get(ty);
+        if methods.is_some_and(|m| m.contains_key(name)) {
+            let msg = format!("`{name}` is a method of {}, and cannot be assigned", st.name);
+            self.err(Diag::new("E0207", span, msg));
+            return None;
+        }
+        let names = st.fields.iter().map(|(n, _)| n).chain(methods.into_iter().flat_map(|m| m.keys()));
+        let near = nearest(name, names.cloned());
+        let what = if methods.is_some() { "field or method" } else { "field" };
+        let msg = format!("{} has no {what} `{name}`", st.name);
         self.unknown("E0204", span, msg, near);
         None
     }
@@ -1387,9 +1466,12 @@ impl Checker<'_> {
     }
 
     fn no_function(&mut self, name: &str, at: Span) {
+        if self.method_named(name, at) {
+            return;
+        }
         let seen = |s: &Sig| self.sees(at, s.name_span, s.private);
         let decl = self.sigs.iter().find(|s| s.name == name).map(|s| (s.name_span, s.private));
-        let names = self.sigs.iter().filter(|s| seen(s)).map(|s| s.name.clone());
+        let names = self.sigs.iter().filter(|s| s.owner.is_none() && seen(s)).map(|s| s.name.clone());
         let near = nearest(name, names.chain(BUILTINS.iter().map(|s| s.to_string())));
         match decl {
             Some((decl, private)) => self.out_of_sight(name, at, decl, private),
@@ -1414,7 +1496,7 @@ impl Checker<'_> {
             self.no_function(name, name_span);
             return self.bad(span);
         };
-        self.call_function(f, name, args, span)
+        self.call_function(f, name, &args.iter().collect::<Vec<_>>(), None, span)
     }
 
     fn builtin_call(&mut self, name: &str, args: &[Expr], span: Span) -> TExpr {
@@ -1534,6 +1616,9 @@ impl Checker<'_> {
                 let fields = self.fields(s, args, true, span);
                 let (ty, reg) = (r.ty.clone(), fields.iter().fold(r.reg, |g, (_, e)| g.join(e.reg)));
                 return self.mk(TKind::With(Box::new(r), fields), ty, reg, span);
+            }
+            if let Some(f) = self.method_of(&r.ty, name) {
+                return self.call_method(f, (recv, r), (name, name_span), args, span);
             }
             let Some((i, t)) = self.field(&r.ty.clone(), name, name_span) else { return self.bad(span) };
             if !args.is_empty() {
@@ -1721,8 +1806,11 @@ impl Checker<'_> {
             return self.bad(span);
         }
         if method != "new" {
-            let msg = format!("`{ty}` only has `new`");
-            self.err(Diag::new("E0204", method_span, msg));
+            let mut d = Diag::new("E0204", method_span, format!("`{ty}` only has `new`"));
+            if known.is_some_and(|s| self.method_of(&Ty::Struct(s), method).is_some()) {
+                d = d.help(format!("`{method}` is for a value: `x.{method}`"));
+            }
+            self.err(d);
             return self.bad(span);
         }
         if ty == "Array" {

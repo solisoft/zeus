@@ -3,7 +3,7 @@
 
 const COMMENT_OR_TEXT = "(?:#|//)[^\\n]*|\"(?:\\\\.|[^\"\\\\])*\""
 const NUMBER = "0[xb][0-9a-fA-F_]+|\\d[\\d_]*(?:\\.\\d+)?(?:e[-+]?\\d+)?"
-const CODE_TOKENS = COMMENT_OR_TEXT + "|" + NUMBER + "|[A-Za-z_][A-Za-z0-9_]*|\\s+|."
+const CODE_TOKENS = COMMENT_OR_TEXT + "|" + NUMBER + "|@?[A-Za-z_][A-Za-z0-9_]*|\\s+|."
 const RUBY_WORDS = [
   "and",
   "arena",
@@ -25,6 +25,7 @@ const RUBY_WORDS = [
   "or",
   "parallel",
   "return",
+  "self",
   "struct",
   "true",
   "unless",
@@ -199,8 +200,8 @@ class Markup
     return "s" if text.starts_with?("\"")
     return "c" if text.starts_with?("#") || text.starts_with?("//")
     return "n" if Regex.matches("^(\\d|[A-Z][A-Z0-9_]+$)", text)
-    return "" unless Regex.matches("^[A-Za-z_]", text)
-    return "k" if words.includes?(text) && before != "."
+    return "" unless Regex.matches("^@?[A-Za-z_]", text)
+    return "k" if words.includes?(text) && before != "." && before != "def"
     return "t" if Regex.matches("^[A-Z]|_t$", text) || C_TYPES.includes?(text)
     return "f" if after == "(" || before == "def"
 

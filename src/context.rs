@@ -14,7 +14,10 @@ fn collect(m: &Module, t: &Ty, out: &mut Vec<usize>) {
             collect(m, v, out);
         }
         Ty::Struct(i) if !out.contains(i) => {
-            out.push(*i);
+            // What a method returns with the fields it changes is not written.
+            if !m.structs[*i].name.contains('.') {
+                out.push(*i);
+            }
             for (_, t) in &m.structs[*i].fields {
                 collect(m, t, out);
             }
@@ -49,23 +52,43 @@ pub fn context(m: &Module, src: &Sources, name: &str, json: bool) -> Option<Stri
     let mut structs = Vec::new();
     let callees = once(f.calls.iter().map(|&c| whole(c)).collect()).into_iter().map(|c| &m.fns[c]);
     for g in std::iter::once(f).chain(callees.clone()) {
-        g.params.iter().map(|(_, t)| t).chain([&g.ret]).for_each(|t| collect(m, t, &mut structs));
+        let ret = g.method.as_ref().map_or(&g.ret, |m| &m.ret);
+        g.params.iter().map(|(_, t)| t).chain([ret]).for_each(|t| collect(m, t, &mut structs));
     }
     f.vars.iter().for_each(|v| collect(m, &v.ty, &mut structs));
+    // The methods of a struct without their bodies.
+    let outline = |s: crate::diag::Span| {
+        let mut out = String::new();
+        let mut at = s.start;
+        for g in m.fns.iter().filter(|g| g.method.is_some() && g.made_from.is_none()) {
+            if s.start < g.span.start && g.span.end <= s.end {
+                out.push_str(&src.text[at..g.head.end]);
+                at = g.span.end;
+            }
+        }
+        out + &src.text[at..s.end]
+    };
+    // A method starts where its struct puts it.
+    let body = {
+        let margin = src.at(f.span.start).2 - 1;
+        let cut = |l: &str| l.get(..margin).filter(|m| m.trim().is_empty()).map_or(l, |_| &l[margin..]).to_string();
+        text(f.span).split('\n').map(cut).collect::<Vec<_>>().join("\n")
+    };
+    let changes: Vec<String> = f.method.iter().flat_map(|m| &m.changes).map(|c| format!("@{c}")).collect();
     let calls: Vec<String> = callees.map(signature).collect();
     let callers = (0..=last).filter(|&g| m.fns[g].calls.iter().any(|&c| whole(c) == i)).map(whole).collect();
     let callers: Vec<String> = once(callers).into_iter().map(|g| m.fns[g].name.clone()).collect();
-    let structs: Vec<&str> = structs.iter().map(|&s| text(m.structs[s].span)).collect();
+    let structs: Vec<String> = structs.iter().map(|&s| outline(m.structs[s].span)).collect();
     if json {
         let list = |v: &[String]| v.iter().map(|s| json_str(s)).collect::<Vec<_>>().join(",");
-        let structs: Vec<String> = structs.iter().map(|s| s.to_string()).collect();
         return Some(format!(
-            "{{\"function\":{},\"file\":{},\"signature\":{},\"effects\":{},\"source\":{},\"calls\":[{}],\"called_by\":[{}],\"structs\":[{}]}}",
+            "{{\"function\":{},\"file\":{},\"signature\":{},\"effects\":{},\"changes\":[{}],\"source\":{},\"calls\":[{}],\"called_by\":[{}],\"structs\":[{}]}}",
             json_str(name),
             json_str(file),
             json_str(&signature(f)),
             effects_json(e),
-            json_str(text(f.span)),
+            list(&changes),
+            json_str(&body),
             list(&calls),
             list(&callers),
             list(&structs)
@@ -83,11 +106,14 @@ pub fn context(m: &Module, src: &Sources, name: &str, json: bool) -> Option<Stri
         o.push_str(&format!("# in {file}\n"));
     }
     o.push_str(&format!("# effects: {}\n", if effects.is_empty() { "none".into() } else { effects.join(", ") }));
+    if !changes.is_empty() {
+        o.push_str(&format!("# changes: {}\n", changes.join(", ")));
+    }
     o.push_str(&format!("# called by: {}\n", or_none(callers, ", ")));
     o.push_str(&format!("# calls: {}\n\n", or_none(calls, "\n#        ")));
     for s in structs {
         o.push_str(&format!("{s}\n\n"));
     }
-    o.push_str(&format!("{}\n", text(f.span)));
+    o.push_str(&format!("{body}\n"));
     Some(o)
 }

@@ -52,6 +52,12 @@ Finding what a turn may write is the work of the analysis that already tells Pyt
 
 An index is compared with the length of the array, and a wrong one stops the program with its line. In a short loop `for i in a...b` that uses `xs[i]`, Zeus compares `a` and `b` with the length once, before the first turn. When they fit, a copy of the loop without the checks runs, and LLVM can use vectors. When they do not, the other copy runs, and stops at the right turn. A loop that takes elements out of an array, or that holds another loop, checks each index.
 
+## How methods are compiled
+
+A method is a function that takes the fields as its last argument. One that assigns `@x` also returns the fields it may have changed, itself or through the methods it calls, and the call writes them back where the value was.
+
+A pointer to the value would cost the same, and would be dangerous: a method can add to the array that holds its value, which moves the array. Returning only the changed fields matters for lifetimes too. A method that changes a number can run inside an `arena` on a value from outside, even when this value also holds strings.
+
 ## How absent values are compiled
 
 A `T?` is a struct of a byte, which says whether the value is there, and the value. No memory is allocated for it.

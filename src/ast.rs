@@ -202,6 +202,8 @@ pub struct FnDecl {
     pub kind: FnKind,
     pub name: String,
     pub name_span: Span,
+    /// The type it belongs to, for a method.
+    pub owner: Option<(String, Span)>,
     /// The names of the types that a call decides: `<T>`.
     pub generics: Vec<(String, Span)>,
     pub params: Vec<Param>,
@@ -235,4 +237,74 @@ pub struct Program {
     pub structs: Vec<StructDecl>,
     pub consts: Vec<ConstDecl>,
     pub main: Vec<Stmt>,
+}
+
+/// What `visit` meets.
+pub enum Part<'a> {
+    /// What an assignment changes.
+    Target(&'a Expr),
+    Expr(&'a Expr),
+}
+
+/// Goes through statements and everything inside them.
+pub fn visit<'a>(body: &'a [Stmt], see: &mut dyn FnMut(Part<'a>)) {
+    for s in body {
+        match &s.kind {
+            StmtKind::Let { value: e, .. } | StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Return(Some(e)) => {
+                visit_expr(e, see);
+            }
+            StmtKind::Assign { target, value, .. } => {
+                see(Part::Target(target));
+                visit_expr(target, see);
+                visit_expr(value, see);
+            }
+            StmtKind::If { cond, then, els } => {
+                visit_expr(cond, see);
+                visit(then, see);
+                visit(els, see);
+            }
+            StmtKind::While { cond: e, body }
+            | StmtKind::ForEach { iter: e, body, .. }
+            | StmtKind::Each { iter: e, body, .. } => {
+                visit_expr(e, see);
+                visit(body, see);
+            }
+            StmtKind::ForRange { from, to, body, .. } => {
+                visit_expr(from, see);
+                visit_expr(to, see);
+                visit(body, see);
+            }
+            StmtKind::Arena(body) => visit(body, see),
+            StmtKind::Return(None) | StmtKind::Break | StmtKind::Next => {}
+        }
+    }
+}
+
+pub fn visit_expr<'a>(e: &'a Expr, see: &mut dyn FnMut(Part<'a>)) {
+    see(Part::Expr(e));
+    match &e.kind {
+        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Str(_) => {}
+        ExprKind::Nil | ExprKind::Name(_) => {}
+        ExprKind::Not(a) | ExprKind::Neg(a) => visit_expr(a, see),
+        ExprKind::Bin(_, a, b)
+        | ExprKind::And(a, b)
+        | ExprKind::Or(a, b)
+        | ExprKind::Index(a, b)
+        | ExprKind::OrElse(a, b) => {
+            visit_expr(a, see);
+            visit_expr(b, see);
+        }
+        ExprKind::Interp(items) | ExprKind::Array(items) | ExprKind::Call { args: items, .. } => {
+            items.iter().for_each(|e| visit_expr(e, see));
+        }
+        ExprKind::Hash(items) => items.iter().for_each(|(k, v)| {
+            visit_expr(k, see);
+            visit_expr(v, see);
+        }),
+        ExprKind::Method { recv, args, .. } => {
+            visit_expr(recv, see);
+            args.iter().for_each(|a| visit_expr(&a.value, see));
+        }
+        ExprKind::Block(_, body) => visit(body, see),
+    }
 }

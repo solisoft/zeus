@@ -257,7 +257,7 @@ impl Walk<'_> {
                 }
                 self.write(r.clone(), e.span, How::Other);
             }
-            TKind::Int(_) | TKind::Float(_) | TKind::Bool(_) | TKind::Str(_) | TKind::Error => {}
+            TKind::Int(_) | TKind::Float(_) | TKind::Bool(_) | TKind::Str(_) | TKind::Nothing | TKind::Error => {}
         }
         if self.arrays(&e.ty) { r } else { Roots::new() }
     }

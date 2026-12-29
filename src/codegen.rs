@@ -1348,6 +1348,7 @@ impl<'a> Gen<'a> {
                 self.tmp(&call)
             }
             TKind::Builtin(b, args) => self.builtin(*b, args, e),
+            TKind::Nothing => String::new(),
             TKind::Error => "undef".into(),
         }
     }

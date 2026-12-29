@@ -16,7 +16,7 @@ struct Line {
     /// Its first word goes with what is above: `end`, `else`, `elsif`.
     closes: bool,
     opens: bool,
-    /// It starts, or it ends, a function or a struct with a body.
+    /// It starts, or it ends, a function, a method or a struct.
     first: bool,
     last: bool,
 }
@@ -72,6 +72,7 @@ pub fn format(src: &str, tokens: &[Token]) -> Option<String> {
         match t.tok {
             Tok::Newline => {
                 starts = true;
+                l.before = None;
                 continue;
             }
             Tok::Eof => {
@@ -144,9 +145,9 @@ impl Layout<'_> {
     fn token(&mut self, tokens: &[Token], starts: bool) -> bool {
         let Token { tok, span: Span { start, end } } = &tokens[0];
         let next = &tokens[1].tok;
-        // A field can have the name of a keyword: `end: 5`.
+        // A field can have the name of a keyword, `end: 5`, and a method too.
         let word = match tok {
-            Tok::Kw(k) if *next != Tok::Op(":") => *k,
+            Tok::Kw(k) if *next != Tok::Op(":") && self.before != Some(Tok::Kw("def")) => *k,
             _ => "",
         };
         let op = if let Tok::Op(o) = tok { *o } else { "" };
@@ -226,7 +227,7 @@ impl Layout<'_> {
             self.glued = matches!(next, Tok::Op("[" | "("));
         }
 
-        let outer = self.open.is_empty();
+        let outer = matches!(self.open.last(), None | Some((Kind::Def, _)));
         let line = &mut self.lines[here];
         line.opens |= body && *next == Tok::Newline;
         match word {
@@ -244,7 +245,10 @@ impl Layout<'_> {
                 self.open.push((Kind::Body, here));
             }
             "else" | "elsif" => line.opens = true,
-            "end" => line.last = matches!(self.open.pop(), Some((Kind::Def, _))) && self.open.is_empty(),
+            "end" => {
+                let def = matches!(self.open.pop(), Some((Kind::Def, _)));
+                line.last = def && matches!(self.open.last(), None | Some((Kind::Def, _)));
+            }
             _ => {}
         }
         self.named = self.before == Some(Tok::Kw("def"));

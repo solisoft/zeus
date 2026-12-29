@@ -13,8 +13,11 @@ pub fn parse(tokens: Vec<Token>) -> Res<Program> {
     p.newlines();
     while p.peek() != &Tok::Eof {
         match p.peek() {
-            Tok::Kw("def" | "export" | "extern") => prog.fns.push(p.function()?),
-            Tok::Kw("struct") => prog.structs.push(p.structure()?),
+            Tok::Kw("def" | "export" | "extern") => prog.fns.push(p.function(None)?),
+            Tok::Kw("struct") => {
+                let s = p.structure(&mut prog.fns)?;
+                prog.structs.push(s);
+            }
             Tok::Kw("import") => {
                 p.i += 1;
                 let span = p.span();
@@ -88,12 +91,27 @@ impl Parser {
     }
     fn ident(&mut self, what: &str) -> Res<(String, Span)> {
         let span = self.span();
-        if let Tok::Ident(s) = self.peek() {
+        if let Tok::Ident(s) = self.peek()
+            && !s.starts_with('@')
+        {
             let s = s.clone();
             self.i += 1;
             return Ok((s, span));
         }
         self.unexpected(what)
+    }
+    /// The name of a method. After a dot a keyword is a name, so `next` can be
+    /// one.
+    fn method_name(&mut self) -> Res<(String, Span)> {
+        let span = self.span();
+        if let Tok::Kw(k) = self.peek()
+            && matches!(self.t[self.i + 1].tok, Tok::Op("(" | "->" | "<") | Tok::Newline)
+        {
+            let k = k.to_string();
+            self.i += 1;
+            return Ok((k, span));
+        }
+        self.ident("the name of a method")
     }
     /// A field name, which may be a keyword: `next` is a natural one, and after
     /// a dot or before a colon nothing else can be meant.
@@ -155,7 +173,8 @@ impl Parser {
         }
     }
 
-    fn function(&mut self) -> Res<FnDecl> {
+    /// A function, or a method of the type `owner`.
+    fn function(&mut self, owner: Option<(String, Span)>) -> Res<FnDecl> {
         let start = self.span();
         let kind = match () {
             _ if self.eat_kw("export") => FnKind::Export,
@@ -165,7 +184,7 @@ impl Parser {
         if !self.eat_kw("def") {
             return self.unexpected("`def`");
         }
-        let (name, name_span) = self.ident("a function name")?;
+        let (name, name_span) = if owner.is_some() { self.method_name()? } else { self.ident("a function name")? };
         let mut generics = Vec::new();
         if self.eat_op("<") {
             loop {
@@ -201,18 +220,33 @@ impl Parser {
             self.i += 1;
             span = start.to(self.prev());
         }
-        Ok(FnDecl { kind, name, name_span, generics, params, ret, head, body, span })
+        Ok(FnDecl { kind, name, name_span, owner, generics, params, ret, head, body, span })
     }
 
-    fn structure(&mut self) -> Res<StructDecl> {
+    /// Its methods go with the functions.
+    fn structure(&mut self, fns: &mut Vec<FnDecl>) -> Res<StructDecl> {
         let start = self.span();
         self.i += 1;
         let (name, name_span) = self.ident("a struct name")?;
         self.end_of_stmt()?;
         self.newlines();
         let mut fields = Vec::new();
-        while self.peek() != &Tok::Kw("end") || self.t[self.i + 1].tok == Tok::Op(":") {
-            let (name, span) = self.field_name("a field name or `end`")?;
+        loop {
+            let field = self.t[(self.i + 1).min(self.t.len() - 1)].tok == Tok::Op(":");
+            match self.peek() {
+                Tok::Kw("end") if !field => break,
+                Tok::Kw("def") if !field => {
+                    fns.push(self.function(Some((name.clone(), name_span)))?);
+                    self.newlines();
+                    continue;
+                }
+                Tok::Kw("export") if !field => {
+                    return Err(Diag::new("E0101", self.span(), "a method cannot be exported")
+                        .help("export a function outside the struct, and call the method in it"));
+                }
+                _ => {}
+            }
+            let (name, span) = self.field_name("a field, a method or `end`")?;
             self.op(":")?;
             fields.push(Param { name, ty: self.ty()?, span });
             self.end_of_stmt()?;
@@ -538,13 +572,7 @@ impl Parser {
         loop {
             if self.eat_op(".") {
                 let (name, name_span) = self.ident("a field or method name")?;
-                let parens = self.eat_op("(");
-                let mut args = if parens { self.args()? } else { Vec::new() };
-                if let Some(value) = self.trailing_block(parens)? {
-                    args.push(Arg { name: None, value });
-                }
-                let span = e.span.to(self.prev());
-                e = Expr { kind: ExprKind::Method { recv: Box::new(e), name, name_span, args }, span };
+                e = self.member(e, name, name_span)?;
             } else if self.eat_op("[") {
                 let idx = self.expr()?;
                 self.op("]")?;
@@ -554,6 +582,17 @@ impl Parser {
                 return Ok(e);
             }
         }
+    }
+
+    /// The rest of `recv.name`, or of `@name`.
+    fn member(&mut self, recv: Expr, name: String, name_span: Span) -> Res<Expr> {
+        let parens = self.eat_op("(");
+        let mut args = if parens { self.args()? } else { Vec::new() };
+        if let Some(value) = self.trailing_block(parens)? {
+            args.push(Arg { name: None, value });
+        }
+        let span = recv.span.to(self.prev());
+        Ok(Expr { kind: ExprKind::Method { recv: Box::new(recv), name, name_span, args }, span })
     }
 
     fn args(&mut self) -> Res<Vec<Arg>> {
@@ -587,6 +626,12 @@ impl Parser {
             Tok::Str(parts) => {
                 self.i += 1;
                 return Ok(Expr { kind: string(parts, start)?, span: start });
+            }
+            Tok::Kw("self") => ExprKind::Name("self".into()),
+            Tok::Ident(name) if name.starts_with('@') => {
+                self.i += 1;
+                let me = Expr { kind: ExprKind::Name("self".into()), span: Span::new(start.start, start.start + 1) };
+                return self.member(me, name[1..].to_string(), Span::new(start.start + 1, start.end));
             }
             Tok::Ident(name) => {
                 self.i += 1;
