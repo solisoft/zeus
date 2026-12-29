@@ -25,7 +25,7 @@ __all__ = ["Error", "Library", "load"]
 ABI = 1
 # The items of an array: what `array.array` calls them, and the formats a buffer
 # may announce for the same bytes.
-ITEMS = {"Float": ("d", "d"), "Int": ("q", "ql"), "Byte": ("B", "B"), "Bool": ("B", "?")}
+ITEMS = {"Float": ("d", "d"), "Float32": ("f", "f"), "Int": ("q", "ql"), "Byte": ("B", "B"), "Bool": ("B", "?")}
 
 
 class Error(RuntimeError):
@@ -48,11 +48,11 @@ def _number(name: str, kind: str, value: Any) -> int:
         if type(value).__name__ not in ("bool", "bool_"):
             raise _wrong(name, "a Bool", value)
         return int(value)
-    if kind == "Float":
+    if kind in ("Float", "Float32"):  # both cross as 64 bits
         try:
             return ctypes.c_uint64.from_buffer_copy(ctypes.c_double(value)).value
         except TypeError:
-            raise _wrong(name, "a Float", value) from None
+            raise _wrong(name, f"a {kind}", value) from None
     try:
         number = operator.index(value)
     except TypeError:
@@ -156,7 +156,7 @@ def _function(lib: ctypes.CDLL, module: str, index: int, about: dict[str, Any]) 
                 return ctypes.string_at(result.bits, result.len).decode(errors="replace") if result.len else ""
             finally:
                 lib.zeus_free(result.bits)
-        if returns == "Float":
+        if returns in ("Float", "Float32"):
             return ctypes.c_double.from_buffer(result).value
         return bool(result.bits) if returns == "Bool" else ctypes.c_int64(result.bits).value
 

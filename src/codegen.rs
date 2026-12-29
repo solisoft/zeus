@@ -31,8 +31,17 @@ declare void @zs_float_str(ptr, ptr, double) nounwind
 declare void @zs_print_str(ptr) nounwind
 declare void @zs_print_int(i64) nounwind
 declare void @zs_print_float(double) nounwind
+declare void @zs_print_float32(float) nounwind
+declare void @zs_float32_str(ptr, ptr, float) nounwind
 declare void @zs_print_char(i32) nounwind
 declare double @zs_clock() nounwind
+declare double @zs_sum_float(ptr) nounwind memory(read)
+declare double @zs_sum_float32(ptr) nounwind memory(read)
+declare i64 @zs_sum_byte(ptr) nounwind memory(read)
+declare i64 @zs_sum_int(ptr, i1 zeroext, i32, i32) nounwind
+declare double @zs_dot_float(ptr, ptr, i32, i32) nounwind
+declare double @zs_dot_float32(ptr, ptr, i32, i32) nounwind
+declare i64 @zs_dot_int(ptr, ptr, i1 zeroext, i32, i32) nounwind
 declare void @zs_fail_index(i64, i64, i32, i32) cold noreturn nounwind
 declare void @zs_fail_overflow(i32, i32) cold noreturn nounwind
 declare void @zs_fail_zero(i32, i32) cold noreturn nounwind
@@ -47,7 +56,9 @@ declare ptr @llvm.stacksave()
 declare i64 @llvm.fptosi.sat.i64.f64(double)
 declare i64 @llvm.abs.i64(i64, i1)
 declare double @llvm.fabs.f64(double)
+declare float @llvm.fabs.f32(float)
 declare double @llvm.sqrt.f64(double)
+declare float @llvm.sqrt.f32(float)
 declare double @llvm.floor.f64(double)
 declare double @llvm.ceil.f64(double)
 declare double @llvm.round.f64(double)
@@ -62,11 +73,13 @@ const TBAA: &str = "
 !3 = !{!\"int\", !2, i64 0}
 !4 = !{!\"float\", !2, i64 0}
 !5 = !{!\"byte\", !2, i64 0}
+!6 = !{!\"float32\", !2, i64 0}
 !11 = !{!1, !1, i64 0}
 !12 = !{!2, !2, i64 0}
 !13 = !{!3, !3, i64 0}
 !14 = !{!4, !4, i64 0}
 !15 = !{!5, !5, i64 0}
+!16 = !{!6, !6, i64 0}
 ";
 const HDR: &str = ", !tbaa !11";
 
@@ -228,6 +241,7 @@ impl<'a> Gen<'a> {
         match t {
             Ty::Int => "i64".into(),
             Ty::Float => "double".into(),
+            Ty::Float32 => "float".into(),
             Ty::Bool => "i1".into(),
             Ty::Byte => "i8".into(),
             Ty::Str => "%str".into(),
@@ -247,6 +261,7 @@ impl<'a> Gen<'a> {
         match t {
             Ty::Int => ", !tbaa !13",
             Ty::Float => ", !tbaa !14",
+            Ty::Float32 => ", !tbaa !16",
             Ty::Bool | Ty::Byte => ", !tbaa !15",
             _ => ", !tbaa !12",
         }
@@ -649,6 +664,8 @@ impl<'a> Gen<'a> {
     fn expr(&mut self, e: &TExpr) -> String {
         match &e.kind {
             TKind::Int(v) => v.to_string(),
+            // LLVM writes a float as the double of the same value.
+            TKind::Float(v) if e.ty == Ty::Float32 => format!("0x{:016X}", f64::from(*v as f32).to_bits()),
             TKind::Float(v) => format!("0x{:016X}", v.to_bits()),
             TKind::Bool(v) => v.to_string(),
             TKind::Str(s) => {
@@ -694,8 +711,8 @@ impl<'a> Gen<'a> {
             }
             TKind::Neg(x) => {
                 let v = self.expr(x);
-                if x.ty == Ty::Float {
-                    return self.tmp(&format!("fneg double {v}"));
+                if x.ty != Ty::Int {
+                    return self.tmp(&format!("fneg {} {v}", self.reg(&x.ty)));
                 }
                 self.arith("sub", "0", &v, e.span)
             }
@@ -828,7 +845,7 @@ impl<'a> Gen<'a> {
             let c = self.tmp(&format!("call i32 @zs_str_cmp(ptr {pa}, ptr {pb})"));
             return self.tmp(&format!("icmp {} i32 {c}, 0", int_cmp(op)));
         }
-        if l.ty == Ty::Float {
+        if matches!(l.ty, Ty::Float | Ty::Float32) {
             let s = match op {
                 BinOp::Add => "fadd",
                 BinOp::Sub => "fsub",
@@ -842,7 +859,7 @@ impl<'a> Gen<'a> {
                 BinOp::Gt => "fcmp ogt",
                 _ => "fcmp oge",
             };
-            return self.tmp(&format!("{s} double {a}, {b}"));
+            return self.tmp(&format!("{s} {} {a}, {b}", self.reg(&l.ty)));
         }
         let t = self.reg(&l.ty);
         match op {
@@ -975,8 +992,12 @@ impl<'a> Gen<'a> {
                 self.line(&format!("call void @zs_bytes_str(ptr {out}, ptr {arena}, ptr {})", v[0]));
                 self.tmp(&format!("load %str, ptr {out}"))
             }
-            B::Sqrt => self.tmp(&format!("call double @llvm.sqrt.f64(double {})", v[0])),
-            B::Abs if args[0].ty == Ty::Float => self.tmp(&format!("call double @llvm.fabs.f64(double {})", v[0])),
+            B::Sqrt | B::Abs if args[0].ty != Ty::Int => {
+                let f = if b == B::Sqrt { "sqrt" } else { "fabs" };
+                let (t, bits) = if args[0].ty == Ty::Float { ("double", 64) } else { ("float", 32) };
+                self.tmp(&format!("call {t} @llvm.{f}.f{bits}({t} {})", v[0]))
+            }
+            B::Sqrt => unreachable!("the checker makes it a float"),
             B::Abs => {
                 if self.opts.overflow {
                     let ok = self.tmp(&format!("icmp ne i64 {}, {}", v[0], i64::MIN));
@@ -990,7 +1011,8 @@ impl<'a> Gen<'a> {
                     B::Ceil => "ceil",
                     _ => "round",
                 };
-                let x = self.tmp(&format!("call double @llvm.{f}.f64(double {})", v[0]));
+                let x = self.widen(&args[0], &v[0]);
+                let x = self.tmp(&format!("call double @llvm.{f}.f64(double {x})"));
                 self.tmp(&format!("call i64 @llvm.fptosi.sat.i64.f64(double {x})"))
             }
             B::ToStr => {
@@ -999,9 +1021,10 @@ impl<'a> Gen<'a> {
                     Ty::Bool => {
                         self.tmp(&format!("select i1 {v}, %str {{ ptr @.true, i64 4 }}, %str {{ ptr @.false, i64 5 }}"))
                     }
-                    Ty::Float => {
+                    Ty::Float | Ty::Float32 => {
                         let out = self.slot("%str");
-                        self.line(&format!("call void @zs_float_str(ptr {out}, ptr {arena}, double {v})"));
+                        let (f, t) = if args[0].ty == Ty::Float { ("float", "double") } else { ("float32", "float") };
+                        self.line(&format!("call void @zs_{f}_str(ptr {out}, ptr {arena}, {t} {v})"));
                         self.tmp(&format!("load %str, ptr {out}"))
                     }
                     _ => {
@@ -1013,11 +1036,39 @@ impl<'a> Gen<'a> {
                     }
                 }
             }
-            B::IntToFloat => self.tmp(&format!("sitofp i64 {} to double", v[0])),
-            B::FloatToInt => self.tmp(&format!("call i64 @llvm.fptosi.sat.i64.f64(double {})", v[0])),
+            B::IntToFloat => self.tmp(&format!("sitofp i64 {} to {}", v[0], self.reg(&e.ty))),
+            B::ToFloat if e.ty == Ty::Float32 => self.tmp(&format!("fptrunc double {} to float", v[0])),
+            B::ToFloat => self.widen(&args[0], &v[0]),
+            B::FloatToInt => {
+                let x = self.widen(&args[0], &v[0]);
+                self.tmp(&format!("call i64 @llvm.fptosi.sat.i64.f64(double {x})"))
+            }
+            B::Sum | B::Dot => {
+                let Ty::Array(t) = &args[0].ty else { return "undef".into() };
+                let check = format!(", i1 zeroext {}", self.opts.overflow);
+                let (name, ret, check) = match **t {
+                    Ty::Int => ("int", "i64", check.as_str()),
+                    Ty::Byte => ("byte", "i64", ""),
+                    Ty::Float32 => ("float32", "double", ""),
+                    _ => ("float", "double", ""),
+                };
+                let call = if b == B::Dot {
+                    format!("@zs_dot_{name}(ptr {}, ptr {}{check}, {at})", v[0], v[1])
+                } else if check.is_empty() {
+                    format!("@zs_sum_{name}(ptr {})", v[0])
+                } else {
+                    format!("@zs_sum_{name}(ptr {}{check}, {at})", v[0])
+                };
+                self.tmp(&format!("call {ret} {call}"))
+            }
             B::ByteToInt => self.tmp(&format!("zext i8 {} to i64", v[0])),
             B::IntToByte => self.tmp(&format!("trunc i64 {} to i8", v[0])),
         }
+    }
+
+    /// A float of any size, as a double.
+    fn widen(&mut self, a: &TExpr, v: &str) -> String {
+        if a.ty == Ty::Float32 { self.tmp(&format!("fpext float {v} to double")) } else { v.to_string() }
     }
 
     fn set_len(&mut self, a: &str, len: &str, by: i64) {
@@ -1033,6 +1084,7 @@ impl<'a> Gen<'a> {
                 self.line(&format!("call void @zs_print_str(ptr {p})"));
             }
             Ty::Float => self.line(&format!("call void @zs_print_float(double {v})")),
+            Ty::Float32 => self.line(&format!("call void @zs_print_float32(float {v})")),
             Ty::Byte => {
                 let v = self.tmp(&format!("zext i8 {v} to i64"));
                 self.line(&format!("call void @zs_print_int(i64 {v})"));

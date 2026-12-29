@@ -7,6 +7,8 @@ use crate::diag::Span;
 pub enum Ty {
     Int,
     Float,
+    /// A `Float` of 32 bits: half the memory, twice as many in one instruction.
+    Float32,
     Bool,
     /// Storage for one byte. It widens to `Int`, and all arithmetic is on `Int`.
     Byte,
@@ -72,6 +74,10 @@ pub enum Builtin {
     ToStr,
     IntToFloat,
     FloatToInt,
+    /// From any float to the one the expression has.
+    ToFloat,
+    Sum,
+    Dot,
     ByteToInt,
     IntToByte,
 }
@@ -209,6 +215,7 @@ pub fn ty_name(structs: &[Struct], t: &Ty) -> String {
     match t {
         Ty::Int => "Int".into(),
         Ty::Float => "Float".into(),
+        Ty::Float32 => "Float32".into(),
         Ty::Bool => "Bool".into(),
         Ty::Byte => "Byte".into(),
         Ty::Str => "String".into(),

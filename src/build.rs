@@ -168,6 +168,7 @@ fn exports(m: &Module) -> Vec<(&Func, Vec<bool>)> {
 fn c_scalar(t: &Ty) -> &'static str {
     match t {
         Ty::Float => "double",
+        Ty::Float32 => "float",
         Ty::Bool | Ty::Byte => "uint8_t",
         _ => "int64_t",
     }
@@ -299,6 +300,7 @@ fn slot_case(f: &Func, name: &str, index: usize) -> String {
         args.push(match t {
             Ty::Str | Ty::Array(_) => format!("a[{i}].v.p, a[{i}].len"),
             Ty::Float => format!("a[{i}].v.f"),
+            Ty::Float32 => format!("(float)a[{i}].v.f"),
             t => format!("({})a[{i}].v.i", c_scalar(t)),
         });
     }
@@ -306,6 +308,7 @@ fn slot_case(f: &Func, name: &str, index: usize) -> String {
         Ty::Void => (String::new(), None, ""),
         Ty::Str => (String::new(), Some("(char **)&r->v.p, &r->len"), ""),
         Ty::Float => (String::new(), Some("&r->v.f"), ""),
+        Ty::Float32 => ("float z = 0; ".into(), Some("&z"), "r->v.f = z; "),
         t => (format!("{} z = 0; ", c_scalar(t)), Some("&z"), "r->v.i = z; "),
     };
     args.extend(out.map(str::to_string));

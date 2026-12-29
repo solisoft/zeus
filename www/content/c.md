@@ -22,9 +22,10 @@ int32_t stats_summary(const double *xs, int64_t xs_len, double *out, int64_t out
 |---|---|---|
 | `Int` | `int64_t` | `int64_t *result` |
 | `Float` | `double` | `double *result` |
+| `Float32` | `float` | `float *result` |
 | `Bool`, `Byte` | `uint8_t` | `uint8_t *result` |
 | `String` | `const char *`, and its length in bytes | `char **result, int64_t *result_len` |
-| `Int[]`, `Float[]`, `Bool[]`, `Byte[]` | an address and a number of elements | not possible |
+| `Int[]`, `Float[]`, `Float32[]`, `Bool[]`, `Byte[]` | an address and a number of elements | not possible |
 
 An array is used in place, without a copy. It is `const` when the compiler has proved that the function only reads it.
 

@@ -124,6 +124,17 @@ class Difference(unittest.TestCase):
             wanted = SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks()[:-1]
             self.assertEqual(self.common(a, b), [tuple(m) for m in wanted], (a, b))
 
+    def test_floats_of_32_bits(self):
+        singles = library("singles")
+        xs = array("f", [1.5, 2.5, 0.1])
+        self.assertEqual(singles.scale(xs, 2), 8.200000002980232)
+        self.assertEqual(list(xs), [3.0, 5.0, 0.20000000298023224])
+        self.assertEqual(singles.half(0.2), 0.10000000149011612)
+        self.assertEqual(singles.similarity([1, 0], (1.0, 1.0)), 1.0)
+        with self.assertRaisesRegex(TypeError, r"`xs` must hold Float32 items \(format 'f'\), got format 'd'"):
+            singles.scale(array("d", [1.0]), 2)
+        with self.assertRaisesRegex(TypeError, "`x` must be a Float32, got str"):
+            singles.half("0.2")
 
     def test_an_endless_recursion_is_an_error(self):
         down = library("deep").down

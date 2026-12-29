@@ -4,6 +4,7 @@
 //!   must get exactly that error, and no other line may get one. Text between
 //!   backquotes after the code is the correction to suggest.
 //! - `fail/`: programs that stop while running, with the message on line 1.
+//! - `run/`: programs that only Zeus runs. The `.out` file is the answer.
 //! - `soli/`: programs that mean the same in Soli and in Zeus. The `.out` file
 //!   is the answer, and Soli is asked too when it is installed.
 
@@ -130,6 +131,20 @@ fn stops_on_runtime_errors() {
     });
 }
 
+/// The output of a program, whatever the options.
+fn prints(f: &str, want: &str) -> Result<(), String> {
+    for extra in [&[][..], &["--wrap"], &["--native"]] {
+        let out = zeus(&[&["run", f], extra].concat());
+        same(&format!("zeus {extra:?}"), &(text(&out.stdout) + &text(&out.stderr)), want)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn runs_programs() {
+    each("tests/run", |f| prints(f, &read(root(f).with_extension("out"))));
+}
+
 #[test]
 fn agrees_with_soli() {
     let tmp = Temp::new("soli");
@@ -139,10 +154,7 @@ fn agrees_with_soli() {
     }
     each("tests/soli", |f| {
         let want = read(root(f).with_extension("out"));
-        for extra in [&[][..], &["--wrap"], &["--native"]] {
-            let out = zeus(&[&["run", f], extra].concat());
-            same(&format!("zeus {extra:?}"), &(text(&out.stdout) + &text(&out.stderr)), &want)?;
-        }
+        prints(f, &want)?;
         if soli {
             let copy = tmp.file(&f.replace('/', "_").replace(".zs", ".sl"));
             std::fs::copy(root(f), &copy).unwrap();
@@ -249,7 +261,7 @@ fn is_called_from_python() {
         return;
     }
     let tmp = Temp::new("python");
-    for file in ["examples/stats", "examples/diff", "tests/lib/writes", "tests/lib/deep"] {
+    for file in ["examples/stats", "examples/diff", "tests/lib/writes", "tests/lib/deep", "tests/lib/singles"] {
         let so = tmp.lib(file.rsplit('/').next().unwrap());
         let out = zeus(&["build", &format!("{file}.zs"), "--lib", "-o", &so]);
         assert!(out.status.success(), "{}", text(&out.stderr));

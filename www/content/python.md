@@ -31,11 +31,12 @@ Loading a library runs native code. Never build the path from a request.
 | Zeus | Python gives | Python receives |
 |---|---|---|
 | `Int` | an `int` | an `int` |
-| `Float` | a `float` or an `int` | a `float` |
+| `Float`, `Float32` | a `float` or an `int` | a `float` |
 | `Bool` | a `bool` | a `bool` |
 | `Byte` | an `int` from 0 to 255 | an `int` |
 | `String` | a `str` | a `str` |
 | `Float[]` | `array("d")` or a NumPy array of `float64` | |
+| `Float32[]` | `array("f")` or a NumPy array of `float32` | |
 | `Int[]` | `array("q")` or a NumPy array of `int64` | |
 | `Byte[]` | `bytes`, `bytearray` or `array("B")` | |
 | `Bool[]` | a NumPy array of `bool` | |

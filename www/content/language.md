@@ -8,15 +8,29 @@ The syntax is Soli's. This page describes what Zeus accepts, and [ends with the 
 |---|---|---|
 | `Int` | a signed integer of 64 bits | `42`, `1_000`, `0xff`, `0b101` |
 | `Float` | a number of 64 bits, IEEE 754 | `2.5`, `1.5e-7` |
+| `Float32` | the same in 32 bits, about 7 digits | `2.5.to_f32` |
 | `Bool` | `true` or `false` | `n > 0` |
 | `Byte` | an integer from 0 to 255 | `65.to_byte` |
 | `String` | UTF-8 text that cannot change | `"n = #{n}"` |
 | `T[]` | an array of `T`, which can itself be an array | `[1, 2]`, `[[1], [2]]` |
 | a struct | named fields | `Point.new(1.0, 2.0)` |
 
-An `Int` becomes a `Float` where a `Float` is needed, and a `Byte` becomes an `Int`. Every other conversion is written: `to_i`, `to_f`, `to_s`, `to_byte`.
+An `Int` becomes a `Float` or a `Float32` where one is needed, a `Float32` becomes a `Float`, and a `Byte` becomes an `Int`. Every other conversion is written: `to_i`, `to_f`, `to_f32`, `to_s`, `to_byte`.
 
 `Byte` is for storage. Arithmetic on bytes gives an `Int`, so storing the result back takes `.to_byte`, which keeps the low 8 bits.
+
+`Float32` is for large arrays, such as the vectors of an AI model: they take half the memory, and a processor computes twice as many at once. Two `Float32` give a `Float32`, a `Float32` with a `Float` gives a `Float`, and a number written in the source takes the type of the other side.
+
+```zeus run
+let weights: Float32[] = [0.5, 1, 0.1]
+weights[0] *= 3
+mean = weights.sum / weights.length
+print(weights[0], weights[2], mean.to_f32)
+```
+
+```output
+1.5 0.1 0.8666667
+```
 
 ## Variables and constants
 
@@ -167,7 +181,11 @@ print(xs[0])
 | `xs.push_copy(text)` | adds a copy of a string, made [where the array lives](/docs/memory) |
 | `xs.pop` | removes the last element and returns it |
 | `swap(xs, i, j)` | exchanges two elements |
+| `xs.sum` | the sum of an array of numbers: a `Float` for floats, an `Int` for integers |
+| `a.dot(b)` | the sum of the products, element by element; both arrays have the same length |
 | `bytes.to_s` | the text of a `Byte[]` |
+
+`sum` and `dot` are several times faster than a loop, because they add many floats at the same time. The order of the additions is not that of a loop, so the last digits of a result may differ. That order is always the same: every machine gives the same result.
 
 An array is shared, not copied: two variables can name the same one, and a function that receives an array changes the caller's.
 
@@ -267,4 +285,4 @@ A program that uses only what the two languages share prints the same thing in b
 
 ## Not in the language yet
 
-Threads, generics, blocks passed to functions, hashes, modules, `Float32`, explicit vectors, GPU code. The tools lack a formatter and debug information, and the compiler runs on Linux only.
+Threads, generics, blocks passed to functions, hashes, modules, explicit vectors, GPU code. The tools lack a formatter and debug information, and the compiler runs on Linux only.

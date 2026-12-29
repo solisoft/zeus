@@ -220,15 +220,15 @@ void zs_bytes_str(ZStr *out, ZArena *a, const ZArray *x) {
 }
 
 // The shortest digits that read back as the same number, never with an
-// exponent: what Soli prints.
-static int fmt_float(char *out, double v) {
+// exponent: what Soli prints. A Float32 needs fewer, so it says so.
+static int fmt_float(char *out, double v, int single) {
   if (isnan(v)) return sprintf(out, "NaN");
   if (isinf(v)) return sprintf(out, v < 0 ? "-inf" : "inf");
-  if (v == trunc(v) && fabs(v) < 1e15) return sprintf(out, "%.0f", v);
+  if (v == trunc(v) && fabs(v) < (single ? 1e7 : 1e15)) return sprintf(out, "%.0f", v);
   char e[40];
   for (int p = 0; p < 17; p++) {
     snprintf(e, sizeof e, "%.*e", p, v);
-    if (strtod(e, NULL) == v) break;
+    if (single ? strtof(e, NULL) == (float)v : strtod(e, NULL) == v) break;
   }
   char digits[24], *w = out;
   int n = 0, exp = atoi(strchr(e, 'e') + 1);
@@ -266,7 +266,98 @@ void zs_int_str(ZStr *out, ZArena *a, int64_t v) {
 }
 void zs_float_str(ZStr *out, ZArena *a, double v) {
   char b[400];
-  *out = copy(a, b, fmt_float(b, v));
+  *out = copy(a, b, fmt_float(b, v, 0));
+}
+void zs_float32_str(ZStr *out, ZArena *a, float v) {
+  char b[400];
+  *out = copy(a, b, fmt_float(b, v, 1));
+}
+
+// ---- sums ------------------------------------------------------------------
+
+// A sum of floats depends on the order of its additions. Here it is a fixed
+// one, chosen for vector instructions: 128 bytes of partial sums, folded into a
+// double every BLOCK elements, which also keeps a long sum of 32-bit numbers
+// exact enough. Never contracted to a fused multiply-add: every machine gives
+// the same digits.
+#pragma STDC FP_CONTRACT OFF
+#define BLOCK_SUM 1024
+#define ALWAYS static inline __attribute__((always_inline))
+#define SUMS(NAME, T, N) \
+  typedef T NAME##_v __attribute__((vector_size(64), aligned(sizeof(T)), may_alias)); \
+  ALWAYS double NAME(const T *a, const T *b, int64_t n) { \
+    double sum = 0; \
+    int64_t i = 0, whole = n / (2 * N) * (2 * N); \
+    while (i < whole) { \
+      int64_t stop = whole - i > BLOCK_SUM ? i + BLOCK_SUM : whole; \
+      NAME##_v s = {0}, t = {0}; \
+      for (; i < stop; i += 2 * N) { \
+        const NAME##_v *x = (const void *)(a + i), *y = (const void *)(b + i); \
+        s += b ? x[0] * y[0] : x[0]; \
+        t += b ? x[1] * y[1] : x[1]; \
+      } \
+      for (int k = 0; k < N; k++) sum += (double)s[k] + (double)t[k]; \
+    } \
+    for (; i < n; i++) sum += b ? (double)a[i] * (double)b[i] : (double)a[i]; \
+    return sum; \
+  }
+SUMS(sum_float, double, 8)
+SUMS(sum_float32, float, 16)
+
+#ifdef __x86_64__
+// Every processor of the last ten years has AVX2, and a program that has to
+// start on the others cannot use it everywhere.
+#define WIDER(NAME, T) \
+  __attribute__((target("avx2"))) static double NAME##_avx2(const T *a, const T *b, int64_t n) { return NAME(a, b, n); } \
+  static double NAME##_any(const T *a, const T *b, int64_t n) { \
+    return __builtin_cpu_supports("avx2") ? NAME##_avx2(a, b, n) : NAME(a, b, n); \
+  }
+#else
+#define WIDER(NAME, T) static double NAME##_any(const T *a, const T *b, int64_t n) { return NAME(a, b, n); }
+#endif
+WIDER(sum_float, double)
+WIDER(sum_float32, float)
+
+static void same_length(const ZArray *a, const ZArray *b, int32_t line, int32_t col) {
+  if (a->len == b->len) return;
+  char m[120];
+  snprintf(m, sizeof m, "`dot` needs two arrays of the same length, and these have %lld and %lld", (long long)a->len, (long long)b->len);
+  zs_fail(line, col, m);
+}
+double zs_sum_float(const ZArray *a) { return sum_float_any((const double *)a->data, NULL, a->len); }
+double zs_sum_float32(const ZArray *a) { return sum_float32_any((const float *)a->data, NULL, a->len); }
+double zs_dot_float(const ZArray *a, const ZArray *b, int32_t line, int32_t col) {
+  same_length(a, b, line, col);
+  return sum_float_any((const double *)a->data, (const double *)b->data, a->len);
+}
+double zs_dot_float32(const ZArray *a, const ZArray *b, int32_t line, int32_t col) {
+  same_length(a, b, line, col);
+  return sum_float32_any((const float *)a->data, (const float *)b->data, a->len);
+}
+int64_t zs_sum_byte(const ZArray *a) {
+  int64_t sum = 0;
+  for (int64_t i = 0; i < a->len; i++) sum += (uint8_t)a->data[i];
+  return sum;
+}
+static int64_t sum_int(const int64_t *a, const int64_t *b, int64_t n, uint8_t check, int32_t line, int32_t col) {
+  uint64_t wrapped = 0;
+  if (!check) {
+    for (int64_t i = 0; i < n; i++) wrapped += (uint64_t)a[i] * (b ? (uint64_t)b[i] : 1);
+    return (int64_t)wrapped;
+  }
+  int64_t sum = 0;
+  for (int64_t i = 0; i < n; i++) {
+    int64_t x = a[i];
+    if (__builtin_expect((b && __builtin_mul_overflow(x, b[i], &x)) || __builtin_add_overflow(sum, x, &sum), 0)) zs_fail_overflow(line, col);
+  }
+  return sum;
+}
+int64_t zs_sum_int(const ZArray *a, uint8_t check, int32_t line, int32_t col) {
+  return sum_int((const int64_t *)a->data, NULL, a->len, check, line, col);
+}
+int64_t zs_dot_int(const ZArray *a, const ZArray *b, uint8_t check, int32_t line, int32_t col) {
+  same_length(a, b, line, col);
+  return sum_int((const int64_t *)a->data, (const int64_t *)b->data, a->len, check, line, col);
 }
 
 // ---- output, time ----------------------------------------------------------
@@ -278,7 +369,11 @@ void zs_print_int(int64_t v) {
 }
 void zs_print_float(double v) {
   char b[400];
-  fwrite(b, 1, (size_t)fmt_float(b, v), stdout);
+  fwrite(b, 1, (size_t)fmt_float(b, v, 0), stdout);
+}
+void zs_print_float32(float v) {
+  char b[400];
+  fwrite(b, 1, (size_t)fmt_float(b, v, 1), stdout);
 }
 void zs_print_char(int32_t c) { putchar(c); }
 
