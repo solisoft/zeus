@@ -335,7 +335,7 @@ print(group([1, 2, 3, 4]) { |n| n % 2 == 0 }.length)
 
 - A call never names the type: Zeus finds it in the arguments, or in what a block gives. So each type has to appear in a parameter.
 - Zeus compiles one version of the function for each type, as fast as if you had written it for that type.
-- The body can do anything with a `T`. If a type does not allow it, the error is [at the call](/docs/errors#e0213-a-type-that-a-function-cannot-take).
+- The body can do anything with a `T`. If a type does not allow it, the error is [at the call](/docs/errors#e0213).
 - An `export def` has only one version, so it writes its types.
 
 ## Hashes
@@ -411,7 +411,7 @@ the oldest is 36, and next year 37
 true
 ```
 
-The compiler refuses to use an `Int?` as an `Int` before a test: [E0215](/docs/errors#e0215-a-value-that-may-be-nil). It follows the tests, and knows that the value is there:
+The compiler refuses to use an `Int?` as an `Int` before a test: [E0215](/docs/errors#e0215). It follows the tests, and knows that the value is there:
 
 - inside `if x != nil`, and after `return 0 if x == nil`, or `next`, `break` or `panic` in place of `return`
 - on the right of `and` in `x != nil and x > 3`, and of `or` in `x == nil or x > 3`
@@ -520,7 +520,7 @@ The result is the one of the same loop without `parallel`. To make sure of it, t
 - It cannot `print`, nor leave the loop with `break` or `return`. `next` ends the turn.
 - The functions it calls follow the same rules.
 
-[E0214](/docs/errors#e0214-a-turn-that-another-one-could-disturb) shows what to write instead. Two variables may hold the same array, and only the running program knows: the loop checks it before its first turn.
+[E0214](/docs/errors#e0214) shows what to write instead. Two variables may hold the same array, and only the running program knows: the loop checks it before its first turn.
 
 To add numbers, give each turn its own element and add them after the loop, as above.
 
@@ -578,4 +578,4 @@ A program that uses only what the two languages share prints the same thing in b
 
 ## Not in the language yet
 
-Threads that live longer than a loop, structs for any type, explicit vectors, GPU code. The compiler runs on Linux and macOS, not on Windows.
+Methods in structs, `enum` and `match`, structs for any type, threads that live longer than a loop, explicit vectors, GPU code. There are no classes: a struct holds data, and functions work on it. The compiler runs on Linux and macOS, not on Windows.

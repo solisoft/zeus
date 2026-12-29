@@ -7,6 +7,25 @@ describe("the documentation") do
     end
   end
 
+  test("has a section for every link between its pages") do
+    bodies = {}
+    for page in Pages.list()
+      bodies[Pages.path(page[0])] = res_body(get(Pages.path(page[0])))
+    end
+    checked = 0
+    for path in bodies.keys
+      for link in bodies[path].scan("href=\"[^\"#]*#[^\"]+")
+        target = link.replace("href=\"", "").split("#")
+        next if target[0].starts_with?("http")
+
+        body = target[0] == "" ? bodies[path] : bodies[target[0]].to_s
+        assert(body.includes?("id=\"#{target[1]}\""), "#{path} links to #{target.join("#")}")
+        checked += 1
+      end
+    end
+    assert_gt(checked, 40)
+  end
+
   test("answers 404, with the menu, for a page that does not exist") do
     for slug in ["nope", "..%2Fsoli", "overview.md"]
       response = get("/docs/#{slug}")
