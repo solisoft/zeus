@@ -2,7 +2,7 @@
 
 What each version brings, the newest first.
 
-## 0.8, in progress
+## 0.8
 
 Not released yet. The language stops changing: this version makes sure of what is there.
 
