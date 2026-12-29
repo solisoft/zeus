@@ -50,7 +50,7 @@ The body of a function with a `<T>` is checked once with a type that agrees with
 
 The body becomes a function that runs the turns from one number to another. It receives an arena and a copy of the variables it uses, and nothing in it is shared but the arrays.
 
-The runtime cuts the loop into 32 parts for each thread, and each thread takes the next part when it is free, so a few long turns do not make the others wait. The threads live as long as the loop: a library can be unloaded, and a server can fork, without a pool left behind. When a loop has 1,024 turns or more, the time of the first thousandth tells whether the threads are worth it.
+The runtime cuts the loop into 32 parts for each thread, and each thread takes the next part when it is free, so a few long turns do not make the others wait. The threads stay for the next loop. They look out for it during 50 µs, which starts it at once, and then sleep. When two threads of a server call the library at the same time, the second loop has threads of its own. Those that stay end before the library is unloaded, and the child of a `fork` starts others. When a loop has 1,024 turns or more, the time of the first thousandth tells whether the threads are worth it.
 
 An error stops the parts after its own, and lets the ones before end: one of them may fail too, and its error is the one that a loop on one core would give.
 

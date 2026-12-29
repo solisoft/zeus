@@ -140,8 +140,7 @@ int32_t zs_try(ZBody *body, void *env, ZArena *arena, ZFailure *to, int32_t show
 
 // ---- parallel loops --------------------------------------------------------
 
-// The turns go to the threads in parts, in order. The threads live as long as
-// the loop: a library can be unloaded, and a process can fork.
+// The turns go to the threads in parts, in order.
 typedef struct {
   ZTurns *run;
   void **env;
@@ -149,7 +148,7 @@ typedef struct {
   uint64_t turns, size;  // of the loop, and of a part
   _Atomic uint64_t next; // the first part that nobody took
   _Atomic uint64_t end;  // the first part that failed, or the number of parts
-  pthread_mutex_t lock;
+  pthread_mutex_t *lock;
   char error[512];
   ZFailure failure;
 } ZLoop;
@@ -172,26 +171,19 @@ static void take_parts(ZLoop *l) {
       uint64_t first = part * l->size, left = l->turns - first;
       run_turns(l->run, l->env, l->from, first, left < l->size ? left : l->size);
     } else {
-      pthread_mutex_lock(&l->lock);
+      pthread_mutex_lock(l->lock);
       if (part < atomic_load(&l->end)) {
         atomic_store(&l->end, part);
         memcpy(l->error, z_error, sizeof l->error);
         l->failure = failure;
       }
-      pthread_mutex_unlock(&l->lock);
+      pthread_mutex_unlock(l->lock);
     }
   }
   z_inside = 0;
   z_failure = before;
   z_guard = outer;
 }
-static void *worker(void *loop) {
-  take_parts(loop);
-  free(z_spare);
-  z_spare = NULL;
-  return NULL;
-}
-
 enum { CORES = 256 };
 static int cores(void) {
   static _Atomic int known;
@@ -214,26 +206,106 @@ static int64_t nanoseconds(void) {
   return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
 }
 
-void zs_parallel(ZTurns *run, void **env, int64_t from, int64_t to, int32_t inclusive) {
-  if (inclusive ? to < from : to <= from) return;
-  uint64_t turns = (uint64_t)to - (uint64_t)from + (uint64_t)inclusive, first = 0;
-  int threads = z_inside ? 1 : cores();
-  if ((uint64_t)threads > turns) threads = (int)turns;
-  // Starting the threads takes about as long as 0.1 ms of work. When there are
-  // many turns, the time of the first ones tells whether it is worth it.
-  if (threads > 1 && turns >= 1024) {
-    int64_t start = nanoseconds();
-    first = turns / 1024;
-    run_turns(run, env, from, 0, first);
-    if ((nanoseconds() - start) * 1024 < 200000) threads = 1;
-  }
-  if (threads == 1) return run_turns(run, env, from, first, turns - first);
+static void breathe(void) {
+#if defined __x86_64__
+  __builtin_ia32_pause();
+#elif defined __aarch64__
+  __asm__ volatile("yield");
+#endif
+}
 
-  ZLoop l = {.run = run, .env = env, .from = (int64_t)((uint64_t)from + first), .turns = turns - first};
-  uint64_t parts = (uint64_t)threads * 32;
-  l.size = l.turns / parts + (l.turns % parts != 0);
-  atomic_store(&l.end, (l.turns - 1) / l.size + 1);
-  pthread_mutex_init(&l.lock, NULL);
+// The threads that help the first one. Between two loops they stay awake for a
+// moment, as starting the next one is then a matter of nanoseconds, and sleep
+// after that.
+//
+// `door` is the number of the loop, times 2^16, then OPEN while a helper can
+// come in, then how many are in. The first thread closes it when no part is
+// left, and waits only for those that are in.
+enum { OPEN = 1 << 15, INSIDE = OPEN - 1, AWAKE = 50000 };
+typedef struct {
+  _Atomic uint64_t door;
+  _Atomic int places, asleep, waiting, stop;
+  int count;
+  pthread_mutex_t lock;
+  pthread_cond_t work, done;
+  ZLoop loop;
+  pthread_t threads[CORES];
+} ZTeam;
+
+// One team stays for the next calls, and `team_works` tells whether a loop has
+// it. Another loop that a second thread of the host starts then has its own.
+static ZTeam z_team = {.lock = PTHREAD_MUTEX_INITIALIZER, .work = PTHREAD_COND_INITIALIZER, .done = PTHREAD_COND_INITIALIZER};
+static _Atomic int team_works;
+
+// Waits for a loop after number `seen`. 0 is the end.
+static uint64_t next_loop(ZTeam *t, uint64_t seen) {
+  int64_t until = nanoseconds() + AWAKE;
+  for (uint32_t i = 1;; i++) {
+    uint64_t door = atomic_load(&t->door);
+    if (atomic_load(&t->stop)) return 0;
+    if (door >> 16 != seen) return door;
+    breathe();
+    if (i % 64 == 0 && nanoseconds() > until) break;
+  }
+  pthread_mutex_lock(&t->lock);
+  atomic_fetch_add(&t->asleep, 1);
+  while (atomic_load(&t->door) >> 16 == seen && !atomic_load(&t->stop)) pthread_cond_wait(&t->work, &t->lock);
+  atomic_fetch_sub(&t->asleep, 1);
+  pthread_mutex_unlock(&t->lock);
+  return atomic_load(&t->stop) ? 0 : atomic_load(&t->door);
+}
+// A helper touches what is of its own thread only in a loop: the first time may
+// wait for the lock that a system holds while it unloads this library.
+static void *helper(void *team) {
+  ZTeam *t = team;
+  uint64_t seen = 0, door;
+  int used = 0;
+  while ((door = next_loop(t, seen))) {
+    seen = door >> 16;
+    while (door >> 16 == seen && door & OPEN && (int)(door & INSIDE) < atomic_load(&t->places)) {
+      if (!atomic_compare_exchange_weak(&t->door, &door, door + 1)) continue;
+      used = 1;
+      take_parts(&t->loop);
+      if ((atomic_fetch_sub(&t->door, 1) & (OPEN | INSIDE)) == 1 && atomic_load(&t->waiting)) {
+        pthread_mutex_lock(&t->lock);
+        pthread_cond_signal(&t->done);
+        pthread_mutex_unlock(&t->lock);
+      }
+      break;
+    }
+  }
+  if (used) {
+    free(z_spare);
+    z_spare = NULL;
+  }
+  return NULL;
+}
+
+static void gather(ZTeam *t) {
+  memset(t, 0, sizeof *t);
+  pthread_mutex_init(&t->lock, NULL);
+  pthread_cond_init(&t->work, NULL);
+  pthread_cond_init(&t->done, NULL);
+}
+static void dismiss(ZTeam *t) {
+  pthread_mutex_lock(&t->lock);
+  atomic_store(&t->stop, 1);
+  pthread_cond_broadcast(&t->work);
+  pthread_mutex_unlock(&t->lock);
+  while (t->count > 0) pthread_join(t->threads[--t->count], NULL);
+}
+// The child of a fork has none of the helpers.
+static void in_child(void) {
+  gather(&z_team);
+  atomic_store(&team_works, 0);
+}
+static void when_forked(void) { pthread_atfork(NULL, NULL, in_child); }
+// Before this library is unloaded, or the process ends.
+__attribute__((destructor)) static void unload(void) {
+  if (!atomic_exchange(&team_works, 1)) dismiss(&z_team);
+}
+static void hire(ZTeam *t, int count) {
+  if (t->count >= count) return;
   // Like the first thread: as much room to recurse, and no less.
   pthread_attr_t attr;
   struct rlimit stack;
@@ -245,17 +317,74 @@ void zs_parallel(ZTurns *run, void **env, int64_t from, int64_t to, int32_t incl
   sigset_t all, mask;
   sigfillset(&all);
   pthread_sigmask(SIG_SETMASK, &all, &mask);
-  pthread_t others[CORES];
-  int started = 0;
-  while (started < threads - 1 && !pthread_create(&others[started], &attr, worker, &l)) started++;
+  while (t->count < count && !pthread_create(&t->threads[t->count], &attr, helper, t)) t->count++;
   pthread_sigmask(SIG_SETMASK, &mask, NULL);
   pthread_attr_destroy(&attr);
-  take_parts(&l);
-  while (started > 0) pthread_join(others[--started], NULL);
-  pthread_mutex_destroy(&l.lock);
-  if (atomic_load(&l.end) != (l.turns - 1) / l.size + 1) {
-    l.failure.message.ptr = l.error;
-    fail(l.failure);
+}
+
+void zs_parallel(ZTurns *run, void **env, int64_t from, int64_t to, int32_t inclusive) {
+  if (inclusive ? to < from : to <= from) return;
+  uint64_t turns = (uint64_t)to - (uint64_t)from + (uint64_t)inclusive, first = 0;
+  int threads = z_inside ? 1 : cores();
+  if ((uint64_t)threads > turns) threads = (int)turns;
+  // Starting the threads takes about as long as 0.1 ms of work, and a few
+  // microseconds when they are awake. With many turns, the time of the first
+  // ones tells whether it is worth it.
+  if (threads > 1 && turns >= 1024) {
+    int64_t start = nanoseconds();
+    first = turns / 1024;
+    run_turns(run, env, from, 0, first);
+    int awake = atomic_load(&z_team.door) && !atomic_load(&z_team.asleep) && !atomic_load(&team_works);
+    if ((nanoseconds() - start) * 1024 < (awake ? 20000 : 200000)) threads = 1;
+  }
+  if (threads == 1) return run_turns(run, env, from, first, turns - first);
+
+  int own = atomic_exchange(&team_works, 1);
+  ZTeam *t = own ? malloc(sizeof *t) : &z_team;
+  if (!t) zs_fail(0, 0, "out of memory");
+  if (own) gather(t);
+  static pthread_once_t once = PTHREAD_ONCE_INIT;
+  if (!own) pthread_once(&once, when_forked);
+  ZLoop *l = &t->loop;
+  l->lock = &t->lock;
+  l->run = run, l->env = env, l->from = (int64_t)((uint64_t)from + first), l->turns = turns - first;
+  uint64_t parts = (uint64_t)threads * 32;
+  l->size = l->turns / parts + (l->turns % parts != 0);
+  uint64_t count = (l->turns - 1) / l->size + 1;
+  atomic_store(&l->next, 0);
+  atomic_store(&l->end, count);
+  atomic_store(&t->places, threads - 1);
+  atomic_store(&t->door, ((atomic_load(&t->door) >> 16) + 1) << 16 | OPEN);
+  if (atomic_load(&t->asleep)) {
+    pthread_mutex_lock(&t->lock);
+    pthread_cond_broadcast(&t->work);
+    pthread_mutex_unlock(&t->lock);
+  }
+  hire(t, threads - 1);
+  take_parts(l);
+  uint64_t door = atomic_fetch_and(&t->door, ~(uint64_t)OPEN);
+  for (int i = 0; i < 2000 && door & INSIDE; i++) breathe(), door = atomic_load(&t->door);
+  if (door & INSIDE) {
+    pthread_mutex_lock(&t->lock);
+    atomic_store(&t->waiting, 1);
+    while (atomic_load(&t->door) & INSIDE) pthread_cond_wait(&t->done, &t->lock);
+    atomic_store(&t->waiting, 0);
+    pthread_mutex_unlock(&t->lock);
+  }
+  ZFailure failure = l->failure;
+  int failed = atomic_load(&l->end) != count;
+  char error[sizeof l->error];
+  if (failed) memcpy(error, l->error, sizeof error);
+  if (own) {
+    dismiss(t);
+    pthread_mutex_destroy(&t->lock), pthread_cond_destroy(&t->work), pthread_cond_destroy(&t->done);
+    free(t);
+  } else {
+    atomic_store(&team_works, 0);
+  }
+  if (failed) {
+    failure.message.ptr = error;
+    fail(failure);
   }
 }
 

@@ -503,6 +503,26 @@ fn builds_a_library_for_c() {
     assert_eq!(text(&run.stdout) + &text(&run.stderr), "host ok\n");
 }
 
+/// The threads of parallel loops survive a call, and not the library: see
+/// `tests/host/threads.c`.
+#[test]
+fn keeps_threads_between_calls() {
+    let tmp = Temp::new("threads");
+    let (so, host) = (tmp.lib("threads"), tmp.file("host"));
+    let out = zeus(&["build", "tests/host/threads.zs", "--lib", "-o", &so]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let cc = Command::new("clang")
+        .args(["-Wall", "-Werror", "tests/host/threads.c", "-o", &host, "-ldl", "-lpthread"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .unwrap();
+    assert!(cc.status.success(), "{}", text(&cc.stderr));
+    for threads in ["2", "5", "16"] {
+        let run = Command::new(&host).arg(&so).env("ZEUS_THREADS", threads).output().unwrap();
+        assert_eq!(text(&run.stdout) + &text(&run.stderr), "threads ok\n", "with {threads} threads");
+    }
+}
+
 fn has_webassembly() -> bool {
     let has = |program: &str, ask: &str, word: &str| {
         Command::new(program).arg(ask).output().is_ok_and(|o| text(&o.stdout).contains(word))
