@@ -1,0 +1,34 @@
+# Changelog
+
+What each version brings, the newest first.
+
+## 0.2, in progress
+
+Not released yet: this is what works today on the way to it.
+
+**Language**
+
+- Hashes: `Hash<String, Int>`, with `get`, `has_key`, `delete`, `keys`, `values` and `each do |key, value|`, written as in Soli. A missing key stops the program with its name. [Hashes](/docs/language#hashes) has the details.
+- `xs.each do |x|` on arrays.
+- `Float32` and `Float32[]`: half the memory of a `Float`, and twice as many numbers computed at once. They cross to C and to Python.
+- `xs.sum` adds an array of numbers, and `a.dot(b)` the products of two. 100,000 products of 4,000 floats take 44 ms instead of 263 with a loop, and 17 ms with `Float32`. Every machine gives the same digits.
+- A function that calls itself without end stops with `too many nested calls` and the line. It used to crash the program, or the server that had loaded the library.
+
+**Speed**
+
+- Builds are two to six times faster: 62 ms instead of 135 for `fib`, and under a second instead of 6 for a library of 10,000 lines. The runtime is compiled once and kept, and a long program is cut into parts compiled at the same time.
+- Small recursive functions are up to twice as fast: `fib(38)` takes 76 ms instead of 157.
+
+**To know when you upgrade**
+
+- The first build after an installation takes about 0.25 s, the time to compile the runtime. It is kept in `~/.cache/zeus`, a folder you can delete at any time.
+
+## 0.1.0, December 28, 2026
+
+The first version, on Linux.
+
+- The language: Soli's syntax, with types that are always known and mostly deduced. Structs are values, and there are arrays, strings, constants and calls to C. [Language](/docs/language) has it all.
+- Memory freed in blocks with `arena`, and a compiler that refuses a value used after its arena. [Memory](/docs/memory) explains how.
+- Checks for array bounds, integer overflow and division by zero, with the line in the message. `--wrap` turns the overflow check off.
+- `zeus build --lib` makes a shared library, with its C header and a manifest. It can be called [from Soli](/docs/soli), [from Python](/docs/python) and [from C](/docs/c).
+- Tools for editors and AI agents: `zeus check --json` reports errors as data, `zeus fix` applies the safe corrections, and `zeus context` prints what is needed to change one function.

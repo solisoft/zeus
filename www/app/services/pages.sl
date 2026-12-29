@@ -17,7 +17,8 @@ const DOC_GROUPS = [
     ["command-line", "Command line"],
     ["errors", "Errors"],
     ["performance", "Performance"],
-    ["internals", "Inside the compiler"]
+    ["internals", "Inside the compiler"],
+    ["changelog", "Changelog"]
   ]}
 ]
 
