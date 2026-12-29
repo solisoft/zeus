@@ -133,7 +133,7 @@ impl Checker<'_> {
     fn may_hold(&self, t: &Ty, inner: &Ty, seen: &mut Vec<usize>) -> bool {
         t == inner
             || match t {
-                Ty::Array(t) | Ty::Hash(_, t) => self.may_hold(t, inner, seen),
+                Ty::Array(t) | Ty::Hash(_, t) | Ty::Opt(t) => self.may_hold(t, inner, seen),
                 Ty::Struct(i) if !seen.contains(i) => {
                     seen.push(*i);
                     self.structs[*i].fields.iter().any(|(_, t)| self.may_hold(t, inner, seen))
@@ -169,6 +169,12 @@ impl Checker<'_> {
                 let (key, value) = (self.new_var("", *k, e.reg, false), self.new_var("", *t, e.reg, false));
                 let ok = self.search(self.read(value, span), w, msg, path, &mut body);
                 out.push(TStmt::ForHash { key, value: Some(value), hash: e, body });
+                ok
+            }
+            Ty::Opt(_) => {
+                let cond = self.plain(TKind::Field(Box::new(e.clone()), 0), Ty::Bool, span);
+                let ok = self.search(self.inner(e), w, msg, path, &mut body);
+                out.push(TStmt::If { cond, then: body, els: Vec::new() });
                 ok
             }
             Ty::Struct(i) if !path.contains(&i) => {

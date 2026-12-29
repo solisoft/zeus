@@ -170,8 +170,8 @@ impl Layout<'_> {
         let in_block = matches!(self.open.last(), Some((Kind::Brace, _)));
 
         let value = match &self.before {
-            Some(Tok::Ident(_) | Tok::Int(_) | Tok::Float(_) | Tok::Str(_) | Tok::Kw("true" | "false")) => true,
-            Some(Tok::Op(o)) => matches!(*o, ")" | "]" | "}") && !self.vars,
+            Some(Tok::Ident(_) | Tok::Int(_) | Tok::Float(_) | Tok::Str(_) | Tok::Kw("true" | "false" | "nil")) => true,
+            Some(Tok::Op(o)) => matches!(*o, ")" | "]" | "}" | "?") && !self.vars,
             _ => false,
         };
         let called = matches!(self.before, Some(Tok::Ident(_)));
@@ -179,7 +179,7 @@ impl Layout<'_> {
         let shut = self.angles > 0 && matches!(op, ">" | ">>");
         let tight = match op {
             "}" => !in_block,
-            "," | ")" | "]" | "." | ".." | "..." | ":" => true,
+            "," | ")" | "]" | "." | ".." | "..." | ":" | "?" => true,
             "(" => called,
             "[" => value,
             "|" => self.bars,

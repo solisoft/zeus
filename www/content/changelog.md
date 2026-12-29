@@ -12,6 +12,8 @@ Not released yet.
 - Your own functions can receive a block, with a parameter such as `ok: Fn(Int) -> Bool`.
 - Functions for any type: `def largest<T>(xs: T[]) -> T`, compiled once for each type that a call needs. [Functions for any type](/docs/language#functions-for-any-type) explains it.
 - The name of a function can end with `?`.
+- Values that can be absent: `Int?`, `String?` or any type followed by `?`, with `nil`, `x ?? other` and `x ??= other`, written as in Soli. The compiler refuses to use one before a test, so `nil` never stops a program. [Values that can be absent](/docs/language#values-that-can-be-absent) shows the tests that it follows.
+- `h.get(k)` gives `nil` when a key is missing, and `xs.find { |x| … }` when no element fits.
 - `parallel for i in 0...n` runs the turns of a loop on all the cores, with the result of the same loop on one. The compiler refuses a turn that could disturb another. [Several cores](/docs/language#several-cores) has the rules.
 
 **Libraries**

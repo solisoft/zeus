@@ -14,6 +14,7 @@ The syntax is Soli's. This page describes what Zeus accepts, and [ends with the 
 | `String` | UTF-8 text that cannot change | `"n = #{n}"` |
 | `T[]` | an array of `T`, which can itself be an array | `[1, 2]`, `[[1], [2]]` |
 | a struct | named fields | `Point.new(1.0, 2.0)` |
+| `T?` | a `T`, or [`nil`](#values-that-can-be-absent) | `let age: Int? = nil` |
 
 An `Int` becomes a `Float` or a `Float32` where one is needed, a `Float32` becomes a `Float`, and a `Byte` becomes an `Int`. Every other conversion is written: `to_i`, `to_f`, `to_f32`, `to_s`, `to_byte`.
 
@@ -255,6 +256,7 @@ labels.each_with_index { |label, i| print(i, label) }
 | `xs.map { \|x\| … }` | an array of what the block gives |
 | `xs.filter { \|x\| … }`, `xs.select` | an array of the elements for which the block gives `true` |
 | `xs.reduce(fn(acc, x) …, start)` | one value, built from `start` and each element in turn |
+| `xs.find { \|x\| … }` | the first element for which the block gives `true`, or [`nil`](#values-that-can-be-absent) |
 | `xs.any? { \|x\| … }`, `xs.all?` | whether the block gives `true` for one element, or for all |
 | `xs.sort` | a sorted copy, for numbers, `Bool` and strings |
 | `xs.sort_by { \|x\| … }` | a copy in the order of what the block gives: a number, a `Bool` or a string |
@@ -360,6 +362,7 @@ A key is an `Int` or a `String`, and a value has any type. The pairs stay in the
 |---|---|
 | `h[k]` | the value of a key; stops the program when the key is missing |
 | `h[k] = v` | adds the key, or replaces its value |
+| `h.get(k)` | the value of a key, or [`nil`](#values-that-can-be-absent) when it is missing |
 | `h.get(k, other)` | the value of a key, or `other` when it is missing |
 | `h.has_key(k)` | is the key there? |
 | `h.delete(k)` | removes the key, if it is there |
@@ -369,6 +372,63 @@ A key is an `Int` or a `String`, and a value has any type. The pairs stay in the
 `h.each do |key, value|` goes over the pairs, and `for key in h` over the keys. A loop can delete keys and change values, but the program stops if it adds a key. `break` and `next` work in the [block](#blocks); to `return` from inside, use `for`.
 
 A hash is shared like an array. It copies a text that would not live as long as itself, so a word cut out in an [arena](/docs/memory) can be a key of a hash made before it.
+
+## Values that can be absent
+
+An `Int?` is an `Int` or `nil`. Any type can be followed by a `?`, and no other type accepts `nil`.
+
+```zeus run
+struct Person
+  name: String
+  age: Int?
+end
+
+def oldest(people: Person[]) -> Int?
+  let best: Int? = nil
+  for p in people
+    age = p.age
+    next if age == nil
+
+    best = age if best == nil or age > best
+  end
+  best
+end
+
+people = [Person.new(name: "Ada", age: 36), Person.new(name: "Alan")]
+age = oldest(people)
+if age != nil
+  print("the oldest is #{age}, and next year #{age + 1}")
+end
+print(oldest([]) ?? 0)
+
+found = people.find { |p| p.name == "Bob" }
+print(found == nil)
+```
+
+```output
+the oldest is 36, and next year 37
+0
+true
+```
+
+The compiler refuses to use an `Int?` as an `Int` before a test: [E0215](/docs/errors#e0215-a-value-that-may-be-nil). It follows the tests, and knows that the value is there:
+
+- inside `if x != nil`, and after `return 0 if x == nil`, or `next`, `break` or `panic` in place of `return`
+- on the right of `and` in `x != nil and x > 3`, and of `or` in `x == nil or x > 3`
+- after an assignment such as `x = 3`
+
+It knows it of variables only. Give a name to a field or to an element, then test the name, as `age` in the example.
+
+| Expression | Gives |
+|---|---|
+| `x == nil`, `x.nil?`, `x != nil` | is it there? |
+| `x ?? other` | the value, or `other` in place of `nil` |
+| `x ??= other` | assigns `other` when `x` is `nil` |
+| `x == 3` | `false` when `x` is `nil`: no test is needed to compare |
+
+`??` goes last: `n + x ?? 0` is `(n + x) ?? 0`, so write `n + (x ?? 0)`.
+
+`Struct.new` can leave out a field whose type accepts `nil`. `Int?[]` is an array whose elements may be `nil`, and `Int[]?` an array that may be absent. An `Int?` takes 16 bytes, and cannot cross to C.
 
 ## Strings
 
@@ -501,11 +561,12 @@ For the other direction, see [Libraries for C](/docs/c).
 
 A program that uses only what the two languages share prints the same thing in both, and the test suite checks it. They differ here:
 
-- A condition must be a `Bool`. There is no truthiness, and no `nil`.
+- A condition must be a `Bool`. There is no truthiness: write `x != nil`, not `if x`.
+- A value that may be `nil` has a type that says so, and the compiler asks for a test. In Soli, using `nil` stops the program.
 - A variable keeps its type, and one made in a block ends with it.
 - The fields of a struct can be assigned.
 - `Array.new(n, value)`, `swap`, `push_copy` and `parallel for` exist only in Zeus.
-- A key that is missing from a hash is an error, not `nil`, and `delete` gives no value.
+- `h[k]` is an error when the key is missing. `h.get(k)` gives `nil`, as in Soli. `delete` gives no value.
 - A file uses only the names of the files it imports. In Soli every imported name is visible everywhere.
 - A `return` inside a block is refused. In Soli it leaves only the block.
 - `next` and `break` work in the block of `each`, and are refused in a block that gives a value.

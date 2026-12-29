@@ -6,6 +6,8 @@ use crate::diag::Span;
 pub enum TypeExpr {
     Name(String, Span),
     Array(Box<TypeExpr>, Span),
+    /// `T?`
+    Opt(Box<TypeExpr>, Span),
     /// `Hash<K, V>`
     Hash(Box<TypeExpr>, Box<TypeExpr>, Span),
     /// `Fn(A, B) -> C`
@@ -15,7 +17,11 @@ pub enum TypeExpr {
 impl TypeExpr {
     pub fn span(&self) -> Span {
         match self {
-            TypeExpr::Name(_, s) | TypeExpr::Array(_, s) | TypeExpr::Hash(_, _, s) | TypeExpr::Fn(_, _, s) => *s,
+            TypeExpr::Name(_, s)
+            | TypeExpr::Array(_, s)
+            | TypeExpr::Opt(_, s)
+            | TypeExpr::Hash(_, _, s)
+            | TypeExpr::Fn(_, _, s) => *s,
         }
     }
 }
@@ -86,12 +92,15 @@ pub enum ExprKind {
     Int(i64),
     Float(f64),
     Bool(bool),
+    Nil,
     Str(String),
     Interp(Vec<Expr>),
     Name(String),
     Bin(BinOp, Box<Expr>, Box<Expr>),
     And(Box<Expr>, Box<Expr>),
     Or(Box<Expr>, Box<Expr>),
+    /// `a ?? b`
+    OrElse(Box<Expr>, Box<Expr>),
     Not(Box<Expr>),
     Neg(Box<Expr>),
     Call {

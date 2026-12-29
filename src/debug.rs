@@ -236,6 +236,10 @@ impl Debug {
                 self.fields(m, id, &name, &m.structs[*s].fields);
                 id
             }
+            Ty::Opt(t) => {
+                self.fields(m, id, &name, &[("there".into(), Ty::Bool), ("value".into(), (**t).clone())]);
+                id
+            }
             _ => self.shared_node(id, &basic(64, "signed")),
         }
     }
@@ -261,6 +265,10 @@ fn layout(m: &Module, fields: &[(String, Ty)]) -> (Vec<(usize, usize)>, usize, u
             Ty::Str => (16, 8),
             Ty::Struct(s) => {
                 let (_, size, a) = layout(m, &m.structs[*s].fields);
+                (size, a)
+            }
+            Ty::Opt(t) => {
+                let (_, size, a) = layout(m, &[(String::new(), Ty::Bool), (String::new(), (**t).clone())]);
                 (size, a)
             }
             _ => (8, 8),

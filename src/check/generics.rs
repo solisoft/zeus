@@ -87,10 +87,11 @@ impl<'a> Checker<'a> {
         }
         let block = |t: &Ty| matches!(t, Ty::Fn(..));
         let mut out: Vec<TExpr> = args.iter().map(|a| self.bad(a.span)).collect();
-        // A literal takes the type that the other arguments decide.
-        for late in [false, true] {
+        // A literal takes the type that the other arguments decide, and nil has
+        // none of its own.
+        for turn in 0..3 {
             for (i, (a, (_, t))) in args.iter().zip(&params).enumerate() {
-                if block(t) || late != (decl.is_some() && is_literal(a)) {
+                if block(t) || turn != if decl.is_some() { doubt(a) } else { 0 } {
                     continue;
                 }
                 out[i] = match decl {
@@ -284,7 +285,7 @@ impl<'a> Checker<'a> {
 fn mentions(t: &TypeExpr, name: &str) -> bool {
     match t {
         TypeExpr::Name(n, _) => n == name,
-        TypeExpr::Array(t, _) => mentions(t, name),
+        TypeExpr::Array(t, _) | TypeExpr::Opt(t, _) => mentions(t, name),
         TypeExpr::Hash(k, v, _) => mentions(k, name) || mentions(v, name),
         TypeExpr::Fn(params, ret, _) => params.iter().any(|t| mentions(t, name)) || mentions(ret, name),
     }
@@ -298,7 +299,8 @@ fn learn(t: &TypeExpr, ty: &Ty, types: &mut Types) {
                 *known = Some(ty.clone());
             }
         }
-        (TypeExpr::Array(t, _), Ty::Array(ty)) => learn(t, ty, types),
+        (TypeExpr::Array(t, _), Ty::Array(ty)) | (TypeExpr::Opt(t, _), Ty::Opt(ty)) => learn(t, ty, types),
+        (TypeExpr::Opt(t, _), ty) => learn(t, ty, types),
         (TypeExpr::Hash(k, v, _), Ty::Hash(key, value)) => {
             learn(k, key, types);
             learn(v, value, types);
@@ -310,19 +312,21 @@ fn learn(t: &TypeExpr, ty: &Ty, types: &mut Types) {
 pub fn unknown(t: &Ty) -> bool {
     match t {
         Ty::Error => true,
-        Ty::Array(t) => unknown(t),
+        Ty::Array(t) | Ty::Opt(t) => unknown(t),
         Ty::Hash(k, v) => unknown(k) || unknown(v),
         _ => false,
     }
 }
 
-/// Does it leave a doubt about its type? `1` can be a Float, and `[]` anything.
-fn is_literal(e: &Expr) -> bool {
+/// How much doubt does it leave about its type? `1` can be a Float, and `[]` or
+/// `nil` anything.
+fn doubt(e: &Expr) -> usize {
     match &e.kind {
-        ExprKind::Int(_) | ExprKind::Float(_) => true,
-        ExprKind::Neg(e) => is_literal(e),
-        ExprKind::Array(items) => items.iter().all(is_literal),
-        ExprKind::Hash(items) => items.is_empty(),
-        _ => false,
+        ExprKind::Nil => 2,
+        ExprKind::Int(_) | ExprKind::Float(_) => 1,
+        ExprKind::Neg(e) => doubt(e),
+        ExprKind::Array(items) if items.iter().all(|e| doubt(e) > 0) => 1,
+        ExprKind::Hash(items) if items.is_empty() => 1,
+        _ => 0,
     }
 }

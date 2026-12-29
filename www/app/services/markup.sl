@@ -31,6 +31,7 @@ const RUBY_WORDS = [
   "while",
   "try",
   "catch",
+  "nil",
   "null"
 ]
 const C_WORDS = ["const", "for", "if", "return", "struct", "typedef", "union"]

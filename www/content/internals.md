@@ -52,6 +52,12 @@ Finding what a turn may write is the work of the analysis that already tells Pyt
 
 An index is compared with the length of the array, and a wrong one stops the program with its line. In a short loop `for i in a...b` that uses `xs[i]`, Zeus compares `a` and `b` with the length once, before the first turn. When they fit, a copy of the loop without the checks runs, and LLVM can use vectors. When they do not, the other copy runs, and stops at the right turn. A loop that takes elements out of an array, or that holds another loop, checks each index.
 
+## How absent values are compiled
+
+A `T?` is a struct of a byte, which says whether the value is there, and the value. No memory is allocated for it.
+
+The checker keeps the set of variables that hold a value at each line. A condition adds some to each side of an `if`, and what is known on both sides stays known after it. The code of a loop, or of a block, starts without the variables that it assigns, because it may run again. 4,300 programs written at random, with tests, loops, blocks and assignments mixed, gave the same output in Soli, where using `nil` is an error.
+
 ## How lifetimes are checked
 
 Each value has a `Region`: two arena depths, where 0 is the program itself, 1 the caller's arena, and 2 and up the `arena` blocks around the code.

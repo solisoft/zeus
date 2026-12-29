@@ -154,13 +154,13 @@ end
 
 Return one `String` with a separator, or the positions of the words in an `Int[]`.
 
-### E0212: an empty array or hash without a type
+### E0212: an empty array, an empty hash or `nil` without a type
 
 ```zeus E0212
 xs = []
 ```
 
-Write `let xs: Int[] = []`, or `let h: Hash<String, Int> = {}`.
+Write `let xs: Int[] = []`, `let h: Hash<String, Int> = {}`, or `let x: Int? = nil`.
 
 ### E0213: a type that a function cannot take
 
@@ -258,6 +258,38 @@ parallel for i in 0...xs.length
   fill(xs, i)
 end
 ```
+
+### E0215: a value that may be nil
+
+An `Int?` can be [absent](/docs/language#values-that-can-be-absent), so its value is only for the code that comes after a test.
+
+```zeus E0215
+ages = {"ada": 36}
+age = ages.get("bob")
+print(age + 1)
+```
+
+```error
+error[E0215]: `age` may be nil here
+ --> main.zs:3:7
+  |
+3 | print(age + 1)
+  |       ^^^
+  = help: test it first, as in `if age != nil`, or say what replaces nil: `(age ?? …)`
+```
+
+```zeus run
+ages = {"ada": 36}
+age = ages.get("bob")
+print(age + 1) if age != nil
+print((age ?? 17) + 1)
+```
+
+```output
+18
+```
+
+A test is forgotten when a loop or a block can assign the variable again. The same code reports `nil` given where a type does not accept it, and a test on a value that is never `nil`.
 
 ## Flow
 

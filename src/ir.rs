@@ -18,10 +18,19 @@ pub enum Ty {
     /// Keys are `Int` or `Str`.
     Hash(Box<Ty>, Box<Ty>),
     Struct(usize),
+    /// A value, or nil.
+    Opt(Box<Ty>),
     /// A block, which only a parameter can hold: what it takes, what it gives.
     Fn(Vec<Ty>, Box<Ty>),
     /// Already reported: agrees with everything, so that one mistake is one error.
     Error,
+}
+
+impl Ty {
+    /// `t?`. One that already accepts nil stays as it is.
+    pub fn opt(t: Ty) -> Ty {
+        if matches!(t, Ty::Opt(_)) { t } else { Ty::Opt(Box::new(t)) }
+    }
 }
 
 /// Where the memory behind a value may live, as arena depths: 0 is the program
@@ -286,6 +295,9 @@ impl Module {
     }
 }
 
+/// Stands for a type that nobody knows yet. No name in a program has a space.
+pub const UNKNOWN: &str = " ";
+
 pub fn ty_name(structs: &[Struct], t: &Ty) -> String {
     match t {
         Ty::Int => "Int".into(),
@@ -298,12 +310,13 @@ pub fn ty_name(structs: &[Struct], t: &Ty) -> String {
         Ty::Array(t) => format!("{}[]", ty_name(structs, t)),
         Ty::Hash(k, v) => format!("Hash<{}, {}>", ty_name(structs, k), ty_name(structs, v)),
         Ty::Struct(i) => structs[*i].name.clone(),
+        Ty::Opt(t) => format!("{}?", ty_name(structs, t)),
         Ty::Fn(params, ret) => {
             let params: Vec<String> = params.iter().map(|t| ty_name(structs, t)).collect();
             let ret = if **ret == Ty::Void { "Void".into() } else { ty_name(structs, ret) };
             format!("Fn({}) -> {ret}", params.join(", "))
         }
-        Ty::Error => "?".into(),
+        Ty::Error => UNKNOWN.into(),
     }
 }
 
@@ -368,7 +381,7 @@ pub fn walk<'a>(b: &'a [TStmt], see: &mut dyn FnMut(Node<'a>)) {
     }
 }
 
-fn walk_expr<'a>(e: &'a TExpr, see: &mut dyn FnMut(Node<'a>)) {
+pub fn walk_expr<'a>(e: &'a TExpr, see: &mut dyn FnMut(Node<'a>)) {
     see(Node::Expr(e));
     match &e.kind {
         TKind::Bin(_, a, b) | TKind::And(a, b) | TKind::Or(a, b) | TKind::Index(a, b) | TKind::ArrayFill(a, b) => {

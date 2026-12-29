@@ -143,11 +143,16 @@ impl Parser {
         } else {
             TypeExpr::Name(name, span)
         };
-        while self.eat_op("[") {
-            self.op("]")?;
-            ty = TypeExpr::Array(Box::new(ty), span.to(self.prev()));
+        loop {
+            if self.eat_op("[") {
+                self.op("]")?;
+                ty = TypeExpr::Array(Box::new(ty), span.to(self.prev()));
+            } else if self.eat_op("?") {
+                ty = TypeExpr::Opt(Box::new(ty), span.to(self.prev()));
+            } else {
+                return Ok(ty);
+            }
         }
-        Ok(ty)
     }
 
     fn function(&mut self) -> Res<FnDecl> {
@@ -361,6 +366,21 @@ impl Parser {
             Tok::Op("%=") => Some(BinOp::Rem),
             Tok::Op("<<=") => Some(BinOp::Shl),
             Tok::Op(">>=") => Some(BinOp::Shr),
+            Tok::Op("??=") => {
+                self.i += 1;
+                self.newlines();
+                if !is_path(&target) {
+                    return Err(Diag::new("E0101", target.span, "`??=` is for a variable, or a field of one")
+                        .help("write the test with `if … == nil`"));
+                }
+                let value = self.expr()?;
+                let span = target.span;
+                let nil = Expr { kind: ExprKind::Nil, span };
+                let cond = ExprKind::Bin(BinOp::Eq, Box::new(target.clone()), Box::new(nil));
+                let whole = span.to(value.span);
+                let set = Stmt { kind: StmtKind::Assign { target, op: None, value }, span: whole };
+                return Ok(StmtKind::If { cond: Expr { kind: cond, span }, then: vec![set], els: Vec::new() });
+            }
             _ => return Ok(each(target)),
         };
         self.i += 1;
@@ -440,7 +460,15 @@ impl Parser {
     }
 
     fn expr(&mut self) -> Res<Expr> {
-        self.binary(0)
+        let mut e = self.binary(0)?;
+        // The loosest of all, as in Soli: `a ?? b == c` is `a ?? (b == c)`.
+        while self.eat_op("??") {
+            self.newlines();
+            let other = self.binary(0)?;
+            let span = e.span.to(other.span);
+            e = Expr { kind: ExprKind::OrElse(Box::new(e), Box::new(other)), span };
+        }
+        Ok(e)
     }
 
     fn binary(&mut self, min: u8) -> Res<Expr> {
@@ -555,6 +583,7 @@ impl Parser {
             Tok::Float(v) => ExprKind::Float(v),
             Tok::Kw("true") => ExprKind::Bool(true),
             Tok::Kw("false") => ExprKind::Bool(false),
+            Tok::Kw("nil") => ExprKind::Nil,
             Tok::Str(parts) => {
                 self.i += 1;
                 return Ok(Expr { kind: string(parts, start)?, span: start });
@@ -619,6 +648,15 @@ impl Parser {
         };
         self.i += 1;
         Ok(Expr { kind, span: start })
+    }
+}
+
+/// `x`, or `x.a.b`.
+fn is_path(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Name(_) => true,
+        ExprKind::Method { recv, args, .. } => args.is_empty() && is_path(recv),
+        _ => false,
     }
 }
 

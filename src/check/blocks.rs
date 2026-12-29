@@ -2,7 +2,7 @@
 //! stands for. The one of a function of the program stays a block, which the
 //! function calls.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use super::{Checker, always, end_with, returns};
 use crate::ast::*;
@@ -10,7 +10,7 @@ use crate::diag::{Diag, Span};
 use crate::ir::*;
 
 /// The methods of an array that take a block and give a value.
-pub const METHODS: &[&str] = &["map", "filter", "select", "reduce", "sort_by", "any?", "all?"];
+pub const METHODS: &[&str] = &["map", "filter", "select", "reduce", "sort_by", "any?", "all?", "find"];
 
 pub const STRAY: &str = "nothing takes a block here";
 
@@ -104,7 +104,7 @@ impl Checker<'_> {
     // ---- blocks copied in place ---------------------------------------------
 
     /// Names a value, so that it is computed once.
-    fn hold(&mut self, e: TExpr, out: &mut Vec<TStmt>) -> TExpr {
+    pub fn hold(&mut self, e: TExpr, out: &mut Vec<TStmt>) -> TExpr {
         let v = self.new_var("", e.ty.clone(), e.reg, false);
         let span = e.span;
         out.push(TStmt::Set { var: v, path: Vec::new(), value: e });
@@ -176,7 +176,8 @@ impl Checker<'_> {
         let to = Give::Var { var: None, want, level: self.level };
         let (outer, loops) = (self.give.replace(to), std::mem::take(&mut self.loops));
         let before = self.diags.len();
-        let out = self.block(&body);
+        self.forget(&body);
+        let out = self.knowing(BTreeSet::new(), |c| c.block(&body));
         self.loops = loops;
         let gave = std::mem::replace(&mut self.give, outer);
         let Some(Give::Var { var, .. }) = gave else { return None };
@@ -307,6 +308,15 @@ impl Checker<'_> {
                 out.push(TStmt::ForEach { var, index: Some(index), arr: src, body: run });
                 self.read(sum, span)
             }
+            "find" => {
+                let nothing = self.nil(&elem, span);
+                let (each, var) = (var, self.new_var("", nothing.ty.clone(), item.reg, false));
+                out.push(set(var, nothing));
+                let item = self.some(item);
+                run.push(TStmt::If { cond: gave, then: vec![set(var, item), TStmt::Break], els: Vec::new() });
+                out.push(TStmt::ForEach { var: each, index: Some(index), arr: src, body: run });
+                self.read(var, span)
+            }
             // The first item that decides ends the loop.
             _ => {
                 let all = name == "all?";
@@ -379,7 +389,8 @@ impl Checker<'_> {
         let to = Give::Caller { ret: gives.cloned(), level: self.level, reg: Region::NONE };
         let (outer, loops) = (self.give.replace(to), std::mem::take(&mut self.loops));
         let before = self.diags.len();
-        let body = self.block(&body);
+        self.forget(&body);
+        let body = self.knowing(BTreeSet::new(), |c| c.block(&body));
         self.loops = loops;
         let (gives, given) = match std::mem::replace(&mut self.give, outer) {
             Some(Give::Caller { ret, reg, .. }) => (ret.unwrap_or(Ty::Error), reg),

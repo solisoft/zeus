@@ -30,13 +30,14 @@ pub struct Token {
 
 const KEYWORDS: &[&str] = &[
     "def", "end", "return", "if", "elsif", "else", "unless", "while", "for", "in", "break", "next", "let", "const",
-    "struct", "arena", "import", "export", "extern", "true", "false", "and", "or", "not", "do",
+    "struct", "arena", "import", "export", "extern", "true", "false", "nil", "and", "or", "not", "do",
 ];
 
 // Longest first, so that `...` is not read as `..` and `.`.
 const OPS: &[&str] = &[
-    "...", "<<=", ">>=", "->", "=>", "..", "==", "!=", "<=", ">=", "&&", "||", "+=", "-=", "*=", "/=", "%=", "<<",
-    ">>", "+", "-", "*", "/", "%", "<", ">", "=", "!", "&", "|", "^", "(", ")", "[", "]", "{", "}", ",", ":", ".",
+    "??=", "...", "<<=", ">>=", "->", "=>", "..", "??", "==", "!=", "<=", ">=", "&&", "||", "+=", "-=", "*=", "/=",
+    "%=", "<<", ">>", "+", "-", "*", "/", "%", "<", ">", "=", "!", "&", "|", "^", "(", ")", "[", "]", "{", "}", ",",
+    ":", ".", "?",
 ];
 
 /// The tokens of a part of a text.
@@ -98,7 +99,7 @@ impl Lexer<'_> {
                         self.i += 1;
                     }
                     // `xs.any?`: a type starts with a capital, so `Int?` is not one name.
-                    if self.at(self.i) == b'?' && !c.is_ascii_uppercase() {
+                    if self.at(self.i) == b'?' && self.at(self.i + 1) != b'?' && !c.is_ascii_uppercase() {
                         self.i += 1;
                     }
                     let word = &self.src[start..self.i];

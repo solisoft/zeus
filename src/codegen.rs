@@ -319,6 +319,7 @@ impl<'a> Gen<'a> {
             Ty::Array(_) | Ty::Hash(..) => "ptr".into(),
             Ty::Fn(..) => "%fn".into(),
             Ty::Struct(i) => format!("%S.{}", self.m.structs[*i].name),
+            Ty::Opt(t) => format!("{{ i8, {} }}", self.mem(t)),
             Ty::Void | Ty::Error => "void".into(),
         }
     }
@@ -750,6 +751,11 @@ impl<'a> Gen<'a> {
 
     fn field_ptr(&mut self, mut ty: Ty, mut ptr: String, path: &[usize]) -> (Ty, String) {
         for &i in path {
+            if let Ty::Opt(t) = &ty {
+                ptr = self.tmp(&format!("getelementptr {}, ptr {ptr}, i32 0, i32 {i}", self.reg(&ty)));
+                ty = if i == 0 { Ty::Bool } else { (**t).clone() };
+                continue;
+            }
             let Ty::Struct(s) = ty else { break };
             ptr = self.tmp(&format!("getelementptr %S.{}, ptr {ptr}, i32 0, i32 {i}", self.m.structs[s].name));
             ty = self.m.structs[s].fields[i].1.clone();
@@ -1154,7 +1160,10 @@ impl<'a> Gen<'a> {
             TKind::Struct(fields) => {
                 let mut fields: Vec<_> = fields.iter().collect();
                 fields.sort_by_key(|f| f.0);
-                let vals: Vec<String> = fields.iter().map(|(_, f)| self.in_table(f)).collect();
+                let mut vals: Vec<String> = fields.iter().map(|(_, f)| self.in_table(f)).collect();
+                if let (Ty::Opt(t), 1) = (&e.ty, vals.len()) {
+                    vals.push(format!("{} zeroinitializer", self.mem(t)));
+                }
                 format!("{{ {} }}", vals.join(", "))
             }
             _ => self.eval(e),
@@ -1307,7 +1316,8 @@ impl<'a> Gen<'a> {
             TKind::Struct(fields) => {
                 let vals: Vec<(usize, Ty, String)> =
                     fields.iter().map(|(i, f)| (*i, f.ty.clone(), self.expr(f))).collect();
-                self.insert("undef".into(), &e.ty, vals)
+                let start = if matches!(e.ty, Ty::Opt(_)) { "zeroinitializer" } else { "undef" };
+                self.insert(start.into(), &e.ty, vals)
             }
             TKind::With(b, fields) => {
                 let base = self.expr(b);
@@ -1537,20 +1547,28 @@ impl<'a> Gen<'a> {
                 String::new()
             }
             B::HashGet => {
-                let (hash, t) = (&args[0].ty, &e.ty);
-                let out = self.slot(&self.mem(t));
-                self.store(t, &v[2], &out, "");
+                let hash = &args[0].ty;
+                let Ty::Hash(_, t) = hash else { return "undef".into() };
+                // `h.get(k)` gives nil for a key that is not there.
+                let wrap = args.len() == 2 && e.ty != **t;
+                let out = self.slot(&self.mem(&e.ty));
+                let other = v.get(2).map_or("zeroinitializer", |v| v);
+                self.store(&e.ty, other, &out, "");
                 let entry = self.find(&v[0], hash, &v[1]);
                 let there = self.tmp(&format!("icmp ne ptr {entry}, null"));
                 let (found, end) = (self.label("found"), self.label("end"));
                 self.branch(&there, &found, &end);
                 self.open(&found);
                 let p = self.entry_field(hash, &entry, 2);
-                let x = self.load(t, &p, Self::tag(t));
-                self.store(t, &x, &out, "");
+                let mut x = self.load(t, &p, Self::tag(t));
+                if wrap {
+                    let vals = vec![(0, Ty::Bool, "true".into()), (1, (**t).clone(), x)];
+                    x = self.insert("undef".into(), &e.ty, vals);
+                }
+                self.store(&e.ty, &x, &out, "");
                 self.jump(&end);
                 self.open(&end);
-                self.load(t, &out, "")
+                self.load(&e.ty, &out, "")
             }
             B::HashKeys | B::HashValues => {
                 let Ty::Array(t) = &e.ty else { return "null".into() };

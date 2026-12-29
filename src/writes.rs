@@ -136,6 +136,7 @@ impl Walk<'_> {
         match t {
             Ty::Array(_) | Ty::Hash(..) => true,
             Ty::Struct(i) => self.m.structs[*i].fields.iter().any(|(_, t)| self.arrays(t)),
+            Ty::Opt(t) => self.arrays(t),
             _ => false,
         }
     }

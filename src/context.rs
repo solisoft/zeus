@@ -8,7 +8,7 @@ use crate::source::Sources;
 /// The structs a type is made of, in the order they are met.
 fn collect(m: &Module, t: &Ty, out: &mut Vec<usize>) {
     match t {
-        Ty::Array(t) => collect(m, t, out),
+        Ty::Array(t) | Ty::Opt(t) => collect(m, t, out),
         Ty::Hash(k, v) => {
             collect(m, k, out);
             collect(m, v, out);

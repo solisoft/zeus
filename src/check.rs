@@ -1,13 +1,14 @@
 //! Names, types and lifetimes. Everything a program can get wrong before it
 //! runs is reported here, with an edit that repairs it when there is one.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use crate::ast::*;
 use crate::diag::{Diag, Span};
 use crate::ir::*;
 use crate::source::Sources;
 
+mod absent;
 mod blocks;
 mod generics;
 mod parallel;
@@ -32,6 +33,7 @@ pub fn check(src: &Sources, prog: &Program) -> Result<Module, Vec<Diag>> {
         loops: 0,
         ret: Ty::Void,
         ret_ok: false,
+        known: BTreeSet::new(),
         give: None,
         turn: None,
         calls: Vec::new(),
@@ -133,6 +135,8 @@ struct Checker<'a> {
     loops: usize,
     ret: Ty,
     ret_ok: bool,
+    /// The variables of a type such as `Int?` that hold a value here.
+    known: BTreeSet<usize>,
     /// Where the value of the block around goes.
     give: Option<blocks::Give>,
     /// How deep the parallel loop around is.
@@ -151,8 +155,8 @@ impl Checker<'_> {
         let name = ty_name(&self.structs, t);
         // A type that a call will decide has a name in the source.
         match self.generics.iter().next() {
-            Some((n, Ty::Error)) if self.generics.len() == 1 => name.replace('?', n),
-            _ => name,
+            Some((n, Ty::Error)) if self.generics.len() == 1 => name.replace(UNKNOWN, n),
+            _ => name.replace(UNKNOWN, "?"),
         }
     }
     fn text(&self, s: Span) -> &str {
@@ -167,6 +171,7 @@ impl Checker<'_> {
         match t {
             Ty::Str | Ty::Array(_) | Ty::Hash(..) => true,
             Ty::Struct(i) => self.structs[*i].fields.iter().any(|(_, t)| self.refs(t)),
+            Ty::Opt(t) => self.refs(t),
             _ => false,
         }
     }
@@ -176,6 +181,7 @@ impl Checker<'_> {
             Ty::Array(t) => self.refs(t),
             Ty::Hash(k, v) => self.refs(k) || self.refs(v),
             Ty::Struct(i) => self.structs[*i].fields.iter().any(|(_, t)| self.holds_refs(t)),
+            Ty::Opt(t) => self.holds_refs(t),
             _ => false,
         }
     }
@@ -207,7 +213,10 @@ impl Checker<'_> {
         v
     }
     fn read(&self, v: usize, span: Span) -> TExpr {
-        self.mk(TKind::Var(v), self.vars[v].ty.clone(), self.vars[v].reg, span)
+        let Var { ty, reg, .. } = &self.vars[v];
+        // Only nil so far, but a loop may come back here with an array.
+        let lo = if reg.lo == usize::MAX { 0 } else { reg.lo };
+        self.mk(TKind::Var(v), ty.clone(), Region { lo, ..*reg }, span)
     }
 
     // ---- names of other files -----------------------------------------------
@@ -326,7 +335,7 @@ impl Checker<'_> {
 
     fn contains(&self, at: usize, target: usize, depth: usize) -> bool {
         depth <= self.structs.len()
-            && self.structs[at].fields.iter().any(|(_, t)| match t {
+            && self.structs[at].fields.iter().any(|(_, t)| match if let Ty::Opt(t) = t { t } else { t } {
                 Ty::Struct(j) => *j == target || self.contains(*j, target, depth + 1),
                 _ => false,
             })
@@ -356,6 +365,7 @@ impl Checker<'_> {
     fn ty(&mut self, t: &TypeExpr) -> Ty {
         match t {
             TypeExpr::Array(t, _) => Ty::Array(Box::new(self.ty(t))),
+            TypeExpr::Opt(t, _) => Ty::opt(self.ty(t)),
             TypeExpr::Fn(_, _, span) => {
                 let msg = "a block is not a value: only the parameter of a function can have this type";
                 self.err(Diag::new("E0201", *span, msg));
@@ -418,6 +428,7 @@ impl Checker<'_> {
 
     fn enter(&mut self, ret: Ty, ret_ok: bool) {
         self.vars.clear();
+        self.known.clear();
         self.scopes = vec![HashMap::new()];
         self.level = 1;
         self.loops = 0;
@@ -507,9 +518,11 @@ impl Checker<'_> {
         out
     }
 
+    /// The body of a loop. What it learns ends with it.
     fn body(&mut self, stmts: &[Stmt]) -> Vec<TStmt> {
+        self.forget(stmts);
         self.loops += 1;
-        let b = self.block(stmts);
+        let b = self.knowing(BTreeSet::new(), |c| c.block(stmts));
         self.loops -= 1;
         b
     }
@@ -520,6 +533,7 @@ impl Checker<'_> {
     }
 
     fn want_bool(&mut self, t: TExpr) -> TExpr {
+        let t = self.present(t);
         if !matches!(t.ty, Ty::Bool | Ty::Error) {
             let msg = format!("a condition is a Bool, and this is {}", self.name(&t.ty));
             self.err(Diag::new("E0202", t.span, msg).help("compare it, as in `n != 0` or `xs.length > 0`"));
@@ -540,11 +554,12 @@ impl Checker<'_> {
                     return;
                 }
                 let value = self.value(value, ty.as_ref());
+                let there = !matches!(value.ty, Ty::Opt(_));
                 let value = match &ty {
                     Some(t) => self.coerce(value, t),
                     None => value,
                 };
-                out.push(self.declare_var(name, value));
+                out.push(self.declare_var(name, value, there));
             }
             StmtKind::Assign { target, op, value } => self.assign(target, *op, value, out),
             StmtKind::Expr(e) => {
@@ -563,12 +578,20 @@ impl Checker<'_> {
             }
             StmtKind::If { cond, then, els } => {
                 let cond = self.cond(cond);
-                let (then, els) = (self.block(then), self.block(els));
+                let (then, els) = self.branches(&cond, then, els);
                 out.push(TStmt::If { cond, then, els });
             }
             StmtKind::While { cond, body } => {
+                // The condition is read again after each turn.
+                self.forget(std::slice::from_ref(s));
                 let cond = self.cond(cond);
-                let body = self.body(body);
+                let (yes, no) = self.facts(&cond);
+                self.loops += 1;
+                let body = self.knowing(yes, |c| c.block(body));
+                self.loops -= 1;
+                if !breaks(&body) {
+                    self.known.extend(no);
+                }
                 out.push(TStmt::While { cond, body });
             }
             StmtKind::ForRange { parallel, var, from, to, inclusive, body } => {
@@ -588,6 +611,7 @@ impl Checker<'_> {
             }
             StmtKind::ForEach { var, iter, body } => {
                 let over = self.expr(iter, None);
+                let over = self.present(over);
                 if !matches!(over.ty, Ty::Array(_) | Ty::Hash(..) | Ty::Error) {
                     let msg =
                         format!("`for` goes over a range, an array or a hash, and this is {}", self.name(&over.ty));
@@ -598,6 +622,7 @@ impl Checker<'_> {
             }
             StmtKind::Each { iter, indexed, vars, body } => {
                 let over = self.expr(iter, None);
+                let over = self.present(over);
                 let name = if *indexed { "each_with_index" } else { "each" };
                 let shape = match &over.ty {
                     Ty::Array(_) if *indexed => Some(("an array", 2, "`|x, i|`")),
@@ -702,11 +727,13 @@ impl Checker<'_> {
         }
     }
 
-    fn declare_var(&mut self, name: &str, value: TExpr) -> TStmt {
+    /// `there` says that the value is not nil, whatever its type.
+    fn declare_var(&mut self, name: &str, value: TExpr, there: bool) -> TStmt {
         // It may later hold anything made at this depth, so `hi` is the depth
         // and not the lifetime of its first value.
         let reg = Region { lo: value.reg.lo, hi: self.level };
         let var = self.bind(name, value.ty.clone(), reg, true);
+        self.now_holds(var, there);
         TStmt::Set { var, path: Vec::new(), value }
     }
 
@@ -720,7 +747,7 @@ impl Checker<'_> {
                 return;
             }
             let v = self.value(value, None);
-            out.push(self.declare_var(n, v));
+            out.push(self.declare_var(n, v, false));
             return;
         }
         let place = self.place(target);
@@ -748,7 +775,10 @@ impl Checker<'_> {
                         }
                     }
                 }
-                let now = self.read_place(&place, target.span);
+                let mut now = self.read_place(&place, target.span);
+                if matches!(&place, Place::Var(v, path, _) if path.is_empty() && self.known.contains(v)) {
+                    now = self.inner(now);
+                }
                 let rhs = self.expr(value, None);
                 self.bin(op, now, rhs, target.span.to(value.span))
             }
@@ -762,11 +792,16 @@ impl Checker<'_> {
                 );
                 return;
             }
-            _ => self.coerce(value, &ty),
+            _ => value,
         };
+        let there = !matches!(value.ty, Ty::Opt(_));
+        let value = self.coerce(value, &ty);
         match place {
             Place::Var(var, path, _) => {
                 self.fits_var(var, &value);
+                if path.is_empty() {
+                    self.now_holds(var, there);
+                }
                 out.push(TStmt::Set { var, path, value });
             }
             Place::Elem(arr, idx, path, _) => {
@@ -808,6 +843,7 @@ impl Checker<'_> {
             }
             ExprKind::Index(a, i) => {
                 let arr = self.expr(a, None);
+                let arr = self.present(arr);
                 let idx = self.index(&arr, i);
                 match arr.ty.clone() {
                     Ty::Array(t) | Ty::Hash(_, t) => Place::Elem(arr, idx, Vec::new(), *t),
@@ -820,7 +856,19 @@ impl Checker<'_> {
                 }
             }
             ExprKind::Method { recv, name, name_span, args } if args.is_empty() => {
-                let base = self.place(recv);
+                let mut base = self.place(recv);
+                // The value of a variable that is not nil, or an error.
+                if let Place::Var(v, path, t) = &mut base
+                    && let (true, true, Ty::Opt(inner)) = (path.is_empty(), self.known.contains(v), t.clone())
+                {
+                    path.push(1);
+                    *t = *inner;
+                }
+                if let Place::Var(_, _, Ty::Opt(_)) | Place::Elem(_, _, _, Ty::Opt(_)) = &base {
+                    let e = self.read_place(&base, recv.span);
+                    self.present(e);
+                    return Place::Bad;
+                }
                 let ty = match &base {
                     Place::Bad => return Place::Bad,
                     Place::Var(_, _, t) | Place::Elem(_, _, _, t) => t.clone(),
@@ -864,6 +912,10 @@ impl Checker<'_> {
             Place::Bad => return self.bad(span),
         };
         for &i in path {
+            if matches!(e.ty, Ty::Opt(_)) {
+                e = self.inner(e);
+                continue;
+            }
             let Ty::Struct(s) = e.ty else { return self.bad(span) };
             let (ty, reg) = (self.structs[s].fields[i].1.clone(), e.reg);
             e = self.mk(TKind::Field(Box::new(e), i), ty, reg, span);
@@ -874,6 +926,10 @@ impl Checker<'_> {
     // ---- lifetimes ----------------------------------------------------------
 
     fn fits_var(&mut self, var: usize, v: &TExpr) {
+        // The first array of a variable that started with nil.
+        if self.vars[var].reg.lo == usize::MAX {
+            self.vars[var].reg.lo = v.reg.lo;
+        }
         let to = &self.vars[var];
         let name = to.name.clone();
         if v.reg.hi > to.reg.hi {
@@ -956,6 +1012,20 @@ impl Checker<'_> {
             return e;
         }
         let span = e.span;
+        if let Ty::Opt(t) = want {
+            let name = self.name(want);
+            if let Ty::Opt(_) = e.ty {
+                let msg = format!("{name} is needed here, and this is {}", self.name(&e.ty));
+                self.err(Diag::new("E0202", span, msg));
+                return self.bad(span);
+            }
+            let e = self.coerce(e, t);
+            return if e.ty == Ty::Error { e } else { self.some(e) };
+        }
+        let e = self.present(e);
+        if e.ty == Ty::Error {
+            return e;
+        }
         let conv = |c: &Self, b, e: TExpr, t| c.plain(TKind::Builtin(b, vec![e]), t, span);
         match (&e.kind, &e.ty, want) {
             (TKind::Int(v), _, Ty::Float | Ty::Float32) => {
@@ -1047,7 +1117,15 @@ impl Checker<'_> {
 
     fn expr(&mut self, e: &Expr, want: Option<&Ty>) -> TExpr {
         let span = e.span;
+        // Only these care whether nil is accepted.
+        let want = match (&e.kind, want) {
+            (ExprKind::Nil | ExprKind::OrElse(..), _) => want,
+            (_, Some(Ty::Opt(t))) => Some(&**t),
+            _ => want,
+        };
         match &e.kind {
+            ExprKind::Nil => self.nil_for(want, span),
+            ExprKind::OrElse(a, b) => self.or_else(a, b, want, span),
             ExprKind::Int(v) => self.plain(TKind::Int(*v), Ty::Int, span),
             ExprKind::Float(v) => self.plain(TKind::Float(*v), Ty::Float, span),
             ExprKind::Bool(v) => self.plain(TKind::Bool(*v), Ty::Bool, span),
@@ -1063,7 +1141,8 @@ impl Checker<'_> {
             }
             ExprKind::Name(n) => {
                 if let Some(v) = self.lookup(n) {
-                    return self.read(v, span);
+                    let whole = self.read(v, span);
+                    return if self.known.contains(&v) { self.inner(whole) } else { whole };
                 }
                 if let Some(c) = self.constant(n, span) {
                     return TExpr { span, ..c.clone() };
@@ -1071,16 +1150,28 @@ impl Checker<'_> {
                 self.undefined(n, span);
                 self.bad(span)
             }
+            ExprKind::Bin(op @ (BinOp::Eq | BinOp::Ne), x, nil)
+            | ExprKind::Bin(op @ (BinOp::Eq | BinOp::Ne), nil, x)
+                if matches!(nil.kind, ExprKind::Nil) =>
+            {
+                self.nil_test(x, *op == BinOp::Eq, span)
+            }
             ExprKind::Bin(op, l, r) => {
                 let (l, r) = (self.value(l, None), self.value(r, None));
+                let some = |e: &TExpr| matches!(e.ty, Ty::Opt(_));
+                if matches!(op, BinOp::Eq | BinOp::Ne) && (some(&l) || some(&r)) {
+                    return self.same_or_nil(*op, l, r, span);
+                }
                 self.bin(*op, l, r, span)
             }
             ExprKind::And(l, r) => {
-                let (l, r) = (self.cond(l), self.cond(r));
+                let l = self.cond(l);
+                let r = self.knowing(self.facts(&l).0, |c| c.cond(r));
                 self.plain(TKind::And(Box::new(l), Box::new(r)), Ty::Bool, span)
             }
             ExprKind::Or(l, r) => {
-                let (l, r) = (self.cond(l), self.cond(r));
+                let l = self.cond(l);
+                let r = self.knowing(self.facts(&l).1, |c| c.cond(r));
                 self.plain(TKind::Or(Box::new(l), Box::new(r)), Ty::Bool, span)
             }
             ExprKind::Not(x) => {
@@ -1089,6 +1180,7 @@ impl Checker<'_> {
             }
             ExprKind::Neg(x) => {
                 let x = self.value(x, None);
+                let x = self.present(x);
                 let x = if x.ty == Ty::Byte { self.coerce(x, &Ty::Int) } else { x };
                 match (&x.kind, &x.ty) {
                     (TKind::Int(v), _) => self.plain(TKind::Int(v.wrapping_neg()), Ty::Int, span),
@@ -1107,6 +1199,7 @@ impl Checker<'_> {
             }
             ExprKind::Index(a, i) => {
                 let arr = self.value(a, None);
+                let arr = self.present(arr);
                 let idx = self.index(&arr, i);
                 match arr.ty.clone() {
                     Ty::Array(t) | Ty::Hash(_, t) => {
@@ -1222,6 +1315,7 @@ impl Checker<'_> {
     }
 
     fn text_of(&mut self, e: TExpr) -> TExpr {
+        let e = self.present(e);
         let span = e.span;
         match &e.ty {
             Ty::Str | Ty::Error => e,
@@ -1238,6 +1332,7 @@ impl Checker<'_> {
     }
 
     fn bin(&mut self, op: BinOp, l: TExpr, r: TExpr, span: Span) -> TExpr {
+        let (l, r) = (self.present(l), self.present(r));
         if l.ty == Ty::Error || r.ty == Ty::Error {
             return self.bad(span);
         }
@@ -1323,7 +1418,11 @@ impl Checker<'_> {
     }
 
     fn builtin_call(&mut self, name: &str, args: &[Expr], span: Span) -> TExpr {
-        let mut out: Vec<TExpr> = args.iter().map(|a| self.value(a, None)).collect();
+        let mut out = Vec::new();
+        for a in args {
+            let value = self.value(a, None);
+            out.push(self.present(value));
+        }
         let (b, ty) = match name {
             "print" => {
                 self.effects.prints = true;
@@ -1418,7 +1517,12 @@ impl Checker<'_> {
                 return self.construct((n, recv.span), (name, name_span), args, hint, span);
             }
         }
+        if name == "nil?" {
+            self.count("`nil?`", 0, args.len(), span);
+            return self.nil_test(recv, true, span);
+        }
         let r = self.value(recv, None);
+        let r = self.present(r);
         if r.ty == Ty::Error {
             for a in args {
                 self.expr(&a.value, None);
@@ -1474,6 +1578,7 @@ impl Checker<'_> {
             (Ty::Str, "byte") => (B::StrByte, vec![Ty::Int], Ty::Int),
             (Ty::Str, "byteslice") => (B::StrByteSlice, vec![Ty::Int, Ty::Int], Ty::Str),
             (Ty::Str, "bytes") => (B::StrBytes, vec![], Ty::Array(Box::new(Ty::Byte))),
+            (Ty::Hash(k, v), "get") if a.len() == 1 => (B::HashGet, vec![(**k).clone()], Ty::opt((**v).clone())),
             (Ty::Hash(k, v), "get") => (B::HashGet, vec![(**k).clone(), (**v).clone()], (**v).clone()),
             (Ty::Hash(k, _), "has_key") => (B::HashHas, vec![(**k).clone()], Ty::Bool),
             (Ty::Hash(k, _), "delete") => (B::HashDelete, vec![(**k).clone()], Ty::Void),
@@ -1537,6 +1642,7 @@ impl Checker<'_> {
                         "sort_by",
                         "any?",
                         "all?",
+                        "find",
                         "each_with_index",
                     ],
                     Ty::Array(_) => &[
@@ -1551,6 +1657,7 @@ impl Checker<'_> {
                         "sort_by",
                         "any?",
                         "all?",
+                        "find",
                         "each_with_index",
                     ],
                     Ty::Hash(..) => &["length", "get", "has_key", "delete", "keys", "values"],
@@ -1587,7 +1694,7 @@ impl Checker<'_> {
             matches!(b, B::Push | B::PushCopy | B::BytesToStr | B::StrBytes | B::HashKeys | B::HashValues | B::Sort);
         let reg = match b {
             B::Pop | B::StrByteSlice => r.reg,
-            B::HashGet => r.reg.join(a[1].reg),
+            B::HashGet => a.get(1).map_or(r.reg, |other| r.reg.join(other.reg)),
             B::HashKeys | B::HashValues | B::Sort => r.reg.join(self.fresh()),
             _ => self.fresh(),
         };
@@ -1626,7 +1733,7 @@ impl Checker<'_> {
             let n = self.typed(&args[0].value, &Ty::Int);
             // `let b: Byte[] = Array.new(n, 0)`: the declared type says what 0 is.
             let of = match hint {
-                Some(Ty::Array(t)) if matches!(**t, Ty::Byte | Ty::Float | Ty::Float32) => Some(&**t),
+                Some(Ty::Array(t)) if matches!(**t, Ty::Byte | Ty::Float | Ty::Float32 | Ty::Opt(_)) => Some(&**t),
                 _ => None,
             };
             let v = self.value(&args[1].value, of);
@@ -1674,6 +1781,14 @@ impl Checker<'_> {
             out.push((i, e));
         }
         if !partial {
+            // A field that accepts nil can be left out.
+            if args.len() <= all.len() {
+                for (i, (_, t)) in all.iter().enumerate() {
+                    if let (Ty::Opt(t), false) = (t, out.iter().any(|(j, _)| *j == i)) {
+                        out.push((i, self.nil(t, span)));
+                    }
+                }
+            }
             let missing: Vec<String> = (0..all.len())
                 .filter(|i| !out.iter().any(|(j, _)| j == i))
                 .map(|i| format!("`{}`", all[i].0))
@@ -1720,7 +1835,7 @@ fn returns(b: &[TStmt]) -> bool {
 fn same(a: &Ty, b: &Ty) -> bool {
     match (a, b) {
         (Ty::Error, _) | (_, Ty::Error) => true,
-        (Ty::Array(a), Ty::Array(b)) => same(a, b),
+        (Ty::Array(a), Ty::Array(b)) | (Ty::Opt(a), Ty::Opt(b)) => same(a, b),
         (Ty::Hash(k, v), Ty::Hash(l, w)) => same(k, l) && same(v, w),
         (Ty::Fn(a, r), Ty::Fn(b, s)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b)) && same(r, s),
         _ => a == b,
