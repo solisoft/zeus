@@ -86,6 +86,7 @@ const ELSEWHERE: &[(&str, &str)] = &[
     ("to_int", "to_i"),
     ("to_float", "to_f"),
     ("to_string", "to_s"),
+    ("to_str", "to_s"),
     ("toString", "to_s"),
     ("str", "to_s"),
     ("contains_key", "has_key"),
@@ -124,8 +125,8 @@ pub fn known(t: &Ty) -> Vec<&'static str> {
             if t.is_number() {
                 all.extend(["sum", "dot"]);
             }
-            if t.is_number() && **t != Ty::Byte {
-                all.push("to_bytes");
+            if t.is_number() {
+                all.push(if **t == Ty::Byte { "to_s" } else { "to_bytes" });
             }
             if t.vector().is_some() {
                 all.extend(["load", "store"]);

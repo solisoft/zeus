@@ -5,6 +5,7 @@ use super::library::meant;
 use crate::ast::*;
 use crate::diag::{Diag, Span};
 use crate::ir::*;
+use crate::maths;
 use crate::natives;
 
 /// The functions of `Math` that take one number.
@@ -48,8 +49,15 @@ impl Checker<'_> {
 
     /// Calls a function on floats, all of the same type.
     fn floats(&mut self, f: &'static &'static str, args: Vec<TExpr>, span: Span) -> TExpr {
+        if args.len() == 1 && args[0].ty == Ty::Float32x8 && maths::HERE.contains(f) {
+            return self.plain(TKind::Builtin(Builtin::Math(f), args), Ty::Float32x8, span);
+        }
         if let Some(a) = args.iter().find(|a| !a.ty.is_number()) {
-            if a.ty != Ty::Error {
+            if a.ty.lanes().is_some() {
+                let msg = format!("`{f}` does not take {}", self.name(&a.ty));
+                let here = maths::HERE.map(|f| format!("`Math.{f}`")).join(", ");
+                self.err(Diag::new("E0202", a.span, msg).help(format!("{here} take a `Float32x8`")));
+            } else if a.ty != Ty::Error {
                 let what = if *f == "pow" { "`pow`".to_string() } else { format!("`Math.{f}`") };
                 let msg = format!("{what} takes numbers, and got {}", self.name(&a.ty));
                 self.err(Diag::new("E0202", a.span, msg));

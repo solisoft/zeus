@@ -8,6 +8,7 @@ use crate::ast::{BinOp, FnKind};
 use crate::debug::Debug;
 use crate::diag::Span;
 use crate::ir::*;
+use crate::maths;
 use crate::natives::{self, Kind, Native};
 use crate::source::Sources;
 
@@ -510,6 +511,12 @@ impl<'a> Gen<'a> {
         }
         if out.contains("@half.") {
             out.push_str(HALF);
+        }
+        for lanes in [1, 8] {
+            let end = maths::suffix(lanes);
+            if maths::HERE.iter().any(|f| out.contains(&format!("@math.{f}.{end}("))) {
+                out.push_str(&maths::text(lanes));
+            }
         }
         out.push_str("@.true = private unnamed_addr constant [4 x i8] c\"true\"\n");
         out.push_str("@.false = private unnamed_addr constant [5 x i8] c\"false\"\n");
@@ -2318,6 +2325,11 @@ impl<'a> Gen<'a> {
                 self.tmp(&format!("call {t} @llvm.{f}.{size}({t} {})", v[0]))
             }
             B::Sqrt => unreachable!("the checker makes it a float"),
+            B::Math(f) if maths::HERE.contains(f) && args[0].ty != Ty::Float => {
+                let lanes = args[0].ty.lanes().map_or(1, |l| l.1);
+                let t = self.reg(&args[0].ty);
+                self.tmp(&format!("call {t} @math.{f}.{}({t} {})", maths::suffix(lanes), v[0]))
+            }
             B::Math(f) => {
                 let (t, bits, end) = if args[0].ty == Ty::Float { ("double", 64, "") } else { ("float", 32, "f") };
                 let list = v.iter().map(|v| format!("{t} {v}")).collect::<Vec<_>>().join(", ");
