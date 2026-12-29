@@ -21,6 +21,7 @@ mod methods;
 mod parallel;
 mod show;
 mod structs;
+mod totals;
 
 const BUILTINS: &[&str] = &[
     "fn",
@@ -706,9 +707,7 @@ impl Checker<'_> {
                 let to = self.typed(to, &Ty::Int);
                 if *parallel {
                     let header = Span::new(s.span.start, to.span.end.max(s.span.start));
-                    let p = self.parallel(var, (from, to, *inclusive), body, header);
-                    out.push(TStmt::Parallel(Box::new(p)));
-                    return;
+                    return self.parallel(var, (from, to, *inclusive), body, header, out);
                 }
                 self.scopes.push(HashMap::new());
                 let var = self.bind(var, Ty::Int, Region::NONE, SetBy::Loop);

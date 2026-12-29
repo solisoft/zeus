@@ -37,10 +37,28 @@ ys = Array.new(n, 0)
 names = Array.new(n, "")
 sum = 0
 parallel for i in 0...n
-  sum += i  #! E0214
+  sum = i  #! E0214
 end
 parallel for i in 0...n
-  ys.each { |y| sum += y }  #! E0214
+  ys.each { |y| sum = [y, sum].min }  #! E0214
+end
+parallel for i in 0...n
+  sum += i
+  xs[i] = sum  #! E0214
+end
+parallel for i in 0...n
+  sum += i  #! E0214
+  sum *= 2  #! E0214
+end
+word = ""
+parallel for i in 0...n
+  word += "a"  #! E0214 E0301
+end
+parallel for i in 0...n
+  sum += sum  #! E0214
+end
+parallel for i in 0...n
+  sum /= 2  #! E0214
 end
 parallel for i in 1...n
   xs[i] = xs[i - 1]  #! E0214

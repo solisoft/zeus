@@ -309,7 +309,7 @@ impl Walk<'_> {
                 TStmt::Store { arr, idx, value, .. } => {
                     let r = self.expr(arr);
                     let mine = self.turn.is_some_and(|p| {
-                        matches!((&arr.kind, &idx.kind), (TKind::Var(a), TKind::Var(i)) if *i == p.var && !p.turns.own.contains(a))
+                        matches!((&arr.kind, &idx.kind), (TKind::Var(a), TKind::Var(i)) if (*i == p.var || p.part == Some(*i)) && !p.turns.own.contains(a))
                     });
                     let mine = mine && matches!(arr.ty, Ty::Array(_));
                     self.expr(idx);

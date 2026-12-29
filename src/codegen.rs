@@ -222,6 +222,20 @@ fn bytes(s: &str, zero: bool) -> String {
     o + "\""
 }
 
+/// The body of the loop that sets `var`, which is there or in the first loop.
+fn loop_on(var: usize, lines: &mut [TStmt]) -> Option<&mut Vec<TStmt>> {
+    lines.iter_mut().find_map(|s| match s {
+        TStmt::ForRange { var: v, body, .. } => {
+            if *v == var {
+                Some(body)
+            } else {
+                loop_on(var, body)
+            }
+        }
+        _ => None,
+    })
+}
+
 struct Loop {
     next: String,
     stop: String,
@@ -1111,7 +1125,7 @@ impl<'a> Gen<'a> {
                 let b = self.expr(&p.to);
                 self.block(&p.guards);
                 let mut turns = p.turns.clone();
-                if let [TStmt::ForRange { body, .. }] = &mut turns.body[..]
+                if let Some(body) = loop_on(p.var, &mut turns.body)
                     && self.allocates(body)
                 {
                     // What a turn allocates is freed with it.

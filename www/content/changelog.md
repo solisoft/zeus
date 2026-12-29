@@ -2,6 +2,14 @@
 
 What each version brings, the newest first.
 
+## 0.6, in progress
+
+Not released yet.
+
+**Language**
+
+- A `parallel for` can add up: `total += x`, `total *= x`, `best = [best, x].min`. The answer does not depend on the number of cores. [Totals](/docs/language#totals) has the rules.
+
 ## 0.5, in progress
 
 Not released yet.

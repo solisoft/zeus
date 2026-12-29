@@ -10,6 +10,15 @@ use crate::ast::*;
 use crate::diag::{Diag, Span};
 use crate::ir::*;
 
+/// The body of a loop, once checked.
+pub struct Turns {
+    /// The number of the turn.
+    pub var: usize,
+    pub body: Vec<TStmt>,
+    pub guards: Vec<TStmt>,
+    pub own: Range<usize>,
+}
+
 impl Checker<'_> {
     pub fn parallel(
         &mut self,
@@ -17,13 +26,28 @@ impl Checker<'_> {
         (from, to, inclusive): (TExpr, TExpr, bool),
         body: &[Stmt],
         span: Span,
-    ) -> Parallel {
+        out: &mut Vec<TStmt>,
+    ) {
         if let Some((word, at)) = body.iter().find_map(|s| leaves(s, &["break"])) {
             let msg = format!("`{word}` cannot leave a parallel loop: other turns are running");
             self.err(Diag::new("E0206", at, msg).help("use `for` alone, or `next` to end this turn"));
         }
+        let totals = self.totals(body);
+        if !totals.is_empty() {
+            let turns = |c: &mut Self, first| c.turns(name, body, first, span);
+            return self.adding_up(totals, (from, to, inclusive), span, turns, out);
+        }
         let first = self.vars.len();
         let ends = [0, 1].map(|_| self.new_var("", Ty::Int, Region::NONE, SetBy::Loop));
+        let Turns { var, body, guards, own } = self.turns(name, body, first, span);
+        let [from_part, to_part] = ends.map(|v| self.read(v, span));
+        let body = vec![TStmt::ForRange { var, from: from_part, to: to_part, inclusive: true, body }];
+        let turns = Block { params: ends.to_vec(), own, body, ret: Ty::Void };
+        out.push(TStmt::Parallel(Box::new(Parallel { var, part: None, from, to, inclusive, guards, turns, span })));
+    }
+
+    /// Checks the body. The variables from `first` on are those of the loop.
+    fn turns(&mut self, name: &str, body: &[Stmt], first: usize, span: Span) -> Turns {
         self.scopes.push(HashMap::new());
         let var = self.bind(name, Ty::Int, Region::NONE, SetBy::Loop);
         self.level += 1;
@@ -34,10 +58,7 @@ impl Checker<'_> {
         self.scopes.pop();
         let own = first..self.vars.len();
         let guards = self.apart(&body, var, &own, span);
-        let [from_part, to_part] = ends.map(|v| self.read(v, span));
-        let body = vec![TStmt::ForRange { var, from: from_part, to: to_part, inclusive: true, body }];
-        let turns = Block { params: ends.to_vec(), own, body, ret: Ty::Void };
-        Parallel { var, from, to, inclusive, guards, turns, span }
+        Turns { var, body, guards, own }
     }
 
     /// Checks what the turns share. Two variables can hold the same array, which
@@ -56,7 +77,13 @@ impl Checker<'_> {
             Node::Sets(v, at) if !own.contains(&v) => {
                 let msg =
                     format!("every turn would change `{}`, and the turns run at the same time", self.vars[v].name);
-                let help = "give each turn its own element, as in `parts[i] = …`, and put them together after the loop";
+                let help = match self.vars[v].ty {
+                    Ty::Int | Ty::Float | Ty::Float32 => {
+                        "a loop adds up with `total += x`, or keeps `best = [best, x].min`. For something else, give \
+                         each turn its own element: `parts[i] = …`"
+                    }
+                    _ => "give each turn its own element, as in `parts[i] = …`, and put them together after the loop",
+                };
                 errors.push(Diag::new("E0214", at, msg).help(help));
             }
             Node::Store(arr, idx) if mine(idx) && matches!(arr.ty, Ty::Array(_)) => {

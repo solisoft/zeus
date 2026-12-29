@@ -154,6 +154,9 @@ pub enum TKind {
 pub struct Parallel {
     /// The number of the turn.
     pub var: usize,
+    /// The loop has totals, and this is the number of the part of its turns
+    /// that each core takes.
+    pub part: Option<usize>,
     pub from: TExpr,
     pub to: TExpr,
     pub inclusive: bool,

@@ -233,39 +233,32 @@ xs = [3, 1, 2]
 sum = 0
 parallel for i in 0...xs.length
   sum += xs[i]
+  print(sum)
 end
 ```
 
 ```error
-error[E0214]: every turn would change `sum`, and the turns run at the same time
- --> main.zs:4:3
+error[E0214]: a turn cannot read `sum`: the others are changing it at the same time
+ --> main.zs:5:9
   |
-4 |   sum += xs[i]
-  |   ^^^^^^^^^^^^
-  = help: give each turn its own element, as in `parts[i] = …`, and put them together after the loop
+5 |   print(sum)
+  |         ^^^
+  = help: read it after the loop
 ```
 
-Cut the work into a few large parts, and let each turn compute one:
+A loop can [add up](/docs/language#totals), and nothing more. For another way to put the results together, give each turn its own element, and use the array after the loop:
 
 ```zeus run
-def part(xs: Int[], from: Int, to: Int) -> Int
-  total = 0
-  for i in from...to
-    total += xs[i]
-  end
-  total
+words = ["a", "bc", "def"]
+sizes = Array.new(words.length, 0)
+parallel for i in 0...words.length
+  sizes[i] = words[i].length
 end
-
-xs = Array.new(1000, 3)
-parts = Array.new(10, 0)
-parallel for p in 0...parts.length
-  parts[p] = part(xs, p * 100, p * 100 + 100)
-end
-print(parts.sum)
+print(sizes)
 ```
 
 ```output
-3000
+[1, 2, 3]
 ```
 
 A turn that reads the neighbours of the element it writes needs a second array: read one, write the other.

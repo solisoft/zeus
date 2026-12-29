@@ -943,18 +943,48 @@ print(steps.sum, steps[26])
 
 The result is the one of the same loop without `parallel`. To make sure of it, the compiler refuses a turn that could touch what another one uses:
 
-- A turn can write `xs[i]`, its own element, or a field of it. It cannot write another element, change a variable from outside, or `push` to an array from outside.
+- A turn can write `xs[i]`, its own element, or a field of it. It cannot write another element, or `push` to an array from outside.
+- It can add to a [total](#totals). It cannot change a variable from outside in another way.
 - It can read everything else. Of an array that the loop writes, it can only read `xs[i]` and `xs.length`.
 - It can read files. It cannot write them, read the input, `print` or `exit`, nor leave the loop with `break` or `return`. `next` ends the turn.
 - The functions it calls follow the same rules.
 
 [E0214](/docs/errors#e0214) shows what to write instead. Two variables may hold the same array, and only the running program knows: the loop checks it before its first turn.
 
-To add numbers, give each turn its own element and add them after the loop, as above.
-
 Each turn has its own arena. What it builds is freed when it ends, so it can leave numbers, `Bool` and structs of them, but not a text it has just made.
 
 When a turn fails, the others stop, and the error is always the one of the first turn that fails, in the order of the loop.
+
+### Totals
+
+The turns can add to a variable from outside, or keep the best value:
+
+```zeus run
+def f(x: Float) -> Float
+  4.0 / (1.0 + x * x)
+end
+
+n = 1000000
+sum = 0.0
+best = 0.0
+odd = 0
+parallel for i in 0...n
+  y = f((i + 0.5) / n)
+  sum += y
+  best = [best, y].max
+  odd += 1 if (y * 1000.0).to_i % 2 == 1
+end
+print((sum / n).round(9), best.round(3), odd)
+```
+
+```output
+3.141592654 4 505864
+```
+
+- The ways are `total += x`, `total -= x`, `total *= x`, `best = [best, x].min` and `best = [best, x].max`, for an `Int`, a `Float` or a `Float32`. One variable is changed in one way.
+- The loop cannot read the total: the other turns are changing it.
+- The turns are cut in 1024 parts, in order. Each part adds up on its own, and the parts are added in order at the end. So the answer is the same with any number of cores. For floats, its last digits can differ from those of the loop without `parallel`, which adds in another order.
+- When a turn fails, the totals keep the value they had before the loop.
 
 The loop starts its threads and waits for them, which takes about 0.1 ms. A loop of many short turns stays on one core when it would gain nothing. Inside a parallel loop, another one runs on the core of its turn. Set `ZEUS_THREADS` to use fewer threads.
 

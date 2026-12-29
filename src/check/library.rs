@@ -345,7 +345,7 @@ impl Checker<'_> {
     }
 
     /// `if x < best` or `if x > best`, then x is the best one.
-    fn better(&mut self, best: usize, x: TExpr, name: &str, span: Span) -> TStmt {
+    pub fn better(&mut self, best: usize, x: TExpr, name: &str, span: Span) -> TStmt {
         let op = if name == "min" { BinOp::Lt } else { BinOp::Gt };
         let cond = self.bin(op, x.clone(), self.read(best, span), span);
         TStmt::If { cond, then: vec![self.set(best, x)], els: Vec::new() }

@@ -305,6 +305,7 @@ pub struct Program {
 
 /// What `visit` meets.
 pub enum Part<'a> {
+    Stmt(&'a Stmt),
     /// What an assignment changes.
     Target(&'a Expr),
     Expr(&'a Expr),
@@ -313,6 +314,7 @@ pub enum Part<'a> {
 /// Goes through statements and everything inside them.
 pub fn visit<'a>(body: &'a [Stmt], see: &mut dyn FnMut(Part<'a>)) {
     for s in body {
+        see(Part::Stmt(s));
         if let StmtKind::Assign { target, .. } = &s.kind {
             see(Part::Target(target));
         }

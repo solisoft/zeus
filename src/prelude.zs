@@ -21,6 +21,30 @@ def same_pairs<K, V>(a: Hash<K, V>, b: Hash<K, V>) -> Bool
   true
 end
 
+# The turns of a parallel loop that adds up are cut in parts, the same ones on
+# every machine: how many, and where each one starts and ends.
+def parts<T>(from: T, to: T, closed: Bool) -> T
+  return 0 if to < from or to == from and not closed
+
+  turns = to - from
+  turns += 1 if closed
+  [turns, 1024].min
+end
+
+def part_start<T>(from: T, to: T, closed: Bool, part: T) -> T
+  turns = to - from
+  turns += 1 if closed
+  count = [turns, 1024].min
+  from + part * (turns / count) + [part, turns % count].min
+end
+
+def part_end<T>(from: T, to: T, closed: Bool, part: T) -> T
+  turns = to - from
+  turns += 1 if closed
+  count = [turns, 1024].min
+  from + (part + 1) * (turns / count) + [part + 1, turns % count].min - 1
+end
+
 # `xs.join(by)`, and what `print` shows of an array.
 def join<T>(xs: T[], by: String) -> String
   let parts: String[] = []

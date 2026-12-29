@@ -100,7 +100,7 @@ impl Checker<'_> {
                     through.push((path.first().copied(), g, present(ty)));
                 }
             }
-            Part::Expr(_) => {}
+            Part::Expr(_) | Part::Stmt(_) => {}
         });
         (own, through)
     }
