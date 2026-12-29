@@ -3,6 +3,7 @@ mod build;
 mod check;
 mod codegen;
 mod context;
+mod debug;
 mod diag;
 mod ir;
 mod lexer;
@@ -30,6 +31,8 @@ const USAGE: &str = "zeus — a compiled sibling of Soli for low-level work
 Options of run and build:
   --wrap       integer overflow wraps instead of stopping the program
   --native     use every instruction of this processor (not portable)
+  -g           keep the lines and the variables for a debugger or a profiler
+  -O0          do not optimise: every variable can be read, and it runs slowly
   --emit-ir    print the LLVM IR and stop
 ";
 
@@ -75,7 +78,8 @@ fn run() -> Result<ExitCode, String> {
         at.map(|i| args.remove(i)).is_some()
     };
     let (json, wrap, native) = (flag("--json"), flag("--wrap"), flag("--native"));
-    let (lib, emit) = (flag("--lib"), flag("--emit-ir"));
+    let (lib, emit, debug) = (flag("--lib"), flag("--emit-ir"), flag("-g"));
+    let fast = !flag("-O0");
     let mut out = None;
     if let Some(i) = args.iter().position(|a| a == "-o") {
         if i + 1 >= args.len() {
@@ -135,7 +139,7 @@ fn run() -> Result<ExitCode, String> {
             return Ok(ExitCode::FAILURE);
         }
     };
-    let opts = build::Options { overflow: !wrap, native, lib };
+    let opts = build::Options { overflow: !wrap, native, lib, debug, fast };
     match cmd {
         "context" => {
             let name = rest[0];
@@ -144,7 +148,7 @@ fn run() -> Result<ExitCode, String> {
             println!("{}", text.trim_end());
         }
         "run" | "build" if emit => {
-            print!("{}", codegen::generate(&module, &src, &codegen::Options { overflow: !wrap }));
+            print!("{}", codegen::generate(&module, &src, &codegen::Options { overflow: !wrap, debug }));
         }
         "run" => {
             let dir = build::Scratch::new()?;

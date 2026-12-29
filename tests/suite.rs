@@ -134,7 +134,7 @@ fn stops_on_runtime_errors() {
 
 /// The output of a program, whatever the options.
 fn prints(f: &str, want: &str) -> Result<(), String> {
-    for extra in [&[][..], &["--wrap"], &["--native"]] {
+    for extra in [&[][..], &["--wrap"], &["--native"], &["-g"], &["-g", "-O0"]] {
         let out = zeus(&[&["run", f], extra].concat());
         same(&format!("zeus {extra:?}"), &(text(&out.stdout) + &text(&out.stderr)), want)?;
     }
@@ -211,6 +211,52 @@ fn builds_a_long_program_in_units() {
         "{}",
         text(&out.stderr)
     );
+}
+
+/// clang drops what it does not accept with a warning, and gdb shows the rest.
+#[test]
+fn tells_a_debugger_where_things_are() {
+    let tmp = Temp::new("debug");
+    for name in ["examples/tour", "examples/torture", "tests/run/hashes", "tests/run/imports"] {
+        let ir = tmp.file("program.ll");
+        std::fs::write(&ir, zeus(&["build", &format!("{name}.zs"), "-g", "--emit-ir"]).stdout).unwrap();
+        let out = Command::new("clang")
+            .args(["-O2", "-Wno-override-module", "-c", &ir, "-o", &tmp.file("program.o")])
+            .output()
+            .unwrap();
+        assert_eq!(text(&out.stderr), "", "{name}");
+    }
+    if cfg!(target_os = "macos") || Command::new("gdb").arg("--version").output().is_err() {
+        eprintln!("gdb is not here: its answers are not tested");
+        return;
+    }
+    let exe = tmp.file("debug");
+    let out = zeus(&["build", "tests/host/debug.zs", "-g", "-O0", "-o", &exe]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let mut gdb = Command::new("gdb");
+    gdb.args(["-q", "-nx", "-batch", "-ex", "set debuginfod enabled off"]);
+    for ask in ["break total", "run", "next", "next", "next", "info locals", "delete", "break zs_fail", "continue"]
+        .iter()
+        .chain(&["backtrace", "frame function pick", "print p", "print *points", "print points->data[0].on"])
+        .chain(&["print names->pairs[0].value", "print *p.name.ptr@p.name.length"])
+    {
+        gdb.args(["-ex", ask]);
+    }
+    let out = gdb.arg(&exe).output().unwrap();
+    let got = text(&out.stdout);
+    for want in [
+        "limit=7) at tests/host/debug.zs:11\n",
+        "part = 6\ni = 0\nsum = 0\n",
+        "i=1) at tests/host/debug.zs:24\n",
+        "in main () at tests/host/debug.zs:33\n",
+        " = {on = true, small = 2.5, x = 1.5, name = {ptr = ",
+        "length = 1}\n",
+        " = true\n",
+        " = 4\n",
+        " = \"ada\"\n",
+    ] {
+        assert!(got.contains(want), "gdb does not say {want:?}\n{got}{}", text(&out.stderr));
+    }
 }
 
 #[test]

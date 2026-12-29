@@ -354,4 +354,4 @@ A program that uses only what the two languages share prints the same thing in b
 
 ## Not in the language yet
 
-Threads, generics, blocks passed to your own functions, explicit vectors, GPU code. The tools lack a formatter and debug information, and the compiler runs on Linux only.
+Threads, generics, blocks passed to your own functions, explicit vectors, GPU code. The tools lack a formatter, and the compiler runs on Linux only.

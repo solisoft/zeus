@@ -15,6 +15,8 @@ zeus — a compiled sibling of Soli for low-level work
 Options of run and build:
   --wrap       integer overflow wraps instead of stopping the program
   --native     use every instruction of this processor (not portable)
+  -g           keep the lines and the variables for a debugger or a profiler
+  -O0          do not optimise: every variable can be read, and it runs slowly
   --emit-ir    print the LLVM IR and stop
 ```
 
@@ -52,6 +54,33 @@ end
 ```
 
 `start` and `end` are byte offsets in the `file` beside them, which may be [an imported one](/docs/language#several-files), so a tool can apply `fix` by replacing that range. `help` and `fix` are left out when there is none.
+
+## Debug and profile
+
+With `-g`, gdb, lldb and perf know the lines and the names of a program. It runs as fast as without, except for small recursive functions, which are no longer copied into themselves.
+
+```bash
+zeus build program.zs -g
+perf record -g ./program
+perf report
+```
+
+To look at variables, add `-O0`: optimised code keeps few of them. A failed check goes through `zs_fail`, so a breakpoint there stops on the line at fault, with everything still in place:
+
+```bash
+zeus build program.zs -g -O0
+gdb ./program
+(gdb) break zs_fail
+(gdb) run
+(gdb) backtrace
+(gdb) frame function pick        # one of your functions
+(gdb) info locals
+(gdb) print *points              # an array: where its data is, and its length
+(gdb) print points->data[0]
+(gdb) print *name.ptr@name.length
+```
+
+The pairs of a hash are in `h->pairs[0]`, `h->pairs[1]` and so on, and `there` is 0 in a deleted one. All of this works for a library too, from the program that loads it.
 
 ## Fix
 

@@ -20,6 +20,9 @@ pub struct Options {
     pub overflow: bool,
     pub native: bool,
     pub lib: bool,
+    /// Keep what a debugger needs.
+    pub debug: bool,
+    pub fast: bool,
 }
 
 /// A directory that goes away with the value.
@@ -126,13 +129,16 @@ pub fn compile(m: &Module, src: &Sources, path: &Path, out: &Path, opts: &Option
             part(format!("library{i}.c"), text)?;
         }
     }
-    for (i, unit) in codegen::units(m, src, &codegen::Options { overflow: opts.overflow }).iter().enumerate() {
+    for (i, unit) in
+        codegen::units(m, src, &codegen::Options { overflow: opts.overflow, debug: opts.debug }).iter().enumerate()
+    {
         part(format!("unit{i}.ll"), unit)?;
     }
     each(&parts, |part| {
         let mut cmd = Command::new("clang");
-        cmd.args(["-O2", "-Wno-override-module", "-c"]);
-        if opts.native && !part.ends_with("runtime.c") {
+        let runtime = part.ends_with("runtime.c");
+        cmd.args([if opts.fast || runtime { "-O2" } else { "-O0" }, "-Wno-override-module", "-c"]);
+        if opts.native && !runtime {
             cmd.arg("-march=native");
         }
         if opts.lib {
@@ -151,6 +157,13 @@ pub fn compile(m: &Module, src: &Sources, path: &Path, out: &Path, opts: &Option
     }
     link.args(parts.iter().map(|p| p.with_extension("o"))).args(&runtime);
     clang(link.arg("-o").arg(out).args(["-lm", "-lpthread"]))?;
+    if opts.debug && cfg!(target_os = "macos") {
+        // The linker leaves the lines in the objects, which are about to go.
+        let done = Command::new("dsymutil").arg(out).output().map_err(|e| format!("cannot run dsymutil: {e}"))?;
+        if !done.status.success() {
+            return Err(format!("dsymutil failed: {}", String::from_utf8_lossy(&done.stderr)));
+        }
+    }
     if let (None, Some(kept)) = (runtime, kept) {
         keep(&dir.0.join("runtime.o"), &kept);
     }

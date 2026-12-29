@@ -15,6 +15,10 @@ Not released yet: this is what works today on the way to it.
 - `xs.sum` adds an array of numbers, and `a.dot(b)` the products of two. 100,000 products of 4,000 floats take 44 ms instead of 263 with a loop, and 17 ms with `Float32`. Every machine gives the same digits.
 - A function that calls itself without end stops with `too many nested calls` and the line. It used to crash the program, or the server that had loaded the library.
 
+**Tools**
+
+- `-g` keeps the lines and the variables for gdb, lldb and perf, and `-O0` turns the optimiser off. [Debug and profile](/docs/command-line#debug-and-profile) shows how to use them.
+
 **Speed**
 
 - Builds are two to six times faster: 62 ms instead of 135 for `fib`, and under a second instead of 6 for a library of 10,000 lines. The runtime is compiled once and kept, and a long program is cut into parts compiled at the same time.

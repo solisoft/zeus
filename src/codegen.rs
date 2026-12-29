@@ -4,6 +4,7 @@
 use std::fmt::Write;
 
 use crate::ast::{BinOp, FnKind};
+use crate::debug::Debug;
 use crate::diag::Span;
 use crate::ir::*;
 use crate::source::Sources;
@@ -11,6 +12,7 @@ use crate::source::Sources;
 pub struct Options {
     /// Integer overflow stops the program, as in Soli. Without it, it wraps.
     pub overflow: bool,
+    pub debug: bool,
 }
 
 const HEADER: &str = "%str = type { ptr, i64 }
@@ -118,7 +120,7 @@ pub fn units(m: &Module, src: &Sources, opts: &Options) -> Vec<String> {
     let pieces: Vec<Piece> = (0..m.fns.len())
         .map(|id| {
             let code = g.function(id);
-            Piece { lines: code.lines().count(), code, globals: std::mem::take(&mut g.globals) }
+            Piece { lines: code.lines().count(), code, globals: g.taken() }
         })
         .collect();
     let mut cuts: Vec<Vec<usize>> = vec![Vec::new()];
@@ -138,9 +140,8 @@ pub fn units(m: &Module, src: &Sources, opts: &Options) -> Vec<String> {
 /// The whole program as one module, to read.
 pub fn generate(m: &Module, src: &Sources, opts: &Options) -> String {
     let mut g = Gen::new(m, src, opts);
-    let pieces: Vec<Piece> = (0..m.fns.len())
-        .map(|id| Piece { code: g.function(id), globals: std::mem::take(&mut g.globals), lines: 0 })
-        .collect();
+    let pieces: Vec<Piece> =
+        (0..m.fns.len()).map(|id| Piece { code: g.function(id), globals: g.taken(), lines: 0 }).collect();
     let all: Vec<usize> = (0..pieces.len()).collect();
     g.unit(&pieces, &all, true, true)
 }
@@ -167,9 +168,13 @@ struct Gen<'a> {
     m: &'a Module,
     src: &'a Sources,
     opts: &'a Options,
+    debug: Option<Debug>,
+    /// The position of the next instructions, for the debugger.
+    here: Option<usize>,
+    // The function being written.
+    id: usize,
     globals: String,
     strings: usize,
-    // The function being written.
     body: String,
     slots: String,
     next: usize,
@@ -188,6 +193,9 @@ impl<'a> Gen<'a> {
             m,
             src,
             opts,
+            debug: opts.debug.then(|| Debug::new(src)),
+            here: None,
+            id: 0,
             globals: String::new(),
             strings: 0,
             body: String::new(),
@@ -200,6 +208,15 @@ impl<'a> Gen<'a> {
             loops: Vec::new(),
             ret: Ty::Void,
         }
+    }
+
+    /// The constants and the nodes made since the last time.
+    fn taken(&mut self) -> String {
+        let mut all = std::mem::take(&mut self.globals);
+        if let Some(d) = &mut self.debug {
+            all.push_str(&d.take());
+        }
+        all
     }
 
     /// The functions `ids` as a module. Unless it is the `whole` program, it
@@ -261,6 +278,10 @@ impl<'a> Gen<'a> {
         out.push_str("@.false = private unnamed_addr constant [5 x i8] c\"false\"\n");
         out.push_str(&globals);
         out.push_str(TBAA);
+        if let Some(d) = &self.debug {
+            out.push_str("declare void @llvm.dbg.declare(metadata, metadata, metadata)\n");
+            out.push_str(d.shared());
+        }
         out
     }
 
@@ -298,13 +319,20 @@ impl<'a> Gen<'a> {
     fn line(&mut self, s: &str) {
         self.body.push_str("  ");
         self.body.push_str(s);
-        self.body.push('\n');
+        self.end_line();
     }
     fn tmp(&mut self, s: &str) -> String {
         self.next += 1;
         let t = format!("%t{}", self.next);
-        let _ = writeln!(self.body, "  {t} = {s}");
+        let _ = write!(self.body, "  {t} = {s}");
+        self.end_line();
         t
+    }
+    fn end_line(&mut self) {
+        if let Some(n) = self.here {
+            let _ = write!(self.body, ", !dbg !{n}");
+        }
+        self.body.push('\n');
     }
     fn slot(&mut self, ty: &str) -> String {
         self.next += 1;
@@ -334,6 +362,24 @@ impl<'a> Gen<'a> {
         let (l, c) = self.src.place(s.start);
         format!("i32 {l}, i32 {c}")
     }
+    // ---- for the debugger ---------------------------------------------------
+
+    /// The next instructions come from here.
+    fn mark(&mut self, offset: usize) {
+        if let Some(d) = &mut self.debug {
+            self.here = Some(d.place(offset, self.src));
+        }
+    }
+    /// Says where a variable is, the first time it gets a value.
+    fn show(&mut self, var: usize, at: Span) {
+        let Some(d) = &mut self.debug else { return };
+        if let Some(n) = d.variable(self.m, &self.m.fns[self.id], var, at, self.src) {
+            let slot = self.vars[var].clone();
+            let how = "metadata !DIExpression()";
+            self.line(&format!("call void @llvm.dbg.declare(metadata ptr {slot}, metadata !{n}, {how})"));
+        }
+    }
+
     /// Go on if `ok`, or call a function that does not come back.
     fn guard(&mut self, ok: &str, fail: &str) {
         let (good, bad) = (self.label("ok"), self.label("bad"));
@@ -387,34 +433,50 @@ impl<'a> Gen<'a> {
             let s = self.slot(&t);
             self.vars.push(s);
         }
+        self.id = id;
+        // The attributes let a profiler walk up the calls.
+        let (attrs, end) = match &mut self.debug {
+            Some(d) => {
+                let n = d.function(f, self.src);
+                (format!("nounwind uwtable \"frame-pointer\"=\"all\" !dbg !{n}"), f.span.end.saturating_sub(1))
+            }
+            None => ("nounwind".into(), 0),
+        };
         for (i, (_, t)) in f.params.iter().enumerate() {
+            // Without a position, so a breakpoint on the function comes after.
+            self.here = None;
             let slot = self.vars[i].clone();
             self.store(t, &format!("%a{i}"), &slot, "");
+            self.mark(f.span.start);
+            self.show(i, f.span);
         }
+        self.mark(f.span.start);
         let store_params = std::mem::take(&mut self.body);
-        self.block(&f.body);
+        self.statements(&f.body);
         if !self.done {
+            self.mark(end);
             self.line(if f.ret == Ty::Void { "ret void" } else { "unreachable" });
         }
         if id + 1 == m.fns.len() {
             return format!(
-                "\ndefine hidden void @zs_main(ptr %arena) nounwind {{\nentry:\n{}{}}}\n",
+                "\ndefine hidden void @zs_main(ptr %arena) {attrs} {{\nentry:\n{}{}}}\n",
                 self.slots, self.body
             );
         }
         let body = std::mem::take(&mut self.body);
         if f.recursive {
+            self.mark(f.span.start);
             self.stack_check(f.span);
         }
         let check = std::mem::take(&mut self.body);
         let params: String = types.iter().enumerate().map(|(i, t)| format!(", {t} %a{i}")).collect();
         let me = format!("@\"z.{}\"(", f.symbol);
-        let copies = if loops(&f.body, id) { 0 } else { copies(&body, &me) };
+        let copies = if self.opts.debug || loops(&f.body, id) { 0 } else { copies(&body, &me) };
         let mut names: Vec<String> = (1..=copies).map(|i| format!("@\"z.{}.{i}\"(", f.symbol)).collect();
         names.push(me.clone());
         let slots = &self.slots;
         let mut out = format!(
-            "\ndefine internal fastcc {ret} {me}ptr %arena{params}) nounwind {{\nentry:\n\
+            "\ndefine internal fastcc {ret} {me}ptr %arena{params}) {attrs} {{\nentry:\n\
              {slots}{check}{store_params}{}}}\n",
             body.replace(&me, &names[0])
         );
@@ -484,13 +546,37 @@ impl<'a> Gen<'a> {
 
     // ---- statements ---------------------------------------------------------
 
+    /// The statements of a block, whose variables end with it.
     fn block(&mut self, b: &[TStmt]) {
+        let outer = self.enter(b.iter().find_map(start));
+        self.statements(b);
+        self.leave(outer);
+    }
+    fn enter(&mut self, at: Option<Span>) -> Option<usize> {
+        self.debug.as_mut().zip(at).map(|(d, at)| d.enter(at, self.src))
+    }
+    fn leave(&mut self, outer: Option<usize>) {
+        if let (Some(d), Some(outer)) = (&mut self.debug, outer) {
+            d.leave(outer);
+        }
+    }
+
+    fn statements(&mut self, b: &[TStmt]) {
+        let here = self.here;
         for s in b {
             if self.done {
-                return; // Nothing runs after a jump.
+                break; // Nothing runs after a jump.
+            }
+            // The variable of a loop is not for what follows the loop.
+            let one = matches!(s, TStmt::ForRange { .. } | TStmt::ForEach { .. } | TStmt::ForHash { .. });
+            let outer = if one { self.enter(start(s)) } else { None };
+            if let Some(at) = start(s) {
+                self.mark(at.start);
             }
             self.stmt(s);
+            self.leave(outer);
         }
+        self.here = here;
     }
 
     fn close_arenas(&mut self, keep: usize) {
@@ -513,6 +599,7 @@ impl<'a> Gen<'a> {
         match s {
             TStmt::Set { var, path, value } => {
                 let v = self.expr(value);
+                self.show(*var, value.span);
                 let slot = self.vars[*var].clone();
                 let (t, p) = self.field_ptr(self.var_types[*var].clone(), slot, path);
                 self.store(&t, &v, &p, "");
@@ -569,6 +656,7 @@ impl<'a> Gen<'a> {
             TStmt::ForRange { var, from, to, inclusive, body } => {
                 let a = self.expr(from);
                 let b = self.expr(to);
+                self.show(*var, from.span);
                 let slot = self.vars[*var].clone();
                 let (run, step, stop) = (self.label("for"), self.label("next"), self.label("end"));
                 let first = self.tmp(&format!("icmp {} i64 {a}, {b}", if *inclusive { "sle" } else { "slt" }));
@@ -591,6 +679,7 @@ impl<'a> Gen<'a> {
             TStmt::ForEach { var, arr, body } => {
                 let Ty::Array(t) = &arr.ty else { return };
                 let a = self.expr(arr);
+                self.show(*var, arr.span);
                 let i = self.slot("i64");
                 let (test, run, step, stop) =
                     (self.label("each"), self.label("do"), self.label("next"), self.label("end"));
@@ -640,6 +729,7 @@ impl<'a> Gen<'a> {
                         let t = if field == 1 { k } else { v };
                         let p = self.entry_field(&hash.ty, &entry, field);
                         let x = self.load(t, &p, Self::tag(t));
+                        self.show(*var, hash.span);
                         let slot = self.vars[*var].clone();
                         self.store(t, &x, &slot, "");
                     }
@@ -795,6 +885,14 @@ impl<'a> Gen<'a> {
     // ---- expressions --------------------------------------------------------
 
     fn expr(&mut self, e: &TExpr) -> String {
+        let before = self.here;
+        self.mark(e.span.start);
+        let v = self.eval(e);
+        self.here = before;
+        v
+    }
+
+    fn eval(&mut self, e: &TExpr) -> String {
         match &e.kind {
             TKind::Int(v) => v.to_string(),
             // LLVM writes a float as the double of the same value.
@@ -1280,6 +1378,23 @@ impl<'a> Gen<'a> {
     }
 }
 
+/// Where a statement is, from the first thing it computes.
+fn start(s: &TStmt) -> Option<Span> {
+    Some(match s {
+        TStmt::Set { value: e, .. }
+        | TStmt::Store { arr: e, .. }
+        | TStmt::Expr(e)
+        | TStmt::If { cond: e, .. }
+        | TStmt::While { cond: e, .. }
+        | TStmt::ForRange { from: e, .. }
+        | TStmt::ForEach { arr: e, .. }
+        | TStmt::ForHash { hash: e, .. }
+        | TStmt::Return(Some(e)) => e.span,
+        TStmt::Arena(b) => return b.iter().find_map(start),
+        TStmt::Return(None) | TStmt::Break | TStmt::Next => return None,
+    })
+}
+
 /// Does a value live at least as long as the array or hash it goes into?
 fn outlives(v: &TExpr, home: &TExpr) -> bool {
     v.reg.hi <= home.reg.lo
@@ -1294,7 +1409,10 @@ fn loops(b: &[TStmt], me: usize) -> bool {
         TStmt::Return(Some(e)) => own(e),
         TStmt::Expr(e) => i == last && own(e),
         TStmt::If { then, els, .. } => loops(then, me) || loops(els, me),
-        TStmt::While { body, .. } | TStmt::ForRange { body, .. } | TStmt::ForEach { body, .. } => {
+        TStmt::While { body, .. }
+        | TStmt::ForRange { body, .. }
+        | TStmt::ForEach { body, .. }
+        | TStmt::ForHash { body, .. } => {
             matches!(body.last(), Some(TStmt::Return(Some(e))) if own(e))
         }
         _ => false,
