@@ -46,11 +46,13 @@ const C_TYPES = ["char", "double", "int", "void"]
 const BLOCK_WORDS = ["arena", "def", "export", "for", "if", "struct", "unless", "while"]
 
 class Markup
-  # {title, html, sections}: `sections` are the `##` headings, for the menu.
+  # {title, html, blocks, sections}: `blocks` are the pieces of `html`, for a page
+  # that lays them out itself, and `sections` the `##` headings, for the menu.
   static def render(source)
     page = {
       "title": "",
       "html": [],
+      "blocks": [],
       "sections": []
     }
     for part in Markup.parts(source)
@@ -60,6 +62,7 @@ class Markup
         page["html"].push(Markup.block(part["fence"], part["lines"]))
       end
     end
+    page["blocks"] = page["html"].reject { |block| block.blank? }
     page["html"] = page["html"].join("\n")
     page
   end

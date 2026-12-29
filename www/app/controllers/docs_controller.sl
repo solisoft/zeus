@@ -6,7 +6,7 @@ class DocsController < Controller
   # GET /
   def index
     @page = Pages.open("overview")
-    render("docs/show")
+    render("docs/home")
   end
 
   # GET /docs/:page

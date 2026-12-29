@@ -22,6 +22,28 @@ const DOC_GROUPS = [
   ]}
 ]
 
+# The Greeks called on Zeus by another name for each thing they asked of him, and
+# each page has the one that suits it: [as carved, in our letters, what it says].
+# Inscriptions have capitals and no accents. The last one is for a lost reader.
+const DIVINE_NAMES = {
+  "getting-started": [
+    "ΟΥΡΙΟΣ",
+    "Ourios",
+    "who sends a fair wind"
+  ],
+  "language": ["ΟΡΚΙΟΣ", "Horkios", "who holds you to your oath"],
+  "memory": ["ΕΡΚΕΙΟΣ", "Herkeios", "who guards the walled courtyard"],
+  "soli": ["ΟΜΟΓΝΙΟΣ", "Homognios", "who watches over kin"],
+  "python": ["ΞΕΝΙΟΣ", "Xenios", "who protects the guest"],
+  "c": ["ΠΑΤΡΩΙΟΣ", "Patroos", "of the ancestors"],
+  "command-line": ["ΒΑΣΙΛΕΥΣ", "Basileus", "the king, who commands"],
+  "errors": ["ΝΑΙΟΣ", "Naios", "who answers at Dodona"],
+  "performance": ["ΚΕΡΑΥΝΙΟΣ", "Keraunios", "of the thunderbolt"],
+  "internals": ["ΚΑΤΑΙΒΑΤΗΣ", "Kataibates", "who comes down in the lightning"],
+  "changelog": ["ΤΕΛΕΙΟΣ", "Teleios", "who brings things to completion"],
+  "": ["ΝΕΦΕΛΗΓΕΡΕΤΑ", "Nephelegereta", "who gathers the clouds"]
+}
+
 class Pages
   static def groups
     DOC_GROUPS
@@ -33,6 +55,10 @@ class Pages
 
   static def path(slug)
     slug == "overview" ? "/" : "/docs/#{slug}"
+  end
+
+  static def divine_name(slug)
+    DIVINE_NAMES[slug]
   end
 
   # A page ready to show, or nil: the slug comes from the address, so only the

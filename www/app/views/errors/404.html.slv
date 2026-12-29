@@ -4,12 +4,20 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Page not found · Zeus</title>
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="<%= public_path("css/site.css") %>">
 </head>
 <body>
-  <div class="frame"><main>
-    <h1>There is no such page</h1>
-    <p>Go back to the <a href="/">overview</a>.</p>
-  </main></div>
+  <div class="frame">
+    <div class="menu"><a class="mark" href="/"><svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true"><path d="M16 0.6L18.7 9L17.6 16L18.7 23L16 31.4L13.3 23L14.4 16L13.3 9ZM18.4 15.2L23.2 10.6L20.9 9.2L27.6 2.6L25.2 8.3L27.8 9.9L21 15.2ZM21 16.8L27.8 22.1L25.2 23.7L27.6 29.4L20.9 22.8L23.2 21.4L18.4 16.8ZM11 15.2L4.2 9.9L6.8 8.3L4.4 2.6L11.1 9.2L8.8 10.6L13.6 15.2ZM13.6 16.8L8.8 21.4L11.1 22.8L4.4 29.4L6.8 23.7L4.2 22.1L11 16.8ZM10.4 14.7L21.6 14.7L21.6 17.3L10.4 17.3Z"/></svg><span>Zeus</span></a></div>
+    <main>
+      <header class="title">
+        <h1>There is no such page</h1>
+        <p><span class="carved" lang="grc" aria-hidden="true">ΝΕΦΕΛΗΓΕΡΕΤΑ</span> Zeus Nephelegereta, who gathers the clouds</p>
+      </header>
+      <p>Go back to the <a href="/">overview</a>.</p>
+    </main>
+  </div>
 </body>
 </html>

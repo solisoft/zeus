@@ -83,4 +83,6 @@ soli test --no-coverage
 ## Licence
 
 MIT, see [LICENSE](LICENSE). The fonts in `www/public/fonts` are under the SIL
-Open Font License; their licences are beside them.
+Open Font License; their licences are beside them. The face in
+`www/public/images/zeus.webp` comes from a photograph of the Zeus of Otricoli in
+the public domain (Jastrow, Wikimedia Commons).

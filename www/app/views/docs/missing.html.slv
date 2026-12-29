@@ -1,2 +1,2 @@
-<h1>There is no such page</h1>
+<%- partial("docs/title", {"title": "There is no such page"}) %>
 <p>Choose one in the menu, or go back to the <a href="/">overview</a>.</p>

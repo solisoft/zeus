@@ -25,6 +25,27 @@ describe("the documentation") do
     assert_not(body.includes?("matchMedia"))
   end
 
+  # content/overview.md is cut in blocks for the front page: moving its first
+  # paragraph, its program or what follows would leave a hole there.
+  test("opens on the program of the overview, its output and what they show") do
+    body = res_body(get("/"))
+    storm = body.substring(body.index_of("<div class=\"storm\""), body.index_of("<div class=\"sections\">"))
+    assert_contains(storm, "<h1>Zeus</h1>\n    <p>Zeus is a compiled language")
+    assert_eq(storm.scan("freed here").length, 1)
+    assert_contains(storm, "<figure class=\"code output\">")
+    assert_contains(storm, "The shaded lines run in an <code>arena</code>")
+    assert_contains(body, "<div class=\"sections\"><h2")
+  end
+
+  test("calls every page by one of the names of Zeus") do
+    front = res_body(get("/"))
+    for page in Pages.list().drop(1)
+      name = Pages.divine_name(page[0])
+      assert_contains(res_body(get(Pages.path(page[0]))), "</span> Zeus #{name[1]}, #{name[2]}</p>")
+      assert_contains(front, "<span>#{name[1]}, #{name[2]}</span>")
+    end
+  end
+
   test("gives the overview one address") do
     response = get("/docs/overview")
     assert_eq(res_status(response), 302)

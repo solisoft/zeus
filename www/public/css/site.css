@@ -1,87 +1,127 @@
 /* Zeus documentation.
  *
- * The colours are those of a nautical chart: the deeper the arena, the deeper
- * the blue, magenta for what the reader must notice, buff for dry land, here
- * the notes. The type is B612, drawn for cockpit screens. Its fixed-width
- * version draws ( like [ and 0 like O, so code uses Atkinson Hyperlegible. */
+ * The colours are those of a storm and of what lightning leaves: cloud blue,
+ * darker with each arena that is open, and the yellow of sulphur, which Homer
+ * smells after every bolt (Iliad 8.135). Yellow only marks where one has struck:
+ * the memory that is freed, the page you are on, the thing to press.
+ *
+ * Titles and Greek are in GFS Neohellenic, cut for printing Greek texts and
+ * close to the lettering of early inscriptions. Text is in B612, drawn for
+ * cockpit screens. Its fixed-width version draws ( like [ and 0 like O, so code
+ * uses Atkinson Hyperlegible. */
 
 @font-face { font-family: B612; src: url(/fonts/b612-latin-400-normal.woff2) format("woff2"); font-display: swap }
 @font-face { font-family: B612; font-weight: 700; src: url(/fonts/b612-latin-700-normal.woff2) format("woff2"); font-display: swap }
 @font-face { font-family: B612; font-style: italic; src: url(/fonts/b612-latin-400-italic.woff2) format("woff2"); font-display: swap }
+@font-face { font-family: Neohellenic; src: url(/fonts/gfs-neohellenic-latin-400-normal.woff2) format("woff2"); font-display: swap }
+@font-face { font-family: Neohellenic; src: url(/fonts/gfs-neohellenic-greek-400-normal.woff2) format("woff2"); font-display: swap; unicode-range: U+370-3FF }
+@font-face { font-family: Neohellenic; font-weight: 700; src: url(/fonts/gfs-neohellenic-latin-700-normal.woff2) format("woff2"); font-display: swap }
 @font-face { font-family: "Atkinson Hyperlegible Mono"; src: url(/fonts/atkinson-hyperlegible-mono-latin-400-normal.woff2) format("woff2"); font-display: swap }
 @font-face { font-family: "Atkinson Hyperlegible Mono"; font-weight: 700; src: url(/fonts/atkinson-hyperlegible-mono-latin-700-normal.woff2) format("woff2"); font-display: swap }
 @font-face { font-family: "Atkinson Hyperlegible Mono"; font-style: italic; src: url(/fonts/atkinson-hyperlegible-mono-latin-400-italic.woff2) format("woff2"); font-display: swap }
 
 :root {
   color-scheme: light dark;
-  --paper: light-dark(#fff, #0b1820);
-  --ink: light-dark(#10242f, #dde8ee);
-  --soft: light-dark(#4b626e, #9db3bf);
-  --line: light-dark(#cbd8df, #25404f);
-  --depth-1: light-dark(#eef5f8, #10232e);
-  --depth-2: light-dark(#cfe5ef, #193c4e);
-  --depth-3: light-dark(#a9d0e2, #235770);
-  --depth-4: light-dark(#7fb7d0, #2f7595);
-  --mark: light-dark(#a0185a, #f58fbd);
-  --land: light-dark(#f8ecca, #3a3119);
-  --code-k: light-dark(#43228c, #cdbdff);
-  --code-t: light-dark(#075045, #8ee6c8);
-  --code-s: light-dark(#7c3000, #ffc58a);
-  --code-n: light-dark(#6b1f63, #f3b3e4);
-  --code-f: light-dark(#0a4a80, #9fd4ff);
-  --code-c: light-dark(#3d535f, #b4c9d4);
-  --code-freed: light-dark(#8c0f4b, #ffb3d3);
+  --paper: light-dark(#fcfdff, #151b33);
+  --ink: light-dark(#141a35, #e6ebf9);
+  --soft: light-dark(#4a5477, #a9b4d4);
+  --line: light-dark(#cdd5e9, #343f69);
+  --depth-1: light-dark(#eff2fa, #1e2646);
+  --depth-2: light-dark(#d6def2, #2c3762);
+  --depth-3: light-dark(#bcc8e8, #36426f);
+  --depth-4: light-dark(#a6b5de, #414d80);
+  --sulphur: #f5e14a;
+  --struck: #141a35;
+  --link: light-dark(#2b38a0, #c2ccff);
+  --bad: light-dark(#a3123f, #ffa3b8);
+  --note: light-dark(#faf5cd, #38371f);
+  --code-k: light-dark(#38208c, #d3c6ff);
+  --code-t: light-dark(#06493f, #93e8cd);
+  --code-s: light-dark(#6d2b00, #ffcb94);
+  --code-n: light-dark(#651a5c, #f6bde8);
+  --code-f: light-dark(#0b4174, #a8d8ff);
+  --code-c: light-dark(#39435f, #bcc7e4);
   --mono: "Atkinson Hyperlegible Mono", ui-monospace, monospace;
+  --title: Neohellenic, B612, sans-serif;
+  --wide: 1180px;
 }
 
 * { box-sizing: border-box }
-html { scroll-padding-top: 24px }
-body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.65 B612, system-ui, sans-serif }
-a { color: var(--mark); text-underline-offset: .18em; text-decoration-thickness: 1px }
+html { scroll-padding-top: 24px; background: var(--paper) }
+body { position: relative; margin: 0; overflow-x: clip; color: var(--ink); font: 16px/1.65 B612, system-ui, sans-serif }
+a { color: var(--link); text-underline-offset: .18em; text-decoration-thickness: 1px }
 a:hover { text-decoration-thickness: 2px }
-:focus-visible { outline: 3px solid var(--mark); outline-offset: 2px }
+:focus-visible { outline: 3px solid var(--link); outline-offset: 2px }
 .skip { position: absolute; left: -999px }
-.skip:focus { left: 8px; top: 8px; padding: 8px 14px; background: var(--paper); z-index: 1 }
+.skip:focus { left: 8px; top: 8px; padding: 8px 14px; background: var(--paper); z-index: 9 }
+
+/* ---- the sky over each page; the front page has a live one ---- */
+.mark, .title { color-scheme: dark; color: var(--ink) }
+.title { position: relative; --before: 24px; margin-bottom: 30px; padding: 84px 0 62px }
+.title::before {
+  content: ""; position: absolute; top: 0; bottom: 0; z-index: -1; width: 100vw;
+  left: calc(-1 * (max(0px, (100vw - var(--wide)) / 2) + var(--before)));
+  background: #1b2342 url(/images/sky.webp) center top / cover;
+  mask-image: linear-gradient(#000 calc(100% - 58px), transparent);
+}
+.title h1 { margin: 0; text-wrap: balance }
+.title p { margin: 10px 0 0; color: #cbd4ee }
+.carved { font: 400 27px/1 var(--title); letter-spacing: .16em }
+.title .carved { margin-right: .3em; color: #fff }
 
 /* ---- frame ---- */
-.frame { max-width: 1180px; margin: 0 auto; padding: 0 24px }
-main { min-width: 0; padding: 28px 0 80px; overflow-wrap: break-word }
+.frame { max-width: var(--wide); margin: 0 auto; padding: 0 24px }
+main { min-width: 0; padding: 0 0 72px; overflow-wrap: break-word }
 
-.menu { padding-top: 20px }
-.mark { display: flex; align-items: center; gap: 10px; color: var(--ink); font-size: 20px; font-weight: 700; text-decoration: none }
-.menu summary { margin-top: 12px; padding: 10px 14px; background: var(--depth-1); border-radius: 4px; cursor: pointer }
+.menu { position: relative }
+.mark { position: absolute; top: 24px; left: 0; display: flex; align-items: center; gap: 9px; font: 700 26px/1 var(--title); text-decoration: none; z-index: 3 }
+.mark path { fill: var(--sulphur) }
+.menu details { position: absolute; top: 20px; right: 0; z-index: 3; color-scheme: dark; color: var(--ink) }
+.menu summary { padding: 8px 14px; border-radius: 4px; background: rgb(20 26 53 / .6); cursor: pointer }
 .menu details:not([open]) + .pages { display: none }
-.menu h2 { margin: 24px 0 6px; font-size: 14px; color: var(--soft); font-weight: 400 }
+.pages {
+  position: absolute; top: 72px; right: 0; z-index: 4; display: flex; flex-wrap: wrap; gap: 4px 28px;
+  max-width: 100%; padding: 6px 20px 20px; background: var(--paper); border-radius: 6px;
+  box-shadow: 0 18px 50px rgb(8 12 30 / .45);
+}
+.pages h2 { margin: 18px 0 6px 12px; font: 700 19px/1.3 var(--title); color: var(--soft) }
+.pages > ul { flex-basis: 100% }
 .menu ul { list-style: none; margin: 0; padding: 0 }
 .menu li a { display: block; padding: 5px 12px; color: var(--ink); text-decoration: none; border-radius: 4px; line-height: 1.4 }
 .menu li a:hover { background: var(--depth-1) }
-.menu [aria-current] { background: var(--depth-2); font-weight: 700 }
-.menu li a[aria-current]:hover { background: var(--depth-2) }
+.menu li a[aria-current] { background: var(--sulphur); color: var(--struck); font-weight: 700 }
 .menu li ul { margin: 4px 0 10px 12px; border-left: 1px solid var(--line) }
 .menu li li a { padding: 3px 12px; font-size: 14px; color: var(--soft) }
 
 @media (min-width: 900px) {
-  .frame { display: grid; grid-template-columns: 232px minmax(0, 1fr); gap: 56px }
-  .menu { position: sticky; top: 0; align-self: start; max-height: 100vh; overflow-y: auto; padding: 32px 4px }
-  .menu details { display: none }
-  .menu details:not([open]) + .pages { display: block }
-  main { padding-top: 32px }
+  body:not(.overview) .frame { display: grid; grid-template-columns: 232px minmax(0, 1fr); gap: 56px }
+  .title { --before: 312px }
+  body:not(.overview) .menu details { display: none }
+  body:not(.overview) .pages, body:not(.overview) .menu details:not([open]) + .pages {
+    position: sticky; top: 0; display: block; max-height: 100vh; margin-top: 268px; padding: 0 4px 24px;
+    overflow-y: auto; background: none; border-radius: 0; box-shadow: none;
+  }
 }
 
+footer { display: flex; flex-wrap: wrap; gap: 8px 32px; max-width: var(--wide); margin: 0 auto; padding: 24px 24px 48px; font-size: 14px; color: var(--soft) }
+footer p { margin: 0 }
+footer p:nth-child(3) { flex: 1 1 340px; max-width: 72ch }
+
 /* ---- text ---- */
-h1 { margin: 0 0 20px; font-size: 38px; line-height: 1.15 }
-.overview h1 { font-size: 64px; line-height: 1 }
-h2, h3 { line-height: 1.3; text-wrap: balance }
-main h2 { margin: 56px 0 14px; font-size: 25px }
-main h3 { margin: 36px 0 10px; font-size: 18px }
+/* The spaces of this face are made for Greek prose: too wide for a title. */
+h1, h2, h3, .pager a, .names strong { word-spacing: -.14em }
+h1 { font: 700 clamp(44px, 5.2vw, 72px)/.98 var(--title); letter-spacing: -.01em }
+h2, h3 { font-family: var(--title); font-weight: 700; line-height: 1.15; text-wrap: balance }
+main h2 { margin: 60px 0 14px; font-size: 34px }
+main h3 { margin: 38px 0 10px; font-size: 24px }
 main h2 a, main h3 a { color: inherit; text-decoration: none }
 main h2 a:hover, main h3 a:hover { text-decoration: underline }
 main > p, main > ul, main > ol, main > blockquote { max-width: 68ch }
-main > h1 + p { font-size: 18px; margin-bottom: 26px }
+.title + p { font-size: 18px; margin-bottom: 26px }
 p, ul, ol { margin: 0 0 16px }
 main > ul, main > ol { padding-left: 22px }
 main > ul li, main > ol li { margin-bottom: 7px }
-blockquote { margin: 0 0 22px; padding: 14px 18px; background: var(--land); border-radius: 4px }
+blockquote { margin: 0 0 22px; padding: 14px 18px; background: var(--note); border-radius: 4px }
 blockquote p { margin: 0 }
 code { font-family: var(--mono); font-size: .92em; font-variant-ligatures: none }
 p code, li code, td code, blockquote code { padding: .08em .3em; background: var(--depth-1); border-radius: 3px; overflow-wrap: anywhere }
@@ -111,23 +151,114 @@ td:first-child { min-width: 11ch }
 .code .n { color: var(--code-n) }
 .code .f { color: var(--code-f) }
 .code .c { color: var(--code-c); font-style: italic }
-.code .bad { color: var(--mark); font-weight: 700 }
-.code .freed { margin-left: 3ch; color: var(--code-freed); font-style: italic; user-select: none }
+.code .bad { color: var(--bad); font-weight: 700 }
+.code .freed { margin-left: 2ch; padding: .1em .55em; background: var(--sulphur); color: var(--struck); border-radius: 3px; font-style: normal; user-select: none }
 .error code { font-size: 13px }
 .code figcaption { padding: 0 0 5px; font-size: 14px; color: var(--soft) }
 .zeus:has(+ .output, + .error, + .json) { margin-bottom: 10px }
 .output pre, .error pre { background: none; border: 1px solid var(--line) }
 
 .pager { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px; margin-top: 64px; padding-top: 22px; border-top: 1px solid var(--line) }
-.pager a { font-weight: 700 }
-.pager small { display: block; font-size: 14px; font-weight: 400; color: var(--soft) }
+.pager a { font: 700 24px/1.2 var(--title) }
+.pager small { display: block; margin-bottom: 4px; font: 14px/1.4 B612, system-ui, sans-serif; color: var(--soft) }
 .pager [rel=next] { margin-left: auto; text-align: right }
 
+/* ---- the front page: a storm, then the page below it ---- */
+.overview .frame { max-width: none; padding: 0 }
+.overview main { padding: 0 }
+.overview .menu { max-width: var(--wide); margin: 0 auto }
+.overview .mark { left: 24px }
+.overview .mark span { position: absolute; clip-path: inset(50%) }
+.overview .mark svg { width: 44px; height: 44px }
+.overview .menu details, .overview .pages { right: 24px }
+
+.storm { position: relative; isolation: isolate; color-scheme: dark; color: var(--ink); padding-bottom: 190px; overflow: hidden }
+.sky, .bolt { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none }
+.bolt { opacity: var(--seen, 0) }
+.sky { background: linear-gradient(#141a33, #2b3762); mask-image: linear-gradient(#000 calc(100% - 230px), transparent) }
+/* What the clouds thin out to: rain, then the page, in the reader's own theme. */
+.storm::before { content: ""; position: absolute; inset: auto 0 0; z-index: -2; height: 260px; color-scheme: light dark; background: linear-gradient(light-dark(#9fb4dc, #151b33), var(--paper)) }
+/* Where the face is. The script draws it in the clouds; this is without it. */
+.visage {
+  position: absolute; z-index: -1; top: 12px; right: max(1vw, (100vw - 1290px) / 2); width: min(47vw, 660px); aspect-ratio: 780 / 980;
+  background: url(/images/zeus.webp) 0 0 / 200% 100%; mix-blend-mode: screen; opacity: .4; pointer-events: none;
+}
+.live .visage { background: none }
+
+.hero, .strike, .sections, .names { max-width: var(--wide); margin: 0 auto; padding: 0 24px }
+.hero { display: flex; flex-direction: column; justify-content: flex-end; min-height: min(100svh, 860px); padding-bottom: 72px }
+.hero h1 { margin: 0 0 20px -.03em; font-size: clamp(120px, 21.5vw, 304px); line-height: .74; letter-spacing: -.025em }
+.hero > p { max-width: 45ch; margin: 0 0 28px; font-size: 18px }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 28px }
+.button { padding: 12px 22px; background: var(--sulphur); color: var(--struck); border-radius: 4px; font-weight: 700; text-decoration: none }
+.button:hover { background: #fff }
+
+.strike { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2.1fr); gap: 56px; align-items: end }
+.shown p { margin: 0 }
+.shown code, .hero code { background: rgb(255 255 255 / .12) }
+.program { position: relative }
+.program .code { margin-bottom: 14px }
+.program pre { background: rgb(20 26 53 / .76) }
+.program .d2 { background: rgb(74 92 160 / .5) }
+.program .output { margin: 0 }
+.program .output pre { border: 0 }
+.running .output code { visibility: hidden }
+.freeing .d2 { animation: freed .9s ease-out }
+@keyframes freed { from { background: rgb(245 225 74 / .55) } }
+.replay { position: absolute; right: 0; bottom: 62px; padding: 2px 10px; border: 0; border-radius: 3px; background: none; color: var(--link); font: inherit; font-size: 14px; text-decoration: underline; text-underline-offset: .18em; cursor: pointer }
+.replay:disabled { opacity: .5; cursor: default }
+
+.sections { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2.1fr); column-gap: 56px; padding-top: 24px }
+.sections > * { grid-column: 2; max-width: 68ch }
+.sections > .table { max-width: none }
+.sections > h2 { grid-column: 1; margin: 0 }
+.sections > h2 ~ h2, .sections > h2 ~ h2 + * { margin-top: 48px }
+
+/* Letters in ranks and files, as Greek masons set them. */
+.names { padding-top: 88px; padding-bottom: 56px }
+.names h2 { margin: 0 0 14px; font-size: 52px }
+.names > p { max-width: 56ch; margin-bottom: 36px }
+.names ul { list-style: none; margin: 0; padding: 0 }
+.names li a { display: grid; grid-template-columns: 540px 200px 1fr; align-items: center; color: var(--ink); text-decoration: none }
+.names .carved { display: flex; margin-left: -10px; font-size: 44px; letter-spacing: 0 }
+.names .carved i { width: 50px; padding: 7px 0 5px; font-style: normal; text-align: center }
+.names strong { font: 700 25px/1.1 var(--title); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .18em }
+.names a > span:last-child { color: var(--soft) }
+.names a:hover .carved i, .names a:focus-visible .carved i { background: var(--sulphur); color: var(--struck) }
+
+@media (max-width: 1000px) {
+  .names li a { grid-template-columns: 330px 1fr; padding: 4px 0 }
+  .names .carved { grid-row: span 2; font-size: 30px }
+  .names .carved i { width: 33px }
+  .names strong { align-self: end }
+  .names a > span:last-child { align-self: start; font-size: 14px }
+}
+@media (max-width: 820px) {
+  .strike, .sections { grid-template-columns: minmax(0, 1fr); gap: 28px }
+  .sections { gap: 0 }
+  .sections > *, .sections > h2 { grid-column: 1 }
+  .sections > h2 { margin-bottom: 14px }
+  .visage { top: 16px; right: 50%; width: min(108vw, 560px); transform: translateX(50%) }
+  .hero { min-height: 0; padding-top: min(114vw, 600px); padding-bottom: 56px }
+  /* The bolt has to cross the text here, so it does not stay on it. */
+  .resting .bolt { opacity: .2; transition: opacity .9s }
+  .resting .glow { opacity: 0 }
+}
 @media (max-width: 600px) {
   .frame { padding: 0 16px }
-  .overview h1 { font-size: 48px }
-  h1 { font-size: 32px }
+  .title { --before: 16px }
+  .hero, .strike, .sections, .names, footer { padding-left: 16px; padding-right: 16px }
+  .overview .mark { left: 16px }
+  .overview .menu details, .overview .pages { right: 16px }
+  main h2 { font-size: 30px }
   .line { padding: 0 14px }
   .code code { font-size: 13px }
+  .names li a { grid-template-columns: 1fr; padding: 14px 0; border-top: 1px solid var(--line) }
+  .names .carved { grid-row: auto; margin: 0 0 8px -4px }
+  .names .carved i { width: 31px; padding: 0 }
 }
-@media print { .menu, .pager { display: none } }
+@media print {
+  .menu, .pager, footer, .sky, .bolt, .visage, .replay, .storm::before, .title::before { display: none !important }
+  .mark, .title, .storm { color-scheme: light }
+  .title p, .title .carved { color: inherit }
+}

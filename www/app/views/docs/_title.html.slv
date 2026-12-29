@@ -1,0 +1,5 @@
+<% divine = Pages.divine_name(@page["slug"]) %>
+<header class="title">
+  <h1><%= title %></h1>
+  <p><span class="carved" lang="grc" aria-hidden="true"><%= divine[0] %></span> Zeus <%= divine[1] %>, <%= divine[2] %></p>
+</header>

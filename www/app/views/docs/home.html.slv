@@ -1,0 +1,41 @@
+<%# content/overview.md, laid out: what Zeus is, a program and what it prints,
+    what the program shows, then the sections. %>
+<% blocks = @page["blocks"] %>
+<div class="storm" data-storm data-zeus="<%= public_path("images/zeus.webp") %>">
+  <canvas class="sky" aria-hidden="true"></canvas>
+  <div class="visage" aria-hidden="true"></div>
+  <canvas class="bolt glow" aria-hidden="true"></canvas>
+  <canvas class="bolt core" aria-hidden="true"></canvas>
+  <header class="hero">
+    <h1><%= @page["title"] %></h1>
+    <%- blocks[0] %>
+    <div class="actions">
+      <a class="button" href="/docs/getting-started">Get started</a>
+      <a href="/docs/language">Read the language</a>
+    </div>
+  </header>
+  <div class="strike">
+    <div class="shown"><%- blocks[3] %></div>
+    <div class="program">
+      <%- blocks[1] %>
+      <%- blocks[2] %>
+      <button class="replay" type="button" hidden>Replay</button>
+    </div>
+  </div>
+</div>
+<div class="sections"><%- blocks.drop(4).join("\n") %></div>
+<section class="names" aria-labelledby="names">
+  <h2 id="names">The names of Zeus</h2>
+  <p>The Greeks called on Zeus by another name for each thing they asked of him. Each page of this documentation has taken one.</p>
+  <ul>
+    <% for entry in Pages.list().drop(1) %>
+      <% divine = Pages.divine_name(entry[0]) %>
+      <li><a href="<%= Pages.path(entry[0]) %>">
+        <span class="carved" lang="grc" aria-hidden="true"><% for letter in divine[0].chars %><i><%= letter %></i><% end %></span>
+        <strong><%= entry[1] %></strong>
+        <span><%= divine[1] %>, <%= divine[2] %></span>
+      </a></li>
+    <% end %>
+  </ul>
+</section>
+<script src="<%= public_path("js/storm.js") %>" defer></script>

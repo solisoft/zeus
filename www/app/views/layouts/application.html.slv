@@ -8,13 +8,14 @@
   <meta name="color-scheme" content="light dark">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="preload" href="/fonts/b612-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/gfs-neohellenic-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="<%= public_path("css/site.css") %>">
 </head>
 <body class="<%= @page["slug"] %>">
   <a class="skip" href="#main">Skip to the page</a>
   <div class="frame">
     <nav class="menu" aria-label="Documentation">
-      <a class="mark" href="/"><img src="/favicon.svg" alt="" width="28" height="28">Zeus</a>
+      <a class="mark" href="/"><svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true"><path d="M16 0.6L18.7 9L17.6 16L18.7 23L16 31.4L13.3 23L14.4 16L13.3 9ZM18.4 15.2L23.2 10.6L20.9 9.2L27.6 2.6L25.2 8.3L27.8 9.9L21 15.2ZM21 16.8L27.8 22.1L25.2 23.7L27.6 29.4L20.9 22.8L23.2 21.4L18.4 16.8ZM11 15.2L4.2 9.9L6.8 8.3L4.4 2.6L11.1 9.2L8.8 10.6L13.6 15.2ZM13.6 16.8L8.8 21.4L11.1 22.8L4.4 29.4L6.8 23.7L4.2 22.1L11 16.8ZM10.4 14.7L21.6 14.7L21.6 17.3L10.4 17.3Z"/></svg><span>Zeus</span></a>
       <%# Folds the list on a narrow screen only, and without a script: Soli swaps
           the body when a link is followed. %>
       <details><summary>All pages</summary></details>
@@ -40,5 +41,12 @@
     </nav>
     <main id="main"><%= yield %></main>
   </div>
+  <footer>
+    <p><a href="https://github.com/solisoft/zeus">Source on GitHub</a></p>
+    <p>MIT licence</p>
+    <% if @page["slug"] == "overview" %>
+      <p>The face in the clouds is the <a href="https://commons.wikimedia.org/wiki/File:Zeus_Otricoli_Pio-Clementino_Inv257.jpg">Zeus of Otricoli</a>, in the Vatican Museums. Photograph by Jastrow, in the public domain.</p>
+    <% end %>
+  </footer>
 </body>
 </html>
