@@ -152,7 +152,7 @@ impl Checker<'_> {
     pub fn receive(&mut self, f: usize) {
         self.pack = None;
         let Some(owner) = self.sigs[f].owner.clone() else { return };
-        let me = self.bind("self", owner, Region { lo: 0, hi: 1 }, SetBy::Program);
+        let me = self.bind("self", Span::default(), owner, Region { lo: 0, hi: 1 }, SetBy::Program);
         if !self.sigs[f].changes.is_empty() {
             let (changes, ty) = (self.sigs[f].changes.iter().copied().collect(), self.sigs[f].packed.clone());
             self.pack = Some(Packed { me, changes, ty });

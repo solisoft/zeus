@@ -1,9 +1,22 @@
 //! `zeus context`: what someone needs to change one function, and no more.
 
 use crate::build::effects_json;
-use crate::diag::json_str;
 use crate::ir::*;
+use crate::json::json_str;
 use crate::source::Sources;
+
+/// What a function does besides giving a value.
+pub fn words(e: Effects) -> Vec<&'static str> {
+    let all = [
+        (e.prints, "prints"),
+        (e.allocates, "allocates"),
+        (e.calls_c, "calls C"),
+        (e.reads_system, "reads the system"),
+        (e.changes_system, "changes the system"),
+        (e.runs_block, "runs its block"),
+    ];
+    all.into_iter().filter(|(b, _)| *b).map(|(_, n)| n).collect()
+}
 
 /// The structs a type is made of, in the order they are met.
 fn collect(m: &Module, t: &Ty, out: &mut Vec<usize>) {
@@ -107,15 +120,7 @@ pub fn context(m: &Module, src: &Sources, name: &str, json: bool) -> Option<Stri
             list(&structs)
         ));
     }
-    let all = [
-        (e.prints, "prints"),
-        (e.allocates, "allocates"),
-        (e.calls_c, "calls C"),
-        (e.reads_system, "reads the system"),
-        (e.changes_system, "changes the system"),
-        (e.runs_block, "runs its block"),
-    ];
-    let effects: Vec<&str> = all.iter().filter(|(b, _)| *b).map(|(_, n)| *n).collect();
+    let effects = words(e);
     let or_none = |v: Vec<String>, sep: &str| if v.is_empty() { "nothing".to_string() } else { v.join(sep) };
     let mut o = String::new();
     if place(&i) > 0 {

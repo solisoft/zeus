@@ -1,62 +1,166 @@
 //! Tokens to tree. Recursive descent for statements, precedence climbing for
-//! expressions. It stops at the first error: what follows one is noise.
+//! expressions. It stops at the first error, unless it is asked to `mend`: the
+//! indentation then tells where the next statement starts, and where a block
+//! that nothing ends should have ended.
 
 use crate::ast::*;
 use crate::diag::{Diag, Span};
-use crate::lexer::{StrPart, Tok, Token};
+use crate::lexer::{StrPart, Tok, Token, indent};
 
 type Res<T> = Result<T, Diag>;
 
 pub fn parse(tokens: Vec<Token>) -> Res<Program> {
-    let mut p = Parser { t: tokens, i: 0, braces: 0 };
-    let mut prog = Program::default();
-    p.newlines();
-    while p.peek() != &Tok::Eof {
-        match p.peek() {
-            Tok::Kw("def" | "export" | "extern") => prog.fns.push(p.function(None)?),
-            Tok::Kw("struct") => {
-                let s = p.structure(&mut prog.fns)?;
-                prog.structs.push(s);
-            }
-            Tok::Kw("enum") => {
-                let s = p.enumeration(&mut prog.fns)?;
-                prog.structs.push(s);
-            }
-            Tok::Kw("import") => {
-                p.i += 1;
-                let span = p.span();
-                let Tok::Str(parts) = p.peek() else { return p.unexpected("a path, such as `\"./shapes.zs\"`") };
-                let [StrPart::Lit(path)] = parts.as_slice() else {
-                    return Err(Diag::new("E0101", span, "the path of an import is written in full"));
-                };
-                prog.imports.push((path.clone(), span));
-                p.i += 1;
-                p.end_of_stmt()?;
-            }
-            Tok::Kw("const") => {
-                p.i += 1;
-                let (name, name_span) = p.ident("a constant name")?;
-                p.op("=")?;
-                prog.consts.push(ConstDecl { name, name_span, value: p.expr()? });
-                p.end_of_stmt()?;
-            }
-            _ => prog.main.push(p.stmt()?),
-        }
-        p.newlines();
-    }
-    Ok(prog)
+    Parser::new(tokens, None).program()
 }
 
-struct Parser {
+/// What can be read of a program with mistakes, and all of them.
+pub fn mend(src: &str, tokens: Vec<Token>) -> (Program, Vec<Diag>) {
+    let mut p = Parser::new(tokens, Some(src));
+    let prog = p.program().unwrap_or_default();
+    (prog, p.diags)
+}
+
+struct Parser<'a> {
     t: Vec<Token>,
     i: usize,
     /// The blocks around that end with `}`.
     braces: usize,
+    /// The text, to go on after a mistake.
+    mend: Option<&'a str>,
+    diags: Vec<Diag>,
+    /// The indentation of the statement that is read.
+    margin: usize,
 }
 
-impl Parser {
+impl<'a> Parser<'a> {
+    fn new(t: Vec<Token>, mend: Option<&'a str>) -> Self {
+        Parser { t, i: 0, braces: 0, mend, diags: Vec::new(), margin: 0 }
+    }
+
+    fn program(&mut self) -> Res<Program> {
+        let mut prog = Program::default();
+        self.newlines();
+        while self.peek() != &Tok::Eof {
+            self.or_skip(|p| p.top(&mut prog))?;
+            self.newlines();
+        }
+        Ok(prog)
+    }
+
+    /// What stands at the top of a file.
+    fn top(&mut self, prog: &mut Program) -> Res<()> {
+        match self.peek() {
+            Tok::Kw("def" | "export" | "extern") => prog.fns.push(self.function(None)?),
+            Tok::Kw("struct") => {
+                let s = self.structure(&mut prog.fns)?;
+                prog.structs.push(s);
+            }
+            Tok::Kw("enum") => {
+                let s = self.enumeration(&mut prog.fns)?;
+                prog.structs.push(s);
+            }
+            Tok::Kw("import") => {
+                self.i += 1;
+                let span = self.span();
+                let Tok::Str(parts) = self.peek() else {
+                    return self.unexpected("a path, such as `\"./shapes.zs\"`");
+                };
+                let [StrPart::Lit(path)] = parts.as_slice() else {
+                    return Err(Diag::new("E0101", span, "the path of an import is written in full"));
+                };
+                prog.imports.push((path.clone(), span));
+                self.i += 1;
+                self.end_of_stmt()?;
+            }
+            Tok::Kw("const") => {
+                self.i += 1;
+                let (name, name_span) = self.ident("a constant name")?;
+                self.op("=")?;
+                prog.consts.push(ConstDecl { name, name_span, value: self.expr()? });
+                self.end_of_stmt()?;
+            }
+            _ => prog.main.push(self.stmt()?),
+        }
+        Ok(())
+    }
+
+    // ---- mistakes -----------------------------------------------------------
+
+    /// Reads something. If it cannot, and has to go on, reports why and goes to
+    /// the next thing.
+    fn or_skip(&mut self, read: impl FnOnce(&mut Self) -> Res<()>) -> Res<()> {
+        let Some(src) = self.mend else { return read(self) };
+        let (start, braces, outer) = (self.i, self.braces, self.margin);
+        let margin = indent(src, self.span().start).0;
+        self.margin = margin;
+        let done = read(self);
+        self.margin = outer;
+        let Err(d) = done else { return Ok(()) };
+        self.diags.push(d);
+        self.braces = braces;
+        self.i = self.i.max(start + 1);
+        // The next line that is not deeper than this one.
+        while self.peek() != &Tok::Eof {
+            let first = self.t[self.i - 1].tok == Tok::Newline;
+            let at = indent(src, self.span().start).0;
+            if first && at <= margin {
+                match self.peek() {
+                    // The rest of what could not be read.
+                    Tok::Kw("else" | "elsif" | "catch" | "finally" | "when") if at == margin => {}
+                    Tok::Kw("end") if at == margin => {
+                        while !matches!(self.peek(), Tok::Newline | Tok::Eof) {
+                            self.i += 1;
+                        }
+                        break;
+                    }
+                    _ => break,
+                }
+            }
+            self.i += 1;
+        }
+        Ok(())
+    }
+
+    /// Reads something and the end of its line, where what follows can do
+    /// without it.
+    fn or_line<T>(&mut self, read: impl FnOnce(&mut Self) -> Res<T>, other: impl FnOnce(Span) -> T) -> Res<T> {
+        let start = self.span();
+        let done = read(self).and_then(|v| self.end_of_stmt().map(|()| v));
+        match done {
+            Err(d) if self.mend.is_some() => {
+                self.diags.push(d);
+                while !self.eat(&Tok::Newline) && self.peek() != &Tok::Eof {
+                    self.i += 1;
+                }
+                Ok(other(start))
+            }
+            done => done,
+        }
+    }
+
+    /// Ends the block that starts at `opened`, if what comes next is outside it.
+    fn close(&mut self, opened: Span) {
+        let Some(src) = self.mend else { return };
+        let margin = indent(src, opened.start).0.min(self.margin);
+        let at = self.span().start;
+        let (here, first) = indent(src, at);
+        let outside = match self.peek() {
+            Tok::Eof => true,
+            Tok::Kw("def" | "struct" | "enum" | "export" | "extern" | "const" | "import") => first && here <= margin,
+            _ => first && here < margin,
+        };
+        if outside {
+            self.diags.push(Diag::new("E0103", opened, "this block has no `end`"));
+            let span = Span::new(at, at);
+            let end = [Tok::Kw("end"), Tok::Newline].map(|tok| Token { tok, span });
+            self.t.splice(self.i..self.i, end);
+        }
+    }
     fn peek(&self) -> &Tok {
         &self.t[self.i].tok
+    }
+    fn after(&self) -> &Tok {
+        &self.t[(self.i + 1).min(self.t.len() - 1)].tok
     }
     fn span(&self) -> Span {
         self.t[self.i].span
@@ -109,7 +213,7 @@ impl Parser {
     fn method_name(&mut self) -> Res<(String, Span)> {
         let span = self.span();
         if let Tok::Kw(k) = self.peek()
-            && matches!(self.t[self.i + 1].tok, Tok::Op("(" | "->" | "<") | Tok::Newline)
+            && matches!(*self.after(), Tok::Op("(" | "->" | "<") | Tok::Newline)
         {
             let k = k.to_string();
             self.i += 1;
@@ -121,7 +225,7 @@ impl Parser {
     /// a dot or before a colon nothing else can be meant.
     fn field_name(&mut self, what: &str) -> Res<(String, Span)> {
         let span = self.span();
-        if let (Tok::Kw(k), Tok::Op(":")) = (self.peek(), &self.t[self.i + 1].tok) {
+        if let (Tok::Kw(k), Tok::Op(":")) = (self.peek(), self.after()) {
             let k = k.to_string();
             self.i += 1;
             return Ok((k, span));
@@ -237,6 +341,26 @@ impl Parser {
         let (name, name_span) = if owner.is_some() { self.method_name()? } else { self.ident("a function name")? };
         let generics = self.generics()?;
         let mut params = Vec::new();
+        let (ret, head) = self.or_line(
+            |p| {
+                p.params(&mut params)?;
+                let ret = if p.eat_op("->") { Some(p.ty()?) } else { None };
+                Ok((ret, start.to(p.prev())))
+            },
+            |_| (None, start.to(name_span)),
+        )?;
+        let mut span = head;
+        let mut body = Vec::new();
+        if kind != FnKind::Extern {
+            body = self.block(&["end"], start)?;
+            self.i += 1;
+            span = start.to(self.prev());
+        }
+        Ok(FnDecl { kind, name, name_span, owner, generics, outer: 0, params, ret, head, body, span })
+    }
+
+    /// The parameters of a function, between their parentheses.
+    fn params(&mut self, params: &mut Vec<Param>) -> Res<()> {
         if self.eat_op("(") {
             while !self.eat_op(")") {
                 let (name, span) = self.ident("a parameter name")?;
@@ -251,17 +375,7 @@ impl Parser {
                 }
             }
         }
-        let ret = if self.eat_op("->") { Some(self.ty()?) } else { None };
-        let head = start.to(self.prev());
-        let mut span = head;
-        self.end_of_stmt()?;
-        let mut body = Vec::new();
-        if kind != FnKind::Extern {
-            body = self.block(&["end"], start)?;
-            self.i += 1;
-            span = start.to(self.prev());
-        }
-        Ok(FnDecl { kind, name, name_span, owner, generics, outer: 0, params, ret, head, body, span })
+        Ok(())
     }
 
     /// A method can use the types of its struct.
@@ -282,24 +396,31 @@ impl Parser {
         self.newlines();
         let mut fields = Vec::new();
         loop {
-            let field = self.t[(self.i + 1).min(self.t.len() - 1)].tok == Tok::Op(":");
+            self.close(start);
+            let field = *self.after() == Tok::Op(":");
             match self.peek() {
                 Tok::Kw("end") if !field => break,
+                Tok::Eof => return Err(Diag::new("E0103", start, "this struct has no `end`")),
                 Tok::Kw("def") if !field => {
-                    fns.push(self.method((name.clone(), name_span), &generics)?);
+                    self.or_skip(|p| {
+                        fns.push(p.method((name.clone(), name_span), &generics)?);
+                        Ok(())
+                    })?;
                     self.newlines();
                     continue;
                 }
-                Tok::Kw("export") if !field => {
-                    return Err(Diag::new("E0101", self.span(), "a method cannot be exported")
-                        .help("export a function outside the struct, and call the method in it"));
-                }
                 _ => {}
             }
-            let (name, span) = self.field_name("a field, a method or `end`")?;
-            self.op(":")?;
-            fields.push(Param { name, ty: self.ty()?, span });
-            self.end_of_stmt()?;
+            self.or_skip(|p| {
+                if !field && p.peek() == &Tok::Kw("export") {
+                    return Err(Diag::new("E0101", p.span(), "a method cannot be exported")
+                        .help("export a function outside the struct, and call the method in it"));
+                }
+                let (name, span) = p.field_name("a field, a method or `end`")?;
+                p.op(":")?;
+                fields.push(Param { name, ty: p.ty()?, span });
+                p.end_of_stmt()
+            })?;
             self.newlines();
         }
         self.i += 1;
@@ -315,37 +436,18 @@ impl Parser {
         let mut variants = Vec::new();
         loop {
             self.newlines();
+            self.close(start);
             match self.peek() {
                 Tok::Kw("end") => break,
-                Tok::Kw("def") => {
-                    fns.push(self.method((name.clone(), name_span), &generics)?);
-                    continue;
-                }
-                Tok::Kw("export") => {
-                    return Err(Diag::new("E0101", self.span(), "a method cannot be exported")
-                        .help("export a function outside the enum, and call the method in it"));
-                }
-                _ => {}
-            }
-            let (name, name_span) = self.ident("a variant, a method or `end`")?;
-            let mut fields = Vec::new();
-            if self.eat_op("(") {
-                while !self.eat_op(")") {
-                    let (name, span) = self.field_name("the name of a value")?;
-                    if self.peek() != &Tok::Op(":") {
-                        return Err(Diag::new("E0102", span, format!("the value `{name}` needs a type"))
-                            .help(format!("write `{name}: Int`, or the type it has")));
-                    }
-                    self.i += 1;
-                    fields.push(Param { name, ty: self.ty()?, span });
-                    if self.peek() != &Tok::Op(")") {
-                        self.op(",")?;
-                    }
-                }
-            }
-            variants.push(VariantDecl { name, name_span, fields });
-            if !self.eat_op(",") {
-                self.end_of_stmt()?;
+                Tok::Eof => return Err(Diag::new("E0103", start, "this enum has no `end`")),
+                Tok::Kw("def") => self.or_skip(|p| {
+                    fns.push(p.method((name.clone(), name_span), &generics)?);
+                    Ok(())
+                })?,
+                _ => self.or_skip(|p| {
+                    variants.push(p.variant()?);
+                    if p.eat_op(",") { Ok(()) } else { p.end_of_stmt() }
+                })?,
             }
         }
         self.i += 1;
@@ -353,17 +455,45 @@ impl Parser {
         Ok(StructDecl { name, name_span, generics, fields: Vec::new(), variants: Some(variants), span })
     }
 
+    fn variant(&mut self) -> Res<VariantDecl> {
+        if self.peek() == &Tok::Kw("export") {
+            return Err(Diag::new("E0101", self.span(), "a method cannot be exported")
+                .help("export a function outside the enum, and call the method in it"));
+        }
+        let (name, name_span) = self.ident("a variant, a method or `end`")?;
+        let mut fields = Vec::new();
+        if self.eat_op("(") {
+            while !self.eat_op(")") {
+                let (name, span) = self.field_name("the name of a value")?;
+                if self.peek() != &Tok::Op(":") {
+                    return Err(Diag::new("E0102", span, format!("the value `{name}` needs a type"))
+                        .help(format!("write `{name}: Int`, or the type it has")));
+                }
+                self.i += 1;
+                fields.push(Param { name, ty: self.ty()?, span });
+                if self.peek() != &Tok::Op(")") {
+                    self.op(",")?;
+                }
+            }
+        }
+        Ok(VariantDecl { name, name_span, fields })
+    }
+
     /// Statements up to one of `stops`, which is left for the caller.
     fn block(&mut self, stops: &[&'static str], opened: Span) -> Res<Vec<Stmt>> {
         let mut out = Vec::new();
         loop {
             self.newlines();
+            self.close(opened);
             match self.peek() {
                 Tok::Kw(k) if stops.contains(k) => return Ok(out),
                 Tok::Eof => {
                     return Err(Diag::new("E0103", opened, "this block has no `end`"));
                 }
-                _ => out.push(self.stmt()?),
+                _ => self.or_skip(|p| {
+                    out.push(p.stmt()?);
+                    Ok(())
+                })?,
             }
         }
     }
@@ -404,8 +534,9 @@ impl Parser {
             }
             Tok::Kw("while") => {
                 self.i += 1;
-                let cond = self.expr()?;
-                let body = self.body(start)?;
+                let cond = self.or_line(Self::expr, anything)?;
+                let body = self.block(&["end"], start)?;
+                self.i += 1;
                 return self.finish(StmtKind::While { cond, body }, start);
             }
             Tok::Kw("arena") => {
@@ -418,7 +549,7 @@ impl Parser {
                 let kind = self.attempt(start)?;
                 return self.finish(kind, start);
             }
-            Tok::Ident(n) if n == "parallel" && self.t[self.i + 1].tok == Tok::Kw("for") => {
+            Tok::Ident(n) if n == "parallel" && *self.after() == Tok::Kw("for") => {
                 self.i += 1;
                 let mut s = self.open_stmt()?;
                 match &mut s.kind {
@@ -434,7 +565,7 @@ impl Parser {
             }
             Tok::Kw("for") => {
                 self.i += 1;
-                let (var, _) = self.ident("a variable name")?;
+                let var = self.ident("a variable name")?;
                 if !self.eat_kw("in") {
                     return self.unexpected("`in`");
                 }
@@ -479,7 +610,7 @@ impl Parser {
                 self.i += 1;
                 StmtKind::Next
             }
-            Tok::Ident(n) if n == "raise" && matches!(self.t[self.i + 1].tok, Tok::Str(_) | Tok::Ident(_)) => {
+            Tok::Ident(n) if n == "raise" && matches!(*self.after(), Tok::Str(_) | Tok::Ident(_)) => {
                 let d = Diag::new("E0101", start, "an error is thrown: there is no `raise`");
                 return Err(d.help("write `throw \"…\"`, with the text of the error").fix(start, "throw", true));
             }
@@ -503,8 +634,7 @@ impl Parser {
     }
 
     fn if_rest(&mut self, negate: bool, start: Span) -> Res<StmtKind> {
-        let cond = negated(self.expr()?, negate);
-        self.end_of_stmt()?;
+        let cond = negated(self.or_line(Self::expr, anything)?, negate);
         let then = self.block(&["elsif", "else", "end"], start)?;
         let here = self.span();
         let els = if self.eat_kw("elsif") {
@@ -533,7 +663,7 @@ impl Parser {
             let brackets = self.eat_op("(");
             let name = match self.peek() {
                 Tok::Newline => None,
-                _ => Some(self.ident("a variable name, for the message of the error")?.0),
+                _ => Some(self.ident("a variable name, for the message of the error")?),
             };
             if brackets {
                 self.op(")")?;
@@ -562,39 +692,43 @@ impl Parser {
         let mut arms = Vec::new();
         loop {
             self.newlines();
+            self.close(opened);
             if self.eat_kw("end") {
                 return Ok(arms);
             }
             if self.peek() == &Tok::Eof {
                 return Err(Diag::new("E0103", opened, "this `match` has no `end`"));
             }
-            // What is not a pattern may be the second line of the arm above.
-            let lines = |d: Diag| if arms.is_empty() || d.help.is_some() { d } else { d.help(LINES) };
-            let pat = self.pattern().map_err(lines)?;
-            let guard = if self.eat_kw("if") { Some(self.expr()?) } else { None };
-            self.op("=>").map_err(lines)?;
-            self.newlines();
-            let start = self.span();
-            let first = self.peek().clone();
-            let body = if first == Tok::Ident("begin".into()) && self.t[self.i + 1].tok == Tok::Newline {
-                self.i += 1;
-                let body = self.block(&["end"], start)?;
-                self.i += 1;
-                body
-            } else {
-                let braces = |d: Diag| if first == Tok::Op("{") { d.help(LINES) } else { d };
-                vec![self.open_stmt().map_err(braces)?]
-            };
-            arms.push(Arm { pat, guard, body });
-            if !self.eat_op(",") && !matches!(self.peek(), Tok::Newline | Tok::Kw("end")) {
-                return self.unexpected("`,` or the end of the line");
-            }
+            self.or_skip(|p| {
+                // What is not a pattern may be the second line of the arm above.
+                let lines = |d: Diag| if arms.is_empty() || d.help.is_some() { d } else { d.help(LINES) };
+                let pat = p.pattern().map_err(lines)?;
+                let guard = if p.eat_kw("if") { Some(p.expr()?) } else { None };
+                p.op("=>").map_err(lines)?;
+                p.newlines();
+                let start = p.span();
+                let first = p.peek().clone();
+                let body = if first == Tok::Ident("begin".into()) && *p.after() == Tok::Newline {
+                    p.i += 1;
+                    let body = p.block(&["end"], start)?;
+                    p.i += 1;
+                    body
+                } else {
+                    let braces = |d: Diag| if first == Tok::Op("{") { d.help(LINES) } else { d };
+                    vec![p.open_stmt().map_err(braces)?]
+                };
+                arms.push(Arm { pat, guard, body });
+                if !p.eat_op(",") && !matches!(p.peek(), Tok::Newline | Tok::Kw("end")) {
+                    return p.unexpected("`,` or the end of the line");
+                }
+                Ok(())
+            })?;
         }
     }
 
     fn pattern(&mut self) -> Res<Pat> {
         let start = self.span();
-        let dot = self.t[(self.i + 1).min(self.t.len() - 1)].tok == Tok::Op(".");
+        let dot = *self.after() == Tok::Op(".");
         let kind = match self.peek().clone() {
             Tok::Ident(owner) if dot => {
                 self.i += 2;
@@ -758,7 +892,7 @@ impl Parser {
     /// variables needs the parentheses of the call, or it could be a hash.
     fn trailing_block(&mut self, parens: bool) -> Res<Option<Expr>> {
         let start = self.span();
-        let bars = matches!(self.t[(self.i + 1).min(self.t.len() - 1)].tok, Tok::Op("|" | "||"));
+        let bars = matches!(*self.after(), Tok::Op("|" | "||"));
         if self.peek() == &Tok::Op("{") && (bars || parens) {
             self.i += 1;
             let params = self.bars()?;
@@ -941,7 +1075,7 @@ impl Parser {
     fn args(&mut self) -> Res<Vec<Arg>> {
         let mut args = Vec::new();
         while !self.eat_op(")") {
-            let named = matches!(self.peek(), Tok::Ident(_) | Tok::Kw(_)) && self.t[self.i + 1].tok == Tok::Op(":");
+            let named = matches!(self.peek(), Tok::Ident(_) | Tok::Kw(_)) && *self.after() == Tok::Op(":");
             let name = if named {
                 let n = self.field_name("a name")?;
                 self.i += 1;
@@ -1059,6 +1193,11 @@ fn is_path(e: &Expr) -> bool {
     }
 }
 
+/// Stands for a condition that could not be read.
+fn anything(span: Span) -> Expr {
+    Expr { kind: ExprKind::Bool(true), span }
+}
+
 fn negated(cond: Expr, negate: bool) -> Expr {
     let span = cond.span;
     if negate { Expr { kind: ExprKind::Not(Box::new(cond)), span } } else { cond }
@@ -1073,7 +1212,7 @@ fn string(parts: Vec<StrPart>, span: Span) -> Res<ExprKind> {
         out.push(match part {
             StrPart::Lit(s) => Expr { kind: ExprKind::Str(s), span },
             StrPart::Code(tokens) => {
-                let mut p = Parser { t: tokens, i: 0, braces: 0 };
+                let mut p = Parser::new(tokens, None);
                 let e = p.expr()?;
                 p.newlines();
                 if p.peek() != &Tok::Eof {
@@ -1094,10 +1233,10 @@ fn each(e: Expr) -> StmtKind {
             && matches!(args, [Arg { value, .. }] if matches!(value.kind, ExprKind::Block(..)))
     };
     match e.kind {
-        ExprKind::Method { recv, name, mut args, .. } if looks(&name, &args) => {
+        ExprKind::Method { recv, name, name_span: at, mut args } if looks(&name, &args) => {
             match args.pop().map(|a| a.value.kind) {
                 Some(ExprKind::Block(vars, body)) => {
-                    StmtKind::Each { iter: *recv, indexed: name == "each_with_index", vars, body }
+                    StmtKind::Each { at, iter: *recv, indexed: name == "each_with_index", vars, body }
                 }
                 _ => unreachable!("`looks` found a block"),
             }

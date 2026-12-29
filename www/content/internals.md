@@ -1,17 +1,17 @@
 # Inside the compiler
 
-The compiler is about 6,000 lines of Rust without dependencies, and a runtime in C. A source file goes through these steps:
+The compiler is about 18,000 lines of Rust without dependencies, and a runtime in C. A source file goes through these steps:
 
 | Step | File | Does |
 |---|---|---|
 | Sources | `src/source.rs` | reads the file and what it imports, one after the other in one text |
 | Lexer | `src/lexer.rs` | text to tokens |
-| Parser | `src/parser.rs` | tokens to the tree in `src/ast.rs`; stops at the first error of a file |
+| Parser | `src/parser.rs` | tokens to the tree in `src/ast.rs`; goes on after a mistake, to report the others |
 | Checker | `src/check.rs` | names, types and lifetimes; gives the typed tree in `src/ir.rs` |
 | Generator | `src/codegen.rs` | typed tree to LLVM IR, as text |
 | Build | `src/build.rs` | runs `clang -O2` on the IR and links it with the C of `src/runtime`; writes the header and the manifest |
 
-`src/fmt.rs` lays out programs from their tokens, `src/debug.rs` describes the lines, the variables and the types for a debugger, `src/natives.rs` lists the functions of the runtime that a method calls, `src/context.rs` answers `zeus context`, `src/writes.rs` finds the arrays that a function may change, and `src/diag.rs` prints errors as text and as JSON.
+`src/fmt.rs` lays out programs from their tokens, `src/debug.rs` describes the lines, the variables and the types for a debugger, `src/natives.rs` lists the functions of the runtime that a method calls, `src/context.rs` answers `zeus context`, `src/lsp.rs` talks to [editors](/docs/editors) and `src/editor.rs` has the answers, `src/writes.rs` finds the arrays that a function may change, and `src/diag.rs` prints errors as text and as JSON.
 
 `--emit-ir` shows what the generator produced:
 
@@ -25,6 +25,14 @@ Almost all the time of a build goes into clang, so Zeus gives it less to do and 
 
 - A program of more than 5,000 lines of IR, about 500 lines of source, is cut into units that are compiled at the same time. A unit carries a copy of the small functions it calls from another one, so LLVM can still inline them. The cut depends on the program only, and every machine produces the same file.
 - The runtime is compiled once and kept in `~/.cache/zeus`, or in `$XDG_CACHE_HOME/zeus`. A new version of Zeus or of clang makes a new one. The folder can be deleted at any time.
+
+## How an editor gets its answers
+
+`zeus lsp` runs the same steps up to the checker, at each change. While it checks, the checker writes down what each name stands for, and an answer is a search in this list.
+
+A file that is being written is broken most of the time. The lexer ends a quote or a bracket that stays open where the layout says it should, the parser leaves out a line that it cannot read, and closes a block at the first line that is not deeper than its start. So the rest of the file keeps its meaning. To know what can come next, the server puts a name of its own at the cursor, and looks at what the checker expects there.
+
+To give another name, it writes the new program in memory, checks it, and compares: each use of the old name must be a use of the new one, and there must be no other.
 
 ## How WebAssembly is made
 

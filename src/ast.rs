@@ -198,20 +198,22 @@ pub enum StmtKind {
     ForRange {
         /// `parallel for`
         parallel: bool,
-        var: String,
+        var: (String, Span),
         from: Expr,
         to: Expr,
         inclusive: bool,
         body: Vec<Stmt>,
     },
     ForEach {
-        var: String,
+        var: (String, Span),
         iter: Expr,
         body: Vec<Stmt>,
     },
     /// `xs.each do |x|`, `h.each do |k, v|`, and with `indexed`
     /// `xs.each_with_index do |x, i|`
     Each {
+        /// The word `each` itself.
+        at: Span,
         iter: Expr,
         indexed: bool,
         vars: Vec<(String, Span)>,
@@ -220,8 +222,7 @@ pub enum StmtKind {
     Arena(Vec<Stmt>),
     Try {
         body: Vec<Stmt>,
-        /// What runs after an error, and the name of its message.
-        catch: Option<(Option<String>, Vec<Stmt>)>,
+        catch: Option<Catch>,
         finally: Option<Vec<Stmt>>,
     },
     Return(Option<Expr>),
@@ -230,6 +231,9 @@ pub enum StmtKind {
     Break,
     Next,
 }
+
+/// What runs after an error, and the name of its message.
+pub type Catch = (Option<(String, Span)>, Vec<Stmt>);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FnKind {

@@ -2,7 +2,22 @@
 
 What each version brings, the newest first.
 
-## 0.6, in progress
+## 0.7, in progress
+
+Not released yet.
+
+**Tools**
+
+- `zeus lsp`, a language server for editors: errors while you write, types, definitions, uses, completion, parameters, another name for anything, layout, outline and colors. The repository has a plugin for Neovim and an extension for VS Code. [Editors](/docs/editors) shows them.
+- `zeus check` reports all the syntax errors of a file at once, and no longer only the first. A missing `end` is reported at the block that lacks it, and an open quote on its line, not at the end of the file.
+- `zeus test` does not follow links to other folders, which could go round.
+
+**Repairs**
+
+- A function that calls itself with a larger type each time was reported after more than a second. It takes 3 ms.
+- A file that ended with `struct Name` stopped the compiler.
+
+## 0.6
 
 Not released yet.
 
@@ -27,7 +42,7 @@ Not released yet.
 - `xs.slice(a, b).sum`, and the same with `dot`, `min` and `max`, copy nothing. A `dot` of two slices of 256 numbers is 15 times as fast.
 - `round`, `floor` and `ceil` are up to 3 times as fast on a processor without a special instruction, which is what a program is built for without `--native`.
 
-## 0.5, in progress
+## 0.5
 
 Not released yet.
 
@@ -66,7 +81,7 @@ Not released yet.
 - `try`, `catch`, `finally`, `rescue` and `throw` are reserved words.
 - An error that nothing catches shows its whole text. It used to stop at 400 bytes.
 
-## 0.4, in progress
+## 0.4
 
 Not released yet.
 
@@ -102,7 +117,7 @@ Not released yet.
 
 - `self`, `enum`, `match`, `case` and `when` are reserved words. They can still name a field or a method.
 
-## 0.3, in progress
+## 0.3
 
 Not released yet.
 

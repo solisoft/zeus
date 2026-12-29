@@ -4,10 +4,16 @@
 use std::collections::{BTreeSet, HashMap};
 
 use crate::ast::*;
+use crate::builtins;
 use crate::diag::{Diag, Span};
 use crate::ir::*;
 use crate::source::Sources;
 use crate::tests;
+use crate::uses::{Kind, Uses};
+
+#[cfg(test)]
+pub use library::known;
+pub use library::packed;
 
 mod absent;
 mod asserts;
@@ -19,6 +25,7 @@ mod keeps;
 mod lanes;
 mod library;
 mod methods;
+mod notes;
 mod numbers;
 mod parallel;
 mod show;
@@ -69,7 +76,21 @@ const TYPES: &[&str] = &[
 ];
 
 pub fn check(src: &Sources, prog: &Program) -> Result<Module, Vec<Diag>> {
-    let mut c = Checker {
+    checked(&mut checker(src, prog), prog)
+}
+
+/// The same, with what each name stands for. A part of the program can be
+/// missing.
+pub fn look(src: &Sources, prog: &Program) -> (Uses, Result<Module, Vec<Diag>>) {
+    let mut c = checker(src, prog);
+    c.notes = Some(notes::Notes::default());
+    c.note_declarations(prog);
+    let module = checked(&mut c, prog);
+    (c.notes.take().unwrap_or_default().done(), module)
+}
+
+fn checker<'a>(src: &'a Sources, prog: &'a Program) -> Checker<'a> {
+    Checker {
         src,
         fns: &prog.fns,
         generics: HashMap::new(),
@@ -99,9 +120,13 @@ pub fn check(src: &Sources, prog: &Program) -> Result<Module, Vec<Diag>> {
         known: BTreeSet::new(),
         give: None,
         turn: None,
+        notes: None,
         calls: Vec::new(),
         effects: Effects::default(),
-    };
+    }
+}
+
+fn checked(c: &mut Checker, prog: &Program) -> Result<Module, Vec<Diag>> {
     c.declare(prog);
     let mut fns = Vec::new();
     for (i, f) in prog.fns.iter().enumerate() {
@@ -114,11 +139,11 @@ pub fn check(src: &Sources, prog: &Program) -> Result<Module, Vec<Diag>> {
     c.too_many();
     if !c.diags.is_empty() {
         c.diags.sort_by_key(|d| d.span.start);
-        return Err(c.diags);
+        return Err(std::mem::take(&mut c.diags));
     }
     spread_effects(&mut fns);
     find_recursion(&mut fns);
-    let m = Module { structs: c.structs, fns };
+    let m = Module { structs: std::mem::take(&mut c.structs), fns };
     let mut races = crate::writes::races(&m);
     if races.is_empty() {
         return Ok(m);
@@ -235,6 +260,8 @@ struct Checker<'a> {
     give: Option<blocks::Give>,
     /// How deep the parallel loop around is.
     turn: Option<usize>,
+    /// What an editor asks. Nothing else needs it.
+    notes: Option<notes::Notes>,
     calls: Vec<usize>,
     effects: Effects,
 }
@@ -296,17 +323,21 @@ impl Checker<'_> {
         self.scopes.iter().rev().find_map(|s| s.get(name).copied())
     }
     fn new_var(&mut self, name: &str, ty: Ty, reg: Region, set_by: SetBy) -> usize {
-        self.vars.push(Var { name: name.to_string(), ty, reg, set_by });
+        self.vars.push(Var { name: name.to_string(), ty, reg, set_by, at: Span::default() });
         self.vars.len() - 1
     }
-    fn bind(&mut self, name: &str, ty: Ty, reg: Region, set_by: SetBy) -> usize {
+    /// `at` is where the program gives it this name.
+    fn bind(&mut self, name: &str, at: Span, ty: Ty, reg: Region, set_by: SetBy) -> usize {
         let v = self.new_var(name, ty, reg, set_by);
+        self.vars[v].at = at;
+        self.note_variable(v, at);
         if let Some(s) = self.scopes.last_mut() {
             s.insert(name.to_string(), v);
         }
         v
     }
     fn read(&self, v: usize, span: Span) -> TExpr {
+        self.note_variable(v, span);
         let Var { ty, reg, .. } = &self.vars[v];
         // Only nil so far, but a loop may come back here with an array.
         let lo = if reg.lo == usize::MAX { 0 } else { reg.lo };
@@ -322,10 +353,14 @@ impl Checker<'_> {
     }
     fn constant(&self, name: &str, from: Span) -> Option<&TExpr> {
         let private = name.starts_with('_');
-        self.consts.get(name)?.iter().find(|(decl, _)| self.sees(from, *decl, private)).map(|(_, e)| e)
+        let (decl, e) = self.consts.get(name)?.iter().find(|(decl, _)| self.sees(from, *decl, private))?;
+        self.note(from, name, Kind::Constant, *decl);
+        Some(e)
     }
     fn struct_named(&self, name: &str, from: Span) -> Option<usize> {
-        self.structs.iter().position(|s| s.name == name && self.sees(from, s.span, false))
+        let s = self.structs.iter().position(|s| s.name == name && self.sees(from, s.span, false))?;
+        self.note_struct(s, from);
+        Some(s)
     }
     /// Reports a name that exists, but not for the file that uses it.
     fn out_of_sight(&mut self, name: &str, from: Span, decl: Span, private: bool) {
@@ -468,13 +503,14 @@ impl Checker<'_> {
                 self.err(Diag::new("E0201", *span, msg));
                 Ty::Error
             }
-            TypeExpr::Hash(k, v, _) => {
+            TypeExpr::Hash(k, v, span) => {
+                self.known_type("Hash", Span::new(span.start, span.start + 4));
                 let key = self.ty(k);
                 self.key_type(&key, k.span());
                 Ty::Hash(Box::new(key), Box::new(self.ty(v)))
             }
             TypeExpr::Of(n, at, types, span) => self.applied(n, *at, types, *span),
-            TypeExpr::Name(n, span) => match n.as_str() {
+            TypeExpr::Name(n, span) => match self.known_type(n, *span) {
                 "Int" => Ty::Int,
                 "Float" => Ty::Float,
                 "Float32" => Ty::Float32,
@@ -494,7 +530,9 @@ impl Checker<'_> {
                 }
                 _ => {
                     if let Some(t) = self.generics.get(n) {
-                        return t.clone();
+                        let t = t.clone();
+                        self.note_named(n, *span);
+                        return t;
                     }
                     if let Some(i) = self.struct_named(n, *span) {
                         if self.structs[i].generics.is_empty() {
@@ -511,6 +549,7 @@ impl Checker<'_> {
     }
 
     fn no_type(&mut self, name: &str, others: &[&str], span: Span) {
+        self.offer_types(name, span);
         if let Some(s) = self.structs.iter().find(|s| s.name == name) {
             return self.out_of_sight(name, span, s.span, false);
         }
@@ -558,7 +597,7 @@ impl Checker<'_> {
             let block = matches!(ty, Ty::Fn(..));
             self.effects.runs_block |= block;
             let set_by = if block { SetBy::Loop } else { SetBy::Caller };
-            self.bind(name, ty.clone(), Region { lo: 0, hi: 1 }, set_by);
+            self.bind(name, p.span, ty.clone(), Region { lo: 0, hi: 1 }, set_by);
         }
         self.receive(i);
         self.keeps.here = Some(i);
@@ -613,6 +652,7 @@ impl Checker<'_> {
     ) -> Func {
         self.calls.sort_unstable();
         self.calls.dedup();
+        self.note_types();
         let file = self.src.file(span.start);
         let private = name.starts_with('_') && kind == FnKind::Normal && file > 0;
         Func {
@@ -688,7 +728,7 @@ impl Checker<'_> {
                     Some(t) => self.coerce(value, t),
                     None => value,
                 };
-                out.push(self.declare_var(name, value, there));
+                out.push(self.declare_var((name, *name_span), value, there));
             }
             StmtKind::Assign { target, op, value } => self.assign(target, *op, value, out),
             StmtKind::Expr(e) => {
@@ -737,10 +777,10 @@ impl Checker<'_> {
                 let to = self.typed(to, &Ty::Int);
                 if *parallel {
                     let header = Span::new(s.span.start, to.span.end.max(s.span.start));
-                    return self.parallel(var, (from, to, *inclusive), body, header, out);
+                    return self.parallel((&var.0, var.1), (from, to, *inclusive), body, header, out);
                 }
                 self.scopes.push(HashMap::new());
-                let var = self.bind(var, Ty::Int, Region::NONE, SetBy::Loop);
+                let var = self.bind(&var.0, var.1, Ty::Int, Region::NONE, SetBy::Loop);
                 let body = self.body(body);
                 self.scopes.pop();
                 out.push(TStmt::ForRange { var, from, to, inclusive: *inclusive, body });
@@ -755,13 +795,14 @@ impl Checker<'_> {
                     );
                     self.err(Diag::new("E0202", iter.span, msg).help("a range is written `0...n`"));
                 }
-                let stmt = self.each(over, &[var.as_str()], false, body);
+                let stmt = self.each(over, std::slice::from_ref(var), false, body);
                 out.push(stmt);
             }
-            StmtKind::Each { iter, indexed, vars, body } => {
+            StmtKind::Each { at, iter, indexed, vars, body } => {
                 let over = self.expr(iter, None);
                 let over = self.present(over);
                 let name = if *indexed { "each_with_index" } else { "each" };
+                self.note_method(&over.ty, *at, name);
                 let shape = match &over.ty {
                     Ty::Array(_) if *indexed => Some(("an array", 2, "`|x, i|`")),
                     Ty::Array(_) => Some(("an array", 1, "`|x|`")),
@@ -783,8 +824,7 @@ impl Checker<'_> {
                     self.err(Diag::new("E0203", at, msg).help(format!("write it as {shape}")));
                 }
                 self.no_return(body);
-                let names: Vec<&str> = vars.iter().map(|(n, _)| n.as_str()).collect();
-                let stmt = self.each(over, &names, *indexed, body);
+                let stmt = self.each(over, vars, *indexed, body);
                 self.only_first_items(stmt, out);
             }
             StmtKind::Arena(body) => {
@@ -851,7 +891,7 @@ impl Checker<'_> {
 
     /// A loop over an array, over the keys of a hash and maybe their values, or
     /// over the characters of a text.
-    fn each(&mut self, over: TExpr, vars: &[&str], indexed: bool, body: &[Stmt]) -> TStmt {
+    fn each(&mut self, over: TExpr, vars: &[(String, Span)], indexed: bool, body: &[Stmt]) -> TStmt {
         self.scopes.push(HashMap::new());
         let (first, second) = match &over.ty {
             Ty::Array(t) => ((**t).clone(), if indexed { Ty::Int } else { Ty::Error }),
@@ -861,8 +901,8 @@ impl Checker<'_> {
         };
         let mut types = [first, second].into_iter();
         let mut bound = Vec::new();
-        for name in vars {
-            bound.push(self.bind(name, types.next().unwrap_or(Ty::Error), over.reg, SetBy::Loop));
+        for (name, at) in vars {
+            bound.push(self.bind(name, *at, types.next().unwrap_or(Ty::Error), over.reg, SetBy::Loop));
         }
         let first = bound.first().copied().unwrap_or(0);
         let body = self.body(body);
@@ -874,11 +914,11 @@ impl Checker<'_> {
     }
 
     /// `there` says that the value is not nil, whatever its type.
-    fn declare_var(&mut self, name: &str, value: TExpr, there: bool) -> TStmt {
+    fn declare_var(&mut self, (name, at): (&str, Span), value: TExpr, there: bool) -> TStmt {
         // It may later hold anything made at this depth, so `hi` is the depth
         // and not the lifetime of its first value.
         let reg = Region { lo: value.reg.lo, hi: self.level };
-        let var = self.bind(name, value.ty.clone(), reg, SetBy::Program);
+        let var = self.bind(name, at, value.ty.clone(), reg, SetBy::Program);
         self.now_holds(var, there);
         TStmt::Set { var, path: Vec::new(), value }
     }
@@ -893,7 +933,7 @@ impl Checker<'_> {
                 return;
             }
             let v = self.value(value, None);
-            out.push(self.declare_var(n, v, false));
+            out.push(self.declare_var((n, target.span), v, false));
             return;
         }
         if matches!(&target.kind, ExprKind::Name(n) if n == "self") && self.lookup("self").is_some() {
@@ -1036,6 +1076,7 @@ impl Checker<'_> {
                     }));
                     return Place::Bad;
                 }
+                self.note_variable(v, e.span);
                 Place::Var(v, Vec::new(), self.vars[v].ty.clone())
             }
             ExprKind::Index(a, i) => {
@@ -1333,6 +1374,7 @@ impl Checker<'_> {
     }
 
     fn undefined(&mut self, n: &str, span: Span) {
+        self.offer_values(n, span);
         if n == "self" {
             let msg = "`self` and `@` are for the methods of a struct";
             return self.err(Diag::new("E0201", span, msg));
@@ -1380,6 +1422,7 @@ impl Checker<'_> {
         }
         let st = &self.structs[*s];
         if let Some(i) = st.fields.iter().position(|(n, _)| n == name) {
+            self.note_field(*s, i, span);
             return Some((i, st.fields[i].1.clone()));
         }
         let methods = self.methods.get(&Ty::Struct(self.origin(*s)));
@@ -1703,6 +1746,7 @@ impl Checker<'_> {
     }
 
     fn no_function(&mut self, name: &str, at: Span) {
+        self.offer_values(name, at);
         if self.method_named(name, at) {
             return;
         }
@@ -1731,8 +1775,10 @@ impl Checker<'_> {
         if let Some(v) = self.lookup(name)
             && let Ty::Fn(params, ret) = self.vars[v].ty.clone()
         {
+            self.note_variable(v, name_span);
             return self.call_block(name, v, &params, *ret, args, span);
         }
+        self.note_known(name_span, name, builtins::FUNCTIONS);
         if asserts::is_assert(name) {
             return self.assertion(name, args, span);
         }
@@ -1747,6 +1793,7 @@ impl Checker<'_> {
             self.no_function(name, name_span);
             return self.bad(span);
         };
+        self.note(name_span, name, Kind::Function, self.sigs[f].name_span);
         self.call_function(f, name, &args.iter().collect::<Vec<_>>(), None, span)
     }
 
@@ -1872,20 +1919,24 @@ impl Checker<'_> {
             }
         }
         if name == "nil?" {
+            self.note_known(name_span, name, builtins::ABSENT);
             self.count("`nil?`", 0, args.len(), span);
             return self.nil_test(recv, true, span);
         }
         if let ("min" | "max", ExprKind::Array(items)) = (name, &recv.kind)
             && !items.is_empty()
         {
+            self.note_known(name_span, name, builtins::ARRAY);
             return self.extreme_of(items, (name, name_span), args, span);
         }
         let before = self.effects.allocates;
         let r = self.value(recv, None);
+        self.note_method(&r.ty, name_span, name);
         if name == "inspect" && self.method_of(&r.ty, name).is_none() {
             self.count("`inspect`", 0, args.len(), span);
             return TExpr { span, ..self.inspected(r) };
         }
+        self.offer_members(&r.ty, name);
         let r = self.present(r);
         let r = self.wide(r);
         if r.ty == Ty::Error {
@@ -1901,11 +1952,13 @@ impl Checker<'_> {
                 return self.variant_name(s, r, span);
             }
             if name == "with" && !of_enum {
+                self.note_arguments(s, name, args);
                 let fields = self.fields(s, args, true, span);
                 let (ty, reg) = (r.ty.clone(), fields.iter().fold(r.reg, |g, (_, e)| g.join(e.reg)));
                 return self.mk(TKind::With(Box::new(r), fields), ty, reg, span);
             }
             if let Some(f) = self.method_of(&r.ty, name) {
+                self.note(name_span, name, Kind::Method, self.sigs[f].name_span);
                 return self.call_method(f, (recv, r), (name, name_span), args, span);
             }
             if name == "to_s" && !self.structs[s].fields.iter().any(|(f, _)| f == name) {
@@ -2094,6 +2147,11 @@ impl Checker<'_> {
             return self.bad(span);
         }
         let known = self.struct_named(ty, ty_span);
+        self.offer_made(ty, known, method);
+        if known.is_none() {
+            self.known_type(ty, ty_span);
+            self.note_known(method_span, method, builtins::of_name(ty));
+        }
         if known.is_none() && ty == "Math" {
             return self.maths((method, method_span), args, span);
         }
@@ -2157,6 +2215,8 @@ impl Checker<'_> {
         if method != "new" {
             return self.only_new(s, method, at, span);
         }
+        self.note_known(at, method, builtins::MADE);
+        self.note_arguments(s, method, args);
         let given = self.fields(s, args, false, span);
         self.build(s, method, given, span)
     }

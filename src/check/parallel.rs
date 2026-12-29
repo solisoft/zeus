@@ -23,7 +23,7 @@ pub struct Turns {
 impl Checker<'_> {
     pub fn parallel(
         &mut self,
-        name: &str,
+        name: (&str, Span),
         (from, to, inclusive): (TExpr, TExpr, bool),
         body: &[Stmt],
         span: Span,
@@ -48,9 +48,9 @@ impl Checker<'_> {
     }
 
     /// Checks the body. The variables from `first` on are those of the loop.
-    fn turns(&mut self, name: &str, body: &[Stmt], first: usize, span: Span) -> Turns {
+    fn turns(&mut self, (name, at): (&str, Span), body: &[Stmt], first: usize, span: Span) -> Turns {
         self.scopes.push(HashMap::new());
-        let var = self.bind(name, Ty::Int, Region::NONE, SetBy::Loop);
+        let var = self.bind(name, at, Ty::Int, Region::NONE, SetBy::Loop);
         self.level += 1;
         let outer = self.turn.replace(self.level);
         let body = self.body(body);

@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::ast::FnKind;
 use crate::codegen;
-use crate::diag::json_str;
 use crate::ir::*;
+use crate::json::json_str;
 use crate::source::Sources;
 use crate::wasm;
 use crate::writes;

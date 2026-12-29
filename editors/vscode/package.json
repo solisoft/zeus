@@ -1,0 +1,54 @@
+{
+  "name": "zeus-language",
+  "displayName": "Zeus",
+  "description": "The Zeus language: errors while you write, completion, types, definitions, renaming and formatting, by the compiler itself.",
+  "version": "0.7.0",
+  "publisher": "solilang",
+  "license": "MIT",
+  "homepage": "https://zeus.solisoft.net/docs/editors",
+  "repository": { "type": "git", "url": "https://github.com/solisoft/zeus.git", "directory": "editors/vscode" },
+  "engines": { "vscode": "^1.82.0" },
+  "categories": ["Programming Languages", "Formatters"],
+  "keywords": ["zeus", "soli", "compiler"],
+  "main": "./out/extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "The server only reads files. It never runs the programs of the folder.",
+      "restrictedConfigurations": ["zeus.path"]
+    }
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "zeus",
+        "aliases": ["Zeus"],
+        "extensions": [".zs"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [{ "language": "zeus", "scopeName": "source.zeus", "path": "./syntaxes/zeus.tmLanguage.json" }],
+    "configuration": {
+      "title": "Zeus",
+      "properties": {
+        "zeus.path": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "description": "The `zeus` command. When it is empty, the extension looks for it on the PATH, and then in ~/.local/bin and ~/.cargo/bin."
+        }
+      }
+    },
+    "configurationDefaults": {
+      "[zeus]": { "editor.tabSize": 2, "editor.insertSpaces": true, "editor.wordBasedSuggestions": "off" }
+    },
+    "commands": [{ "command": "zeus.restart", "title": "Restart the Language Server", "category": "Zeus" }]
+  },
+  "scripts": {
+    "build": "esbuild extension.js --bundle --platform=node --format=cjs --target=node18 --external:vscode --minify --outfile=out/extension.js",
+    "vscode:prepublish": "npm run build",
+    "package": "vsce package"
+  },
+  "dependencies": { "vscode-languageclient": "^9.0.1" },
+  "devDependencies": { "@vscode/vsce": "^3.0.0", "esbuild": "^0.25.0" }
+}

@@ -44,6 +44,7 @@ zeus test                         # the tests of every file from here on
 zeus fix file.zs                  # apply the corrections that are safe
 zeus fmt file.zs                  # one layout for every program
 zeus context file.zs name         # what is needed to change one function
+zeus lsp                          # the language server, for an editor
 ```
 
 Zeus is young: version 0.2, tested on Linux and macOS, and the language may still
@@ -61,6 +62,7 @@ The documentation is plain Markdown, in `www/content`:
   [from C](www/content/c.md)
 - [In the browser](www/content/browser.md), compiled to WebAssembly
 - [Command line](www/content/command-line.md) and [errors](www/content/errors.md)
+- [Editors](www/content/editors.md): the language server, Neovim and VS Code
 - [Performance](www/content/performance.md): about the speed of C, except in
   loops over integers while the overflow check is on
 - [Inside the compiler](www/content/internals.md)

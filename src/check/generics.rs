@@ -20,6 +20,8 @@ pub struct Version {
 /// More versions than that come from a function that calls itself with a larger
 /// type each time.
 const MOST: usize = 1000;
+/// So does a type with more types than that inside each other.
+const DEEPEST: usize = 40;
 
 /// What a call knows of the types so far.
 pub type Types = Vec<(String, Option<Ty>)>;
@@ -286,6 +288,7 @@ impl<'a> Checker<'a> {
         while i < self.versions.len() {
             let Version { of, types, .. } = &self.versions[i];
             let (of, types) = (*of, types.clone());
+            let endless = types.iter().any(|t| self.depth(t) > DEEPEST);
             let decl = &self.fns[of];
             self.generics = decl.generics.iter().map(|(n, _)| n.clone()).zip(types).collect();
             self.current = Some(i);
@@ -298,7 +301,7 @@ impl<'a> Checker<'a> {
             f.made_from = Some(of);
             fns.push(f);
             i += 1;
-            if i == MOST {
+            if i == MOST || endless {
                 let v = &self.versions[i - 1];
                 let msg = format!("`{}` needs a new type each time it calls itself", self.fns[v.of].name);
                 self.err(Diag::new("E0213", self.fns[v.of].name_span, msg));
@@ -307,6 +310,19 @@ impl<'a> Checker<'a> {
         }
         self.generics.clear();
         self.current = None;
+    }
+
+    /// How many types are inside each other in this one.
+    fn depth(&self, t: &Ty) -> usize {
+        match t {
+            Ty::Array(t) | Ty::Opt(t) => 1 + self.depth(t),
+            Ty::Hash(k, v) => 1 + self.depth(k).max(self.depth(v)),
+            Ty::Struct(s) => {
+                let of = self.structs[*s].of.iter().flat_map(|(_, types)| types);
+                1 + of.map(|t| self.depth(t)).max().unwrap_or(0)
+            }
+            _ => 0,
+        }
     }
 
     /// Reports an error of a version where the program asked for these types.

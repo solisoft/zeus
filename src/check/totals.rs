@@ -68,7 +68,7 @@ fn makes(body: &[Stmt], n: &str) -> bool {
         found |= match p {
             Part::Stmt(s) => match &s.kind {
                 StmtKind::Let { name, .. } => name == n,
-                StmtKind::ForRange { var, .. } | StmtKind::ForEach { var, .. } => var == n,
+                StmtKind::ForRange { var, .. } | StmtKind::ForEach { var, .. } => var.0 == n,
                 StmtKind::Each { vars, .. } => vars.iter().any(|(v, _)| v == n),
                 _ => false,
             },
@@ -144,7 +144,7 @@ impl Checker<'_> {
         self.scopes.push(HashMap::new());
         for t in &mut totals {
             let ty = self.vars[t.whole].ty.clone();
-            t.own = self.bind(&t.name, ty, Region::NONE, SetBy::Program);
+            t.own = self.bind(&t.name, self.vars[t.whole].at, ty, Region::NONE, SetBy::Program);
         }
         let Turns { var, body, guards, own } = turns(self, first);
         self.scopes.pop();

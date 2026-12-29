@@ -180,7 +180,7 @@ impl Checker<'_> {
         end_with(&mut body, &StmtKind::Give);
         let outer = self.give.replace(Give::Nobody);
         let keep = StmtKind::Assign { target: word(GOT), op: None, value: word("(error)") };
-        let catch = Some((Some("(error)".to_string()), vec![Stmt { kind: keep, span }]));
+        let catch = Some((Some(("(error)".to_string(), Span::default())), vec![Stmt { kind: keep, span }]));
         self.stmt(&Stmt { kind: StmtKind::Try { body, catch, finally: None }, span }, out);
         self.give = outer;
 

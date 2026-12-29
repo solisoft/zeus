@@ -377,6 +377,8 @@ pub struct Var {
     pub ty: Ty,
     pub reg: Region,
     pub set_by: SetBy,
+    /// Its name where it is declared. Empty for one that the compiler makes.
+    pub at: Span,
 }
 
 /// Only the program can assign a variable: the others are set for it.

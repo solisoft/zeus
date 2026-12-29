@@ -1,19 +1,24 @@
 mod ast;
 mod build;
+mod builtins;
 mod check;
 mod codegen;
 mod context;
 mod debug;
 mod diag;
+mod editor;
 mod fmt;
 mod ir;
+mod json;
 mod lexer;
+mod lsp;
 mod maths;
 mod natives;
 mod parser;
 mod places;
 mod source;
 mod tests;
+mod uses;
 mod wasm;
 mod writes;
 
@@ -39,6 +44,7 @@ const USAGE: &str = "zeus — a compiled sibling of Soli for low-level work
                                    order, or only name the files to change
   zeus context FILE.zs NAME [--json]
                                    what is needed to change one function
+  zeus lsp                         the language server, for an editor
 
 Options of test:
   --filter TEXT   only the tests whose name has this text
@@ -55,11 +61,14 @@ Options of run, build and test:
 
 /// Reads and checks a program, and its tests if they are wanted.
 fn front(file: &str, edited: &Edited, tested: bool) -> Result<(Sources, Result<ir::Module, Vec<Diag>>), String> {
-    let (src, mut prog) = source::load(file, edited)?;
-    if let (true, Ok(p)) = (tested, &mut prog) {
-        tests::keep(p);
+    let (src, mut prog, diags) = source::load(file, edited)?;
+    if !diags.is_empty() {
+        return Ok((src, Err(diags)));
     }
-    let module = prog.and_then(|p| check::check(&src, &p));
+    if tested {
+        tests::keep(&mut prog);
+    }
+    let module = check::check(&src, &prog);
     Ok((src, module))
 }
 
@@ -177,6 +186,10 @@ fn run() -> Result<ExitCode, String> {
         }
         [] | ["--help" | "-h" | "help"] => {
             print!("{USAGE}");
+            return Ok(ExitCode::SUCCESS);
+        }
+        ["lsp"] => {
+            lsp::serve();
             return Ok(ExitCode::SUCCESS);
         }
         ["fmt", files @ ..] if !files.is_empty() => return fmt(files, only_check),

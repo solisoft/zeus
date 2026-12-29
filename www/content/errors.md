@@ -26,7 +26,7 @@ Write `n: Int`.
 
 ### E0103: a block without `end`
 
-The error points at the block that was left open, which may be further up than the missing `end`.
+The error points at the block that was left open. The compiler finds it by its indentation: it was to end before the first line that is not deeper than its start.
 
 ```zeus E0103
 def sign(n: Int) -> Int

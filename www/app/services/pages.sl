@@ -18,6 +18,7 @@ const DOC_GROUPS = [
   ]},
   {"name": "Look up", "pages": [
     ["command-line", "Command line"],
+    ["editors", "Editors"],
     ["errors", "Errors"],
     ["performance", "Performance"],
     ["internals", "Inside the compiler"],
@@ -37,16 +38,13 @@ const DIVINE_NAMES = {
   "language": ["ΟΡΚΙΟΣ", "Horkios", "who holds you to your oath"],
   "memory": ["ΕΡΚΕΙΟΣ", "Herkeios", "who guards the walled courtyard"],
   "demos": ["ΣΗΜΑΛΕΟΣ", "Semaleos", "who gives signs"],
-  "model": [
-    "ΜΟΙΡΑΓΕΤΗΣ",
-    "Moiragetes",
-    "who leads the Fates, and knows what comes next"
-  ],
+  "model": ["ΜΟΙΡΑΓΕΤΗΣ", "Moiragetes", "who leads the Fates, and knows what comes next"],
   "soli": ["ΟΜΟΓΝΙΟΣ", "Homognios", "who watches over kin"],
   "python": ["ΞΕΝΙΟΣ", "Xenios", "who protects the guest"],
   "browser": ["ΠΑΝΕΛΛΗΝΙΟΣ", "Panhellenios", "of all the Greeks, wherever they are"],
   "c": ["ΠΑΤΡΩΙΟΣ", "Patroos", "of the ancestors"],
   "command-line": ["ΒΑΣΙΛΕΥΣ", "Basileus", "the king, who commands"],
+  "editors": ["ΕΠΟΨΙΟΣ", "Epopsios", "who watches from above"],
   "errors": ["ΝΑΙΟΣ", "Naios", "who answers at Dodona"],
   "performance": ["ΚΕΡΑΥΝΙΟΣ", "Keraunios", "of the thunderbolt"],
   "internals": ["ΚΑΤΑΙΒΑΤΗΣ", "Kataibates", "who comes down in the lightning"],

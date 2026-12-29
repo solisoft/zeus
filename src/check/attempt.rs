@@ -46,7 +46,7 @@ impl Checker<'_> {
         let after = std::mem::replace(&mut self.known, failed);
 
         self.scopes.push(HashMap::new());
-        let error = name.as_ref().map(|n| self.bind(n, Ty::Str, self.fresh(), SetBy::Program));
+        let error = name.as_ref().map(|(n, at)| self.bind(n, *at, Ty::Str, self.fresh(), SetBy::Program));
         self.effects.allocates |= error.is_some();
         let handler = match &handler[..] {
             // `save(x) rescue nil`, when nothing wants a value.

@@ -33,7 +33,7 @@ enum Case {
 #[derive(Default)]
 struct Found {
     tests: Vec<TExpr>,
-    names: Vec<(String, TExpr)>,
+    names: Vec<(String, Span, TExpr)>,
 }
 
 /// More would not help to understand the mistake.
@@ -109,11 +109,14 @@ impl Checker<'_> {
             return self.bad(span);
         };
         let (what, v) = (format!("`{}.{name}`", decl.name), decl.variants[k].clone());
+        self.note_variant(s, k, at);
+        self.note_arguments(s, name, args);
         let given = self.given(&v.fields, &what, args, false, span);
         self.build(s, name, given, span)
     }
 
     pub fn no_variant(&mut self, s: usize, name: &str, at: Span) {
+        self.offer_made("", Some(s), name);
         let decl = &self.structs[s];
         let msg = format!("`{}` has no variant `{name}`", decl.name);
         if self.method_of(&Ty::Struct(s), name).is_some() {
@@ -250,8 +253,8 @@ impl Checker<'_> {
 
             self.scopes.push(HashMap::new());
             let mut first = Vec::new();
-            for (name, value) in found.names {
-                let var = self.bind(&name, value.ty.clone(), value.reg, SetBy::Pattern);
+            for (name, at, value) in found.names {
+                let var = self.bind(&name, at, value.ty.clone(), value.reg, SetBy::Pattern);
                 first.push(TStmt::Set { var, path: Vec::new(), value });
             }
             let mut test = found.tests.into_iter().fold(None, |all, t| Some(self.logic(true, all, t)));
@@ -321,7 +324,7 @@ impl Checker<'_> {
         match &p.kind {
             PatKind::Any => return Some(Shape::Any),
             PatKind::Bind(name) => {
-                if found.names.iter().any(|(n, _)| n == name) {
+                if found.names.iter().any(|(n, ..)| n == name) {
                     self.err(Diag::new("E0207", p.span, format!("`{name}` is twice in this pattern")));
                     return None;
                 }
@@ -330,10 +333,10 @@ impl Checker<'_> {
                     let help = format!("choose another name, or compare: `n if n == {name}`");
                     self.err(Diag::new("E0207", p.span, msg).help(help));
                     // The body can use it.
-                    found.names.push((name.clone(), value));
+                    found.names.push((name.clone(), p.span, value));
                     return None;
                 }
-                found.names.push((name.clone(), value));
+                found.names.push((name.clone(), p.span, value));
                 return Some(Shape::Any);
             }
             _ => {}
@@ -402,6 +405,7 @@ impl Checker<'_> {
                     return self.anyway(fields, found);
                 };
                 let v = self.structs[s].variants[k].clone();
+                self.note_variant(s, k, name.1);
                 found.tests.push(self.is_variant(&value, k, p.span));
                 let Some(fields) = fields else {
                     return Some(Shape::Is(Case::Variant(s, k), vec![Shape::Any; v.fields.len()]));

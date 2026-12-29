@@ -28,7 +28,7 @@ pub struct Token {
     pub span: Span,
 }
 
-const KEYWORDS: &[&str] = &[
+pub const KEYWORDS: &[&str] = &[
     "def", "end", "return", "if", "elsif", "else", "unless", "while", "for", "in", "break", "next", "let", "const",
     "struct", "arena", "import", "export", "extern", "true", "false", "nil", "and", "or", "not", "do", "self", "enum",
     "match", "case", "when", "try", "catch", "finally", "rescue", "throw",
@@ -63,9 +63,42 @@ pub fn opens(word: &str, before: Option<&Tok>) -> bool {
     }
 }
 
+/// What is said of a string without its last quote.
+pub const OPEN: &str = "this string is never closed";
+
 /// The tokens of a part of a text.
 pub fn lex(src: &str, part: std::ops::Range<usize>) -> Result<Vec<Token>, Diag> {
-    Lexer { src, b: src.as_bytes(), i: part.start, end: part.end, out: Vec::new(), depth: 0, outer: Vec::new() }.run()
+    let mut l = Lexer::new(src, part, None);
+    l.run()?;
+    Ok(l.out)
+}
+
+/// The tokens of a part that has mistakes: they are reported, and what follows
+/// is still read. The indentation tells where a bracket should have closed, and
+/// with `short` a text ends with its line.
+pub fn mend(src: &str, part: std::ops::Range<usize>, short: bool) -> (Vec<Token>, Vec<Diag>) {
+    let mut l = Lexer::new(src, part, Some(Mend { short, ..Mend::default() }));
+    // Every mistake goes to `diags`.
+    let _ = l.run();
+    (l.out, l.mend.map_or(Vec::new(), |m| m.diags))
+}
+
+/// How many spaces start the line of an offset, and whether it comes right
+/// after them.
+pub fn indent(src: &str, at: usize) -> (usize, bool) {
+    let start = src[..at].rfind('\n').map_or(0, |i| i + 1);
+    let line = &src[start..];
+    let spaces = line.len() - line.trim_start_matches([' ', '\t']).len();
+    (spaces, start + spaces >= at)
+}
+
+/// What reads a text with mistakes.
+#[derive(Default)]
+struct Mend {
+    short: bool,
+    diags: Vec<Diag>,
+    /// The indentation of the line where the first open bracket is.
+    open: usize,
 }
 
 struct Lexer<'a> {
@@ -78,6 +111,7 @@ struct Lexer<'a> {
     depth: usize,
     /// The blocks inside brackets, where a new line counts again.
     outer: Vec<Outer>,
+    mend: Option<Mend>,
 }
 
 /// What a block inside brackets goes back to.
@@ -89,7 +123,40 @@ struct Outer {
     open: usize,
 }
 
-impl Lexer<'_> {
+impl<'a> Lexer<'a> {
+    fn new(src: &'a str, part: std::ops::Range<usize>, mend: Option<Mend>) -> Self {
+        let (i, end) = (part.start, part.end);
+        Lexer { src, b: src.as_bytes(), i, end, out: Vec::new(), depth: 0, outer: Vec::new(), mend }
+    }
+
+    /// Reports a mistake. What reads the rest does as if it was not there.
+    fn fail(&mut self, d: Diag) -> Result<(), Diag> {
+        match &mut self.mend {
+            Some(m) => {
+                m.diags.push(d);
+                Ok(())
+            }
+            None => Err(d),
+        }
+    }
+
+    /// Before a new line: do the open brackets end here, though nothing closes
+    /// them?
+    fn gives_up(&self) -> bool {
+        let Some(m) = &self.mend else { return false };
+        if self.depth == 0 && self.outer.is_empty() {
+            return false;
+        }
+        let rest = &self.src[self.i..self.end];
+        let lines = rest.lines().filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'));
+        let Some(next) = { lines }.next() else { return false };
+        let text = next.trim_start();
+        // `end` is for a `do` between the brackets.
+        let ends = text.starts_with("end") && self.outer.iter().any(|o| !o.brace);
+        let closes = ends || text.starts_with([')', ']', '}', '.']);
+        next.len() - text.len() <= m.open && !closes
+    }
+
     fn at(&self, i: usize) -> u8 {
         if i < self.end { self.b[i] } else { 0 }
     }
@@ -98,7 +165,7 @@ impl Lexer<'_> {
         self.out.push(Token { tok, span: Span::new(start, self.i) });
     }
 
-    fn run(mut self) -> Result<Vec<Token>, Diag> {
+    fn run(&mut self) -> Result<(), Diag> {
         while self.i < self.end {
             let start = self.i;
             match self.at(self.i) {
@@ -110,6 +177,10 @@ impl Lexer<'_> {
                 }
                 b'\n' => {
                     self.i += 1;
+                    if self.gives_up() {
+                        self.depth = 0;
+                        self.outer.clear();
+                    }
                     let fresh = !matches!(self.out.last(), None | Some(Token { tok: Tok::Newline, .. }));
                     if self.depth == 0 && fresh && !self.continues_with_dot() {
                         self.push(Tok::Newline, start);
@@ -142,8 +213,13 @@ impl Lexer<'_> {
                     let Some(op) = OPS.iter().find(|o| rest.starts_with(o.as_bytes())) else {
                         let c = self.src[start..].chars().next().unwrap_or('?');
                         let span = Span::new(start, start + c.len_utf8());
-                        return Err(Diag::new("E0101", span, format!("unexpected character `{c}`")));
+                        self.fail(Diag::new("E0101", span, format!("unexpected character `{c}`")))?;
+                        self.i = span.end;
+                        continue;
                     };
+                    if let (Some(m), true) = (&mut self.mend, self.depth == 0 && self.outer.is_empty()) {
+                        m.open = indent(self.src, start).0;
+                    }
                     match *op {
                         "{" if self.starts_block() => {
                             self.outer.push(Outer { depth: self.depth, brace: true, open: 0 });
@@ -165,7 +241,7 @@ impl Lexer<'_> {
         self.i = at;
         self.push(Tok::Newline, at);
         self.push(Tok::Eof, at);
-        Ok(self.out)
+        Ok(())
     }
 
     /// Is this `{` the start of a block? No key starts with `|`, and no hash
@@ -224,9 +300,11 @@ impl Lexer<'_> {
             let text = self.src[start + 2..self.i].replace('_', "");
             let span = Span::new(start, self.i);
             // Bit patterns: 0xffffffffffffffff is -1, as the 64 bits say.
-            let v = u64::from_str_radix(&text, radix)
-                .map_err(|_| Diag::new("E0101", span, "this is not a 64-bit integer literal"))?;
-            self.push(Tok::Int(v as i64), start);
+            let v = u64::from_str_radix(&text, radix);
+            if v.is_err() {
+                self.fail(Diag::new("E0101", span, "this is not a 64-bit integer literal"))?;
+            }
+            self.push(Tok::Int(v.unwrap_or(0) as i64), start);
             return Ok(());
         }
         digits(self);
@@ -246,8 +324,11 @@ impl Lexer<'_> {
         }
         let text = self.src[start..self.i].replace('_', "");
         let span = Span::new(start, self.i);
-        let bad = |_| Diag::new("E0101", span, "this number does not fit in an Int (64 bits)");
-        let tok = if float { Tok::Float(text.parse().unwrap_or(0.0)) } else { Tok::Int(text.parse().map_err(bad)?) };
+        let whole = text.parse();
+        if !float && whole.is_err() {
+            self.fail(Diag::new("E0101", span, "this number does not fit in an Int (64 bits)"))?;
+        }
+        let tok = if float { Tok::Float(text.parse().unwrap_or(0.0)) } else { Tok::Int(whole.unwrap_or(0)) };
         self.push(tok, start);
         Ok(())
     }
@@ -261,20 +342,26 @@ impl Lexer<'_> {
         let end = if hex { self.i + digits.len() + 3 } else { self.i + 1 };
         let span = Span::new(self.i - 1, end);
         self.i = end;
-        c.ok_or_else(|| {
-            Diag::new("E0101", span, "this is not a character").help("write its number in hexadecimal: \\u{e9} is é")
-        })
+        if c.is_none() {
+            let d = Diag::new("E0101", span, "this is not a character");
+            self.fail(d.help("write its number in hexadecimal: \\u{e9} is é"))?;
+        }
+        Ok(c.unwrap_or(' '))
     }
 
     fn string(&mut self) -> Result<(), Diag> {
         let start = self.i;
-        let open = Diag::new("E0101", Span::new(start, start + 1), "this string is never closed");
+        let open = Diag::new("E0101", Span::new(start, start + 1), OPEN);
         self.i += 1;
         let mut parts = Vec::new();
         let mut lit = Vec::new();
+        let short = self.mend.as_ref().is_some_and(|m| m.short);
         loop {
-            if self.i >= self.end {
-                return Err(open);
+            if self.i >= self.end || short && self.at(self.i) == b'\n' {
+                self.fail(open)?;
+                // There is no quote to go past.
+                self.i -= 1;
+                break;
             }
             match self.at(self.i) {
                 b'"' => break,
@@ -292,28 +379,29 @@ impl Lexer<'_> {
                         c @ (b'"' | b'\\' | b'#') => c,
                         _ => {
                             let span = Span::new(self.i - 1, self.i);
-                            return Err(Diag::new("E0101", span, "unknown escape in a string")
-                                .help("the escapes are \\n \\t \\r \\0 \\\" \\\\ \\# \\u{e9}"));
+                            let d = Diag::new("E0101", span, "unknown escape in a string");
+                            self.fail(d.help("the escapes are \\n \\t \\r \\0 \\\" \\\\ \\# \\u{e9}"))?;
+                            continue;
                         }
                     });
                     self.i += 1;
                 }
                 b'#' if self.at(self.i + 1) == b'{' => {
                     let from = self.i + 2;
-                    let to = self.interpolation_end(from).ok_or(open.clone())?;
+                    let Some(to) = self.interpolation_end(from, short) else {
+                        self.fail(open)?;
+                        let rest = &self.src[from..self.end];
+                        self.i = from + rest.find('\n').unwrap_or(rest.len()) - 1;
+                        break;
+                    };
                     if !lit.is_empty() {
                         parts.push(StrPart::Lit(utf8(&mut lit)));
                     }
-                    let inner = Lexer {
-                        src: self.src,
-                        b: self.b,
-                        i: from,
-                        end: to,
-                        out: Vec::new(),
-                        depth: 1,
-                        outer: Vec::new(),
-                    };
-                    parts.push(StrPart::Code(inner.run()?));
+                    let mend = self.mend.as_ref().map(|m| Mend { open: 0, diags: Vec::new(), short: m.short });
+                    let mut inner = Lexer { depth: 1, ..Lexer::new(self.src, from..to, mend) };
+                    inner.run()?;
+                    parts.push(StrPart::Code(inner.out));
+                    inner.mend.into_iter().flat_map(|m| m.diags).try_for_each(|d| self.fail(d))?;
                     self.i = to + 1;
                 }
                 c => {
@@ -331,13 +419,14 @@ impl Lexer<'_> {
     }
 
     /// The offset of the `}` that closes an interpolation, past nested strings.
-    fn interpolation_end(&self, from: usize) -> Option<usize> {
+    fn interpolation_end(&self, from: usize, short: bool) -> Option<usize> {
         let (mut j, mut depth) = (from, 0usize);
         while j < self.end {
             match self.at(j) {
                 b'}' if depth == 0 => return Some(j),
                 b'}' => depth -= 1,
                 b'{' => depth += 1,
+                b'\n' if short => return None,
                 b'"' => {
                     j += 1;
                     while j < self.end && self.at(j) != b'"' {

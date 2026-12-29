@@ -33,10 +33,14 @@ type Lines<'e> = (Vec<(String, Span)>, std::borrow::Cow<'e, [Stmt]>);
 
 impl Checker<'_> {
     pub fn param_ty(&mut self, t: &TypeExpr) -> Ty {
-        let TypeExpr::Fn(params, ret, _) = t else { return self.ty(t) };
+        let TypeExpr::Fn(params, ret, span) = t else { return self.ty(t) };
+        self.known_type("Fn", Span::new(span.start, span.start + 2));
         let params = params.iter().map(|t| self.ty(t)).collect();
         let ret = match &**ret {
-            TypeExpr::Name(n, _) if n == "Void" => Ty::Void,
+            TypeExpr::Name(n, span) if n == "Void" => {
+                self.known_type(n, *span);
+                Ty::Void
+            }
             t => self.ty(t),
         };
         Ty::Fn(params, Box::new(ret))
@@ -249,11 +253,12 @@ impl Checker<'_> {
                 _ => start,
             };
             let reg = Region { lo: start.reg.lo, hi: self.level };
-            let var = self.bind(&params[0].0, start.ty.clone(), reg, SetBy::Program);
+            let var = self.bind(&params[0].0, params[0].1, start.ty.clone(), reg, SetBy::Program);
             out.push(TStmt::Set { var, path: Vec::new(), value: start });
             var
         });
-        let var = self.bind(&params[folds as usize].0, elem.clone(), src.reg, SetBy::Loop);
+        let (own, at) = &params[folds as usize];
+        let var = self.bind(own, *at, elem.clone(), src.reg, SetBy::Loop);
         let want = match (name, hint) {
             ("map", Some(Ty::Array(t))) => Some((**t).clone()),
             ("map" | "sort_by", _) => None,
@@ -400,9 +405,9 @@ impl Checker<'_> {
         let first = self.vars.len();
         self.scopes.push(HashMap::new());
         let mut vars = Vec::new();
-        for ((name, _), t) in params.iter().zip(takes) {
+        for ((name, at), t) in params.iter().zip(takes) {
             let reg = self.mk(TKind::Error, t.clone(), reg, e.span).reg;
-            vars.push(self.bind(name, t.clone(), reg, SetBy::Caller));
+            vars.push(self.bind(name, *at, t.clone(), reg, SetBy::Caller));
         }
         let mut body = body.to_vec();
         let silent = gives == Some(&Ty::Void);

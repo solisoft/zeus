@@ -5,6 +5,7 @@
 use super::generics::{Types, doubt, mentions};
 use super::{Checker, TYPES, nearest};
 use crate::ast::*;
+use crate::builtins;
 use crate::diag::{Diag, Span};
 use crate::ir::*;
 
@@ -237,8 +238,11 @@ impl<'a> Checker<'a> {
         }
         let decl = &self.decls[t];
         let params = match &decl.variants {
-            Some(list) => match list.iter().find(|v| v.name == name) {
-                Some(v) => &v.fields,
+            Some(list) => match list.iter().position(|v| v.name == name) {
+                Some(k) => {
+                    self.note_variant(t, k, at);
+                    &list[k].fields
+                }
                 None => {
                     self.no_variant(t, name, at);
                     return self.bad(span);
@@ -247,6 +251,8 @@ impl<'a> Checker<'a> {
             None if name == "new" => &decl.fields,
             None => return self.only_new(t, name, at, span),
         };
+        self.note_arguments(t, name, args);
+        self.note_known(at, name, builtins::MADE);
         let (before, what) = (self.diags.len(), format!("`{}.{name}`", decl.name));
         let names: Vec<&str> = params.iter().map(|p| p.name.as_str()).collect();
         let slots = self.slots(&names, &what, args, false);

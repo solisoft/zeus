@@ -17,6 +17,7 @@ zeus — a compiled sibling of Soli for low-level work
                                    order, or only name the files to change
   zeus context FILE.zs NAME [--json]
                                    what is needed to change one function
+  zeus lsp                         the language server, for an editor
 
 Options of test:
   --filter TEXT   only the tests whose name has this text
@@ -75,6 +76,8 @@ end
 `start` and `end` are byte offsets in the `file` beside them, which may be [an imported one](/docs/language#several-files), so a tool can apply `fix` by replacing that range. `help` and `fix` are left out when there is none.
 
 The [tests](/docs/language#tests) of the file are checked too.
+
+In an editor, `zeus lsp` gives the same errors while you write, and more. [Editors](/docs/editors) shows how to start it.
 
 ## Test
 

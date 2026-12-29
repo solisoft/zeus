@@ -8,7 +8,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::ast::*;
-use crate::diag::{self, Diag, Span, json_str};
+use crate::diag::{self, Diag, Span};
+use crate::json::json_str;
 use crate::source::{self, Edited, Sources};
 use crate::{build, check};
 
@@ -156,19 +157,20 @@ struct Suite {
     broken: Option<(String, String)>,
 }
 
-/// Every `.zs` file in a folder, except in those that hide or that tools fill.
-fn files_in(folder: &Path, to: &mut Vec<PathBuf>) {
+/// Every `.zs` file in a folder, except in those that hide or that tools fill,
+/// and in links to other folders, which can go round.
+pub fn files_in(folder: &Path, to: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(folder) else { return };
-    let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
-    paths.sort();
-    for p in paths {
-        let name = p.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
-        if p.is_dir() {
-            if !name.starts_with('.') && !matches!(name.as_str(), "target" | "node_modules") {
-                files_in(&p, to);
+    let mut all: Vec<_> = entries.flatten().map(|e| (e.file_name(), e.file_type())).collect();
+    all.sort_by(|a, b| a.0.cmp(&b.0));
+    for (name, kind) in all {
+        let (path, name) = (folder.join(&name), name.to_string_lossy());
+        if kind.is_ok_and(|k| k.is_dir()) {
+            if !name.starts_with('.') && !matches!(&*name, "target" | "node_modules") {
+                files_in(&path, to);
             }
-        } else if name.ends_with(".zs") {
-            to.push(p);
+        } else if name.ends_with(".zs") && path.is_file() {
+            to.push(path);
         }
     }
 }
@@ -179,14 +181,11 @@ fn compile(path: &str, program: PathBuf, filter: Option<&str>, opts: &build::Opt
         let text: Vec<String> = diags.iter().map(|d| diag::render(src, d)).collect();
         Some((text.join("\n"), diag::to_json(src, diags)))
     };
-    let (src, prog) = source::load(path, &Edited::new())?;
-    let mut prog = match prog {
-        Ok(p) => p,
-        Err(d) => {
-            suite.broken = broken(&src, &d);
-            return Ok(suite);
-        }
-    };
+    let (src, mut prog, diags) = source::load(path, &Edited::new())?;
+    if !diags.is_empty() {
+        suite.broken = broken(&src, &diags);
+        return Ok(suite);
+    }
     for (i, (title, f)) in prog.tests.iter().enumerate() {
         if filter.is_none_or(|part| title.contains(part)) {
             suite.tests.push(Test { which: i, name: title.clone(), line: src.at(f.span.start).1, outcome: None });
