@@ -1,7 +1,7 @@
 //! The typed tree to LLVM IR, as text. Variables are stack slots, which LLVM
 //! turns into registers.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 
 use crate::ast::{BinOp, FnKind};
@@ -77,6 +77,7 @@ declare {i64, i1} @llvm.ssub.with.overflow.i64(i64, i64)
 declare {i64, i1} @llvm.smul.with.overflow.i64(i64, i64)
 declare void @llvm.assume(i1)
 declare ptr @llvm.stacksave()
+declare i64 @llvm.fptosi.sat.i64.f32(float)
 declare i64 @llvm.fptosi.sat.i64.f64(double)
 declare i64 @llvm.abs.i64(i64, i1)
 declare double @llvm.fabs.f64(double)
@@ -86,6 +87,9 @@ declare float @llvm.sqrt.f32(float)
 declare double @llvm.floor.f64(double)
 declare double @llvm.ceil.f64(double)
 declare double @llvm.round.f64(double)
+declare float @llvm.floor.f32(float)
+declare float @llvm.ceil.f32(float)
+declare float @llvm.round.f32(float)
 ";
 
 // An array's header is never written by a write to its elements. Telling LLVM
@@ -202,9 +206,8 @@ struct Gen<'a> {
     var_types: Vec<Ty>,
     arenas: Vec<String>,
     loops: Vec<Loop>,
-    /// The variable of a loop, and the arrays that have an element for each of
-    /// its values.
-    inside: Option<(usize, BTreeSet<usize>)>,
+    /// The indexes and the numbers that a loop checked before its first turn.
+    sure: HashSet<*const TExpr>,
     ret: Ty,
     /// The blocks of the function, each as a function.
     blocks: String,
@@ -229,7 +232,7 @@ impl<'a> Gen<'a> {
             var_types: Vec::new(),
             arenas: Vec::new(),
             loops: Vec::new(),
-            inside: None,
+            sure: HashSet::new(),
             ret: Ty::Void,
             blocks: String::new(),
         }
@@ -784,7 +787,7 @@ impl<'a> Gen<'a> {
                 let i = self.expr(idx);
                 let mut v = self.expr(value);
                 let (p, t) = match &arr.ty {
-                    Ty::Array(t) if *known || self.is_inside(arr, idx) => (self.elem_at(&a, &i, t), t),
+                    Ty::Array(t) if *known || self.is_sure(idx) => (self.elem_at(&a, &i, t), t),
                     Ty::Array(t) => (self.elem(&a, idx, &i, t), t),
                     Ty::Hash(_, t) if path.is_empty() => {
                         if **t == Ty::Str && !outlives(value, arr) {
@@ -846,23 +849,31 @@ impl<'a> Gen<'a> {
                 self.line(&format!("store i64 {a}, ptr {slot}"));
                 self.branch(&first, &run, &stop);
                 self.open(&run);
-                let arrays = self.indexed(*var, body);
-                if !arrays.is_empty() {
+                if self.opts.fast {
+                    self.line(&format!("call void @llvm.assume(i1 {first})"));
+                }
+                let steady = self.steady(*var, body);
+                if !steady.items.is_empty() {
                     // The same loop twice. The first one runs when all the
                     // indexes are right, and does not check them.
-                    let mut ok = self.tmp(&format!("icmp sge i64 {a}, 0"));
-                    for v in &arrays {
-                        let x = self.tmp(&format!("load ptr, ptr {}", self.vars[*v]));
+                    let mut ok = String::from("true");
+                    let mut sure = HashSet::new();
+                    for (arr, idx) in &steady.items {
+                        let x = self.expr(arr);
                         let len = self.header(&x, 1);
-                        let fits = self.tmp(&format!("icmp slt i64 {last}, {len}"));
-                        ok = self.tmp(&format!("and i1 {ok}, {fits}"));
+                        for turn in [&a, &last] {
+                            let i = self.at_turn(idx, &steady, turn, &mut ok, &mut sure);
+                            let fits = self.tmp(&format!("icmp ult i64 {i}, {len}"));
+                            ok = self.tmp(&format!("and i1 {ok}, {fits}"));
+                        }
+                        sure.insert(*idx);
                     }
                     let (quick, checked) = (self.label("quick"), self.label("checked"));
                     self.branch(&ok, &quick, &checked);
                     self.open(&quick);
-                    let outer = self.inside.replace((*var, arrays));
+                    let outer = std::mem::replace(&mut self.sure, sure);
                     self.count(&slot, &last, &known, body, &stop);
-                    self.inside = outer;
+                    self.sure = outer;
                     self.open(&checked);
                 }
                 self.count(&slot, &last, &known, body, &stop);
@@ -1020,47 +1031,106 @@ impl<'a> Gen<'a> {
         self.branch(&end, stop, &turn);
     }
 
-    /// The arrays that a loop reads or writes at the number it counts, if it can
-    /// check them once before the first turn: they stay the same ones, and
-    /// nothing makes them shorter. LLVM can then use vectors. Only for a short
-    /// loop without another one in it, because it is written twice.
-    fn indexed(&self, var: usize, body: &[TStmt]) -> BTreeSet<usize> {
+    /// The elements that a loop reads or writes, if it can check them before the
+    /// first turn: the array stays the same one, nothing makes it shorter, and
+    /// the index is the number that the loop counts, or advances with it. Then
+    /// it is right at each turn if it is at the first one and at the last one.
+    /// Only for a short loop without another one in it, as it is written twice.
+    fn steady<'b>(&self, var: usize, body: &'b [TStmt]) -> Steady<'b> {
         use Builtin as B;
-        let (mut used, mut set) = (BTreeSet::new(), BTreeSet::new());
+        let mut found = Steady { var, lengths: true, defs: HashMap::new(), items: Vec::new() };
+        let mut sets: HashMap<usize, usize> = HashMap::new();
         let (mut size, mut simple) = (0, self.opts.fast && !has_loop(body));
-        let mut index = |a: &TExpr, i: &TExpr| {
-            if let (TKind::Var(v), TKind::Var(i), Ty::Array(_)) = (&a.kind, &i.kind, &a.ty)
-                && *i == var
-            {
-                used.insert(*v);
-            }
-        };
+        // The indexes that a turn may not reach.
+        let mut maybe: Vec<*const TExpr> = Vec::new();
         walk(body, &mut |n| {
             size += 1;
             match n {
-                Node::Sets(v, _) => drop(set.insert(v)),
-                Node::Store(a, i) => index(a, i),
+                Node::Sets(v, _) => *sets.entry(v).or_default() += 1,
+                Node::Store(..) => {}
                 Node::Parallel(_) => simple = false,
                 Node::Expr(e) => match &e.kind {
-                    TKind::Index(a, i) => index(a, i),
-                    TKind::Builtin(B::Pop, _) | TKind::CallBlock(..) | TKind::Do(..) => simple = false,
+                    TKind::Builtin(B::Pop, _) | TKind::Block(_) | TKind::CallBlock(..) | TKind::Do(..) => {
+                        simple = false
+                    }
                     TKind::Call(f, _) if self.m.fns[*f].effects.shortens => simple = false,
+                    TKind::Call(..) | TKind::Builtin(B::Push | B::PushCopy, _) => found.lengths = false,
                     TKind::Var(_) if matches!(e.ty, Ty::Fn(..)) => simple = false,
+                    TKind::And(_, b) | TKind::Or(_, b) => walk_expr(b, &mut |n| indexes(n, &mut |_, i| maybe.push(i))),
                     _ => {}
                 },
             }
         });
         if !simple || size > 200 {
-            return BTreeSet::new();
+            return found;
         }
-        &used - &set
+        let mut leaves = false;
+        for s in body {
+            let one = std::slice::from_ref(s);
+            match s {
+                _ if leaves => walk(one, &mut |n| indexes(n, &mut |_, i| maybe.push(i))),
+                TStmt::If { then, els, .. } => {
+                    for b in [then, els] {
+                        walk(b, &mut |n| indexes(n, &mut |_, i| maybe.push(i)));
+                    }
+                }
+                _ => {}
+            }
+            leaves |= exits(one);
+            walk(one, &mut |n| {
+                indexes(n, &mut |arr, idx| {
+                    let counts = matches!(idx.kind, TKind::Var(v) if v == var);
+                    let same = matches!(arr.ty, Ty::Array(_)) && stays(arr, &sets);
+                    if same && (counts || !maybe.contains(&(idx as *const _)) && found.advance(idx, &sets).is_some()) {
+                        found.items.push((arr, idx));
+                    }
+                });
+            });
+            // What a turn computes once, and uses after that.
+            if let TStmt::Set { var, path, value } = s
+                && path.is_empty()
+                && sets[var] == 1
+                && found.advance(value, &sets).is_some_and(|(_, size)| size < 20)
+            {
+                found.defs.insert(*var, value);
+            }
+        }
+        if !found.items.iter().any(|(_, i)| found.advance(i, &sets).is_some_and(|(moves, _)| moves)) {
+            found.items.clear();
+        }
+        found
     }
-    /// Is this an element of an array that `indexed` found?
-    fn is_inside(&self, a: &TExpr, i: &TExpr) -> bool {
-        match (&self.inside, &a.kind, &i.kind) {
-            (Some((var, arrays)), TKind::Var(v), TKind::Var(i)) => i == var && arrays.contains(v),
-            _ => false,
+
+    /// The index `e` at the turn where the loop counts `turn`. `ok` becomes false
+    /// if a number on the way does not fit.
+    fn at_turn(
+        &mut self,
+        e: &TExpr,
+        s: &Steady,
+        turn: &str,
+        ok: &mut String,
+        sure: &mut HashSet<*const TExpr>,
+    ) -> String {
+        match &e.kind {
+            TKind::Var(v) if *v == s.var => turn.into(),
+            TKind::Var(v) if s.defs.contains_key(v) => self.at_turn(s.defs[v], s, turn, ok, sure),
+            TKind::Bin(op, l, r) => {
+                let a = self.at_turn(l, s, turn, ok, sure);
+                let b = self.at_turn(r, s, turn, ok, sure);
+                sure.insert(e);
+                let op = plain(*op);
+                let p = self.tmp(&format!("call {{i64, i1}} @llvm.s{op}.with.overflow.i64(i64 {a}, i64 {b})"));
+                let o = self.tmp(&format!("extractvalue {{i64, i1}} {p}, 1"));
+                let fits = self.tmp(&format!("xor i1 {o}, true"));
+                *ok = self.tmp(&format!("and i1 {ok}, {fits}"));
+                self.tmp(&format!("extractvalue {{i64, i1}} {p}, 0"))
+            }
+            _ => self.expr(e),
         }
+    }
+
+    fn is_sure(&self, e: &TExpr) -> bool {
+        !self.sure.is_empty() && self.sure.contains(&(e as *const _))
     }
 
     // ---- arrays -------------------------------------------------------------
@@ -1153,7 +1223,7 @@ impl<'a> Gen<'a> {
                 let av = self.expr(a);
                 let iv = self.expr(i);
                 match &a.ty {
-                    Ty::Array(t) if self.is_inside(a, i) => Some((self.elem_at(&av, &iv, t), true)),
+                    Ty::Array(t) if self.is_sure(i) => Some((self.elem_at(&av, &iv, t), true)),
                     Ty::Array(t) => Some((self.elem(&av, i, &iv, t), true)),
                     _ => Some((self.value_of(&av, a, &iv, i), true)),
                 }
@@ -1241,6 +1311,10 @@ impl<'a> Gen<'a> {
                 let (out, arena) = (self.slot("%str"), self.arena());
                 self.line(&format!("call void @zs_concat(ptr {out}, ptr {arena}, ptr {list}, i64 {})", vals.len()));
                 self.tmp(&format!("load %str, ptr {out}"))
+            }
+            TKind::Bin(op, l, r) if self.is_sure(e) => {
+                let (a, b) = (self.expr(l), self.expr(r));
+                self.tmp(&format!("{} nsw i64 {a}, {b}", plain(*op)))
             }
             TKind::Bin(op, l, r) => self.bin(*op, l, r, e.span),
             TKind::And(l, r) => self.short(l, r, true),
@@ -1479,6 +1553,9 @@ impl<'a> Gen<'a> {
         }
         let t = self.reg(&l.ty);
         match op {
+            // With a number that cannot be negative on the right, WebAssembly
+            // needs one comparison less.
+            BinOp::Add if matches!(l.kind, TKind::Builtin(Builtin::ByteToInt, _)) => self.arith("add", &b, &a, span),
             BinOp::Add => self.arith("add", &a, &b, span),
             BinOp::Sub => self.arith("sub", &a, &b, span),
             BinOp::Mul => self.arith("mul", &a, &b, span),
@@ -1702,9 +1779,9 @@ impl<'a> Gen<'a> {
                     B::Ceil => "ceil",
                     _ => "round",
                 };
-                let x = self.widen(&args[0], &v[0]);
-                let x = self.tmp(&format!("call double @llvm.{f}.f64(double {x})"));
-                self.tmp(&format!("call i64 @llvm.fptosi.sat.i64.f64(double {x})"))
+                let (t, size) = if args[0].ty == Ty::Float32 { ("float", "f32") } else { ("double", "f64") };
+                let x = self.tmp(&format!("call {t} @llvm.{f}.{size}({t} {})", v[0]));
+                self.whole(&args[0].ty, &x)
             }
             B::ToStr => {
                 let v = &v[0];
@@ -1730,10 +1807,7 @@ impl<'a> Gen<'a> {
             B::IntToFloat => self.tmp(&format!("sitofp i64 {} to {}", v[0], self.reg(&e.ty))),
             B::ToFloat if e.ty == Ty::Float32 => self.tmp(&format!("fptrunc double {} to float", v[0])),
             B::ToFloat => self.widen(&args[0], &v[0]),
-            B::FloatToInt => {
-                let x = self.widen(&args[0], &v[0]);
-                self.tmp(&format!("call i64 @llvm.fptosi.sat.i64.f64(double {x})"))
-            }
+            B::FloatToInt => self.whole(&args[0].ty, &v[0]),
             B::Sum | B::Dot => {
                 let Ty::Array(t) = &args[0].ty else { return "undef".into() };
                 let check = format!(", i1 zeroext {}", self.opts.overflow);
@@ -1760,6 +1834,12 @@ impl<'a> Gen<'a> {
     /// A float of any size, as a double.
     fn widen(&mut self, a: &TExpr, v: &str) -> String {
         if a.ty == Ty::Float32 { self.tmp(&format!("fpext float {v} to double")) } else { v.to_string() }
+    }
+
+    /// The whole number of a float. A float too large for it gives the largest one.
+    fn whole(&mut self, ty: &Ty, x: &str) -> String {
+        let (t, size) = if *ty == Ty::Float32 { ("float", "f32") } else { ("double", "f64") };
+        self.tmp(&format!("call i64 @llvm.fptosi.sat.i64.{size}({t} {x})"))
     }
 
     fn set_len(&mut self, a: &str, len: &str, by: i64) {
@@ -1807,6 +1887,75 @@ fn start(s: &TStmt) -> Option<Span> {
         TStmt::Arena(b) => return b.iter().find_map(start),
         TStmt::Return(None) | TStmt::Break | TStmt::Next => return None,
     })
+}
+
+/// What a loop can check before its first turn.
+struct Steady<'a> {
+    /// The number that it counts.
+    var: usize,
+    /// No array changes its length.
+    lengths: bool,
+    /// The variables that a turn sets once, and to what.
+    defs: HashMap<usize, &'a TExpr>,
+    /// Arrays, and an index in each.
+    items: Vec<(&'a TExpr, &'a TExpr)>,
+}
+
+impl Steady<'_> {
+    /// None for a number that can change in any way from a turn to the next.
+    /// Otherwise, does it change? It then goes up or down by the same step, as
+    /// every number that it is computed from. With how many they are. `sets`
+    /// tells how many times a turn sets a variable.
+    fn advance(&self, e: &TExpr, sets: &HashMap<usize, usize>) -> Option<(bool, usize)> {
+        match &e.kind {
+            TKind::Int(_) => Some((false, 1)),
+            TKind::Var(v) if *v == self.var => Some((true, 1)),
+            TKind::Var(v) if self.defs.contains_key(v) => self.advance(self.defs[v], sets),
+            TKind::Var(_) | TKind::Field(..) if e.ty == Ty::Int && stays(e, sets) => Some((false, 1)),
+            TKind::Builtin(Builtin::ArrayLen, a) if self.lengths && stays(&a[0], sets) => Some((false, 1)),
+            TKind::Bin(op @ (BinOp::Add | BinOp::Sub | BinOp::Mul), l, r) if e.ty == Ty::Int => {
+                let ((a, m), (b, n)) = (self.advance(l, sets)?, self.advance(r, sets)?);
+                (*op != BinOp::Mul || !a || !b).then_some((a || b, m + n))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Is it a variable, or a field in one, that no turn sets?
+fn stays(e: &TExpr, sets: &HashMap<usize, usize>) -> bool {
+    match &e.kind {
+        TKind::Var(v) => !sets.contains_key(v),
+        TKind::Field(e, _) => stays(e, sets),
+        _ => false,
+    }
+}
+
+/// The array and the index of an element that is read or written.
+fn indexes<'a>(n: Node<'a>, see: &mut dyn FnMut(&'a TExpr, &'a TExpr)) {
+    match n {
+        Node::Store(arr, idx) => see(arr, idx),
+        Node::Expr(TExpr { kind: TKind::Index(arr, idx), .. }) => see(arr, idx),
+        _ => {}
+    }
+}
+
+/// Can it leave the turn of a loop before its end?
+fn exits(b: &[TStmt]) -> bool {
+    b.iter().any(|s| match s {
+        TStmt::Return(_) | TStmt::Break | TStmt::Next => true,
+        TStmt::If { then, els, .. } => exits(then) || exits(els),
+        TStmt::Arena(b) => exits(b),
+        _ => false,
+    })
+}
+
+fn plain(op: BinOp) -> &'static str {
+    match op {
+        BinOp::Sub => "sub",
+        BinOp::Mul => "mul",
+        _ => "add",
+    }
 }
 
 fn has_loop(b: &[TStmt]) -> bool {

@@ -58,7 +58,20 @@ Finding what a turn may write is the work of the analysis that already tells Pyt
 
 ## How an index is checked
 
-An index is compared with the length of the array, and a wrong one stops the program with its line. In a short loop `for i in a...b` that uses `xs[i]`, Zeus compares `a` and `b` with the length once, before the first turn. When they fit, a copy of the loop without the checks runs, and LLVM can use vectors. When they do not, the other copy runs, and stops at the right turn. A loop that takes elements out of an array, or that holds another loop, checks each index.
+An index is compared with the length of the array, and a wrong one stops the program with its line. A short loop does it once for all its turns:
+
+```zeus
+def smooth(xs: Float[], out: Float[], width: Int, y: Int)
+  for x in 1...width - 1
+    at = y * width + x
+    out[at] = (xs[at - 1] + xs[at] + xs[at + 1]) / 3.0
+  end
+end
+```
+
+Each index here goes up by one at each turn, so it is right everywhere if it is at the first turn and at the last one. Zeus computes these two before the loop, for `at - 1`, `at` and `at + 1`. When they fit, a copy of the loop without any check runs, and LLVM can use vectors. When they do not, the other copy runs, and stops at the right turn.
+
+It works for sums, differences and products of whole numbers that move by the same step. A loop checks each index when it takes elements out of an array, holds another loop, or computes the index in another way.
 
 ## How methods are compiled
 

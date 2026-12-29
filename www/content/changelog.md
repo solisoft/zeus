@@ -21,6 +21,8 @@ Not released yet.
 **Speed**
 
 - Turning a `Float` into text takes 0.05 microseconds instead of 3.6, for a number with all its digits.
+- A loop over a grid checks its indexes once, before it starts, as a loop over `xs[i]` already did. One step of [these waves](/docs/browser), on 787,000 points, takes 0.27 ms instead of 1.1. [How an index is checked](/docs/internals#how-an-index-is-checked) tells which loops can.
+- `dot`, a sum of products of whole numbers, takes 143 ms instead of 185, because LLVM now knows the bounds of a loop.
 
 **Tools**
 

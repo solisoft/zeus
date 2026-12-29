@@ -4,10 +4,10 @@ These programs exist in C and in Zeus, in the `bench` folder. The table gives th
 
 | Program | C | Zeus | against C | Zeus with `--wrap` | against C |
 |---|---:|---:|---:|---:|---:|
-| `nbody`, floats in structs | 292 ms | 282 ms | 0.97 | 280 ms | 0.96 |
+| `nbody`, floats in structs | 292 ms | 282 ms | 0.97 | 282 ms | 0.97 |
 | `words`, text with one arena per round | 198 ms | 194 ms | 0.98 | 191 ms | 0.96 |
 | `sieve`, an array of 50 million | 271 ms | 255 ms | 0.94 | 251 ms | 0.93 |
-| `dot`, integers in a vector loop | 122 ms | 185 ms | 1.52 | 124 ms | 1.02 |
+| `dot`, integers in a vector loop | 122 ms | 143 ms | 1.17 | 125 ms | 1.02 |
 | `fib`, integers and recursion | 223 ms | 192 ms | 0.86 | 204 ms | 0.91 |
 
 ```bash
@@ -16,7 +16,7 @@ cd bench && ./run.sh 10
 
 ## What the checks cost
 
-Array bounds are always checked, and it barely shows: a simple loop checks them once before it starts, and the processor predicts the others.
+Array bounds are always checked, and it barely shows: a simple loop checks them [once before it starts](/docs/internals#how-an-index-is-checked), and the processor predicts the others.
 
 The overflow check shows in `dot`, where it stops the compiler from adding several integers at once. `fib` is nothing but calls and additions, and C with the same check takes 341 ms. Zeus gains that back by copying a small recursive function into itself, which saves most of the calls.
 
