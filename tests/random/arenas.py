@@ -6,7 +6,6 @@ print what it prints when no arena gives anything back.
 """
 
 import re
-import threading
 
 import watched
 from common import Skip, Work, same
@@ -340,24 +339,13 @@ def accepted(work, lines):
     raise Skip("there is always one more error")
 
 
-once = threading.Lock()
-compiled = []
-
-
 def one(r, work: Work):
-    with once:
-        if not compiled:
-            import atexit
-            import tempfile
-
-            folder = tempfile.TemporaryDirectory(prefix="zeus-watched-")
-            atexit.register(folder.cleanup)
-            compiled.append(watched.runtime(watched.MEMORY, folder.name))
+    compiled = watched.kept(watched.MEMORY)
     lines = Maker(r).program()
     accepted(work, lines)
     work.write("kept.zs", "\n".join(re.sub(r"^(\s*)arena$", r"\1if 1 > 0", l) for l in lines) + "\n")
     got, want = (
-        watched.run(work, watched.build(work, f"{name}.zs", watched.MEMORY, compiled[0], name)) for name in ("program", "kept")
+        watched.run(work, watched.build(work, f"{name}.zs", watched.MEMORY, compiled, name)) for name in ("program", "kept")
     )
     same("with and without arenas", got.stdout + no_name(got.stderr), want.stdout + no_name(want.stderr))
 

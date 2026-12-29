@@ -32,6 +32,7 @@ KINDS = {
     "shown": "print, inspect and == on any type, against Python",
     "small": "compact numbers and vectors, against Python",
     "indexes": "indexes near the ends, against the program that checks them all",
+    "extreme": "every function with extreme values, with a sanitizer and without optimisation",
     "generic": "structs for any type, against one written for each",
     "cores": "parallel loops, against the same on one core",
     "arenas": "memory given back, with an address sanitizer",

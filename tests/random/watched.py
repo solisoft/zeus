@@ -5,10 +5,13 @@
 The runtime puts a gap after each piece of memory when it is compiled so.
 """
 
+import atexit
+import functools
 import os
 import re
 import sys
 import tempfile
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -37,6 +40,22 @@ def runtime(kind, folder):
     return work.folder / out
 
 
+_one = threading.Lock()
+
+
+@functools.cache
+def _kept(kind):
+    folder = tempfile.TemporaryDirectory(prefix="zeus-watched-")
+    atexit.register(folder.cleanup)
+    return runtime(kind, folder.name)
+
+
+def kept(kind):
+    """The same, for the makers of random programs."""
+    with _one:
+        return _kept(kind)
+
+
 def build(work: Work, source, kind, compiled, out):
     done = work.zeus("build", source, "--emit-ir")
     if done.returncode:
@@ -54,7 +73,7 @@ def build(work: Work, source, kind, compiled, out):
 
 def run(work: Work, program):
     """What the program prints. Stops if the sanitizer finds something."""
-    done = work.run(program, limit=False, env={"ASAN_OPTIONS": "detect_leaks=0"})
+    done = work.run(program, limit=False, env={"ASAN_OPTIONS": "detect_leaks=0:allocator_may_return_null=1:max_allocation_size_mb=1000"})
     if SAYS.search(done.stderr):
         at = SAYS.search(done.stderr).start()
         raise AssertionError(done.stderr[max(0, at - 60) : at + 1500])

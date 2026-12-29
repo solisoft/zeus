@@ -159,6 +159,7 @@ Tests written by hand only find what their author thinks of. `tests/random` writ
 | `shown` | values of any type, printed and compared | Python |
 | `small` | compact numbers and vectors | Python |
 | `indexes` | indexes near the ends of arrays | the program that checks them all |
+| `extreme` | every function, with the values where a mistake would hide: the largest numbers, `nan`, places past the end | the program without optimisation, and the one with AddressSanitizer |
 | `generic` | structs for any type | a struct written for each type |
 | `cores` | parallel loops | one core, and the exact places that each turn touches |
 | `arenas` | arenas in loops, blocks and calls | the program that gives nothing back, both with AddressSanitizer |

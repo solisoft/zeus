@@ -12,6 +12,10 @@ Not released yet. Nothing new: from this version on, a program [keeps its meanin
 - A program with thousands of levels, one inside another, stopped the compiler without an answer. It can have 5,000 of them, and has an [error](/docs/errors#e0101) past that.
 - An error on a very long line shows the part of the line around it, and only the first hundred errors are written.
 
+**Tests**
+
+- A twelfth kind of [random programs](/docs/internals#random-programs) calls every function with the largest numbers, `nan`, places past the end and broken texts. It found nothing wrong.
+
 ## 0.8
 
 Not released yet. The language stops changing: this version makes sure of what is there.
