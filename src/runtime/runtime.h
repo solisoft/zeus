@@ -1,12 +1,20 @@
 // What the runtime shares with the C that Zeus writes around a library.
-#ifndef __wasm__
+#include <stddef.h>
+#include <stdint.h>
+#if defined _WIN32 && defined __x86_64__
+// See `windows.c`.
+typedef uint64_t ZJump[30];
+__attribute__((returns_twice)) int zs_set(ZJump to);
+_Noreturn void zs_jump(ZJump to);
+#define ZS_SET(jump) zs_set(jump)
+#define ZS_JUMP(jump) zs_jump(jump)
+#elif !defined __wasm__
 #include <setjmp.h>
+typedef jmp_buf ZJump;
 // They leave the signals alone, which `setjmp` does not on every system.
 #define ZS_SET(jump) _setjmp(jump)
 #define ZS_JUMP(jump) _longjmp(jump, 1)
 #endif
-#include <stddef.h>
-#include <stdint.h>
 
 #pragma GCC visibility push(hidden)
 
@@ -50,15 +58,15 @@ typedef struct { ZStr message; ZAt at; int32_t thrown; } ZFailure;
 // nothing behind.
 typedef struct ZGuard {
   ZArena *top;
+  struct ZGuard *outer;
   // Only a `try` has the rest: the function that takes the failure, and where
   // its text goes, if it is wanted.
   void (*caught)(struct ZGuard *, ZFailure);
   ZFailure *to;
   ZArena *arena;
   int32_t shown;
-  struct ZGuard *outer;
 #ifndef __wasm__
-  jmp_buf jump;
+  ZJump jump;
 #endif
 } ZGuard;
 

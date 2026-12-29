@@ -52,11 +52,12 @@ impl Cache {
 
     /// Is it there? It then stays for some time more.
     pub fn has(&self, path: &Path) -> bool {
-        // Windows wants the right to write to change the date.
-        let Ok(file) = File::options().read(true).write(cfg!(windows)).open(path) else { return false };
-        let age = file.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
-        if age.is_some_and(|a| a > DAY) {
-            let _ = file.set_modified(SystemTime::now());
+        let Ok(about) = fs::metadata(path) else { return false };
+        if about.modified().is_ok_and(|t| t.elapsed().is_ok_and(|a| a > DAY)) {
+            // Windows wants the right to write to change the date, and does not
+            // give it for a program that runs.
+            let _ =
+                File::options().read(true).write(cfg!(windows)).open(path).map(|f| f.set_modified(SystemTime::now()));
         }
         true
     }

@@ -31,12 +31,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v5
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       # One test asks gdb for lines and variables, and skips that without it.
       - if: runner.os == 'Linux'
         run: sudo apt-get update -qq && sudo apt-get install -qq -y gdb
-      - run: clang --version && python3 --version
+      - run: clang --version && (python3 --version || python --version)
       - run: cargo test --release

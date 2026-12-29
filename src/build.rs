@@ -17,11 +17,13 @@ use crate::writes;
 /// The C that is part of every program: what a system gives, and the rest.
 const NATIVE: &str = include_str!("runtime/native.c");
 const WASM: &str = include_str!("runtime/wasm.c");
-const SHARED: [(&str, &str); 5] = [
+const SHARED: [(&str, &str); 7] = [
     ("runtime.h", include_str!("runtime/runtime.h")),
     ("core.c", include_str!("runtime/core.c")),
     ("text.c", include_str!("runtime/text.c")),
     ("letters.h", include_str!("runtime/letters.h")),
+    ("posix.c", include_str!("runtime/posix.c")),
+    ("windows.c", include_str!("runtime/windows.c")),
     ("powers.h", include_str!("runtime/powers.h")),
 ];
 
@@ -102,6 +104,10 @@ const WASM_TARGET: [&str; 6] = [
 
 /// So that the linker can leave out the functions that a program does not use.
 const SECTIONS: [&str; 2] = ["-ffunction-sections", "-fdata-sections"];
+
+/// A processor reads its code 32 bytes at a time, and a short loop across two of
+/// these can take a third longer. Without this it depends on what comes before.
+const FAST: [&str; 2] = ["-O2", "-falign-loops=32"];
 
 /// The processor that `--native` compiles for, or `None` when nothing says it.
 fn processor() -> Option<String> {
@@ -234,9 +240,9 @@ pub fn compile_to(m: &Module, src: &Sources, path: &Path, out: &Path, opts: &Opt
 /// the cache if the same one was made before.
 pub fn compile(m: &Module, src: &Sources, path: &Path, out: &Path, opts: &Options) -> Result<PathBuf, String> {
     let name = module_name(path);
-    let runtime: Vec<&str> = ["-O2"].into_iter().chain(SECTIONS).collect();
+    let runtime: Vec<&str> = FAST.into_iter().chain(SECTIONS).collect();
     let mut parts = vec![("native.c".to_string(), NATIVE.to_string(), runtime)];
-    let mut own = vec![if opts.fast { "-O2" } else { "-O0" }];
+    let mut own = if opts.fast { FAST.to_vec() } else { vec!["-O0"] };
     if opts.native {
         own.push("-march=native");
     }
@@ -269,12 +275,19 @@ pub fn compile(m: &Module, src: &Sources, path: &Path, out: &Path, opts: &Option
             link.push(format!("-Wl,-install_name,@rpath/{file}"));
         }
     }
-    link.push(if cfg!(target_os = "macos") { "-Wl,-dead_strip" } else { "-Wl,--gc-sections" }.into());
+    if cfg!(target_os = "macos") {
+        link.push("-Wl,-dead_strip".into());
+    } else if cfg!(not(windows)) {
+        // Microsoft's linker does it without being asked.
+        link.push("-Wl,--gc-sections".into());
+    }
 
     // On a Mac, what a debugger needs is not in the file: it is made beside it.
-    let beside = opts.debug && cfg!(target_os = "macos");
+    // So is, on Windows, what a C program needs to be linked with a library.
+    let beside = opts.debug && cfg!(target_os = "macos") || opts.lib && cfg!(windows);
     let all: Option<Vec<&PathBuf>> = parts.iter().map(|p| p.kept.as_ref()).collect();
     let kept = all.filter(|_| !beside).and_then(|all| Some(cache.as_ref()?.path((all, &link))));
+    let kept = kept.map(|p| p.with_extension(std::env::consts::EXE_EXTENSION));
     let has = |p: &Option<PathBuf>| p.as_ref().is_some_and(|p| cache.as_ref().is_some_and(|c| c.has(p)));
     if opts.lib {
         write(&out.with_file_name(format!("{name}.h")), &header(m, &name))?;
@@ -296,7 +309,11 @@ pub fn compile(m: &Module, src: &Sources, path: &Path, out: &Path, opts: &Option
         let mut cmd = Command::new("clang");
         cmd.args(&part.args).args(["-Wno-override-module", "-c"]);
         if opts.lib {
-            cmd.args(["-DZS_LIB", "-fPIC", "-fvisibility=hidden"]);
+            cmd.arg("-DZS_LIB");
+            // All code can move on Windows, and what is not exported is hidden.
+            if cfg!(not(windows)) {
+                cmd.args(["-fPIC", "-fvisibility=hidden"]);
+            }
         }
         clang(cmd.arg(file).arg("-o").arg(made(part)))?;
         if let (Some(cache), Some(kept)) = (&cache, &part.kept) {
@@ -310,9 +327,12 @@ pub fn compile(m: &Module, src: &Sources, path: &Path, out: &Path, opts: &Option
         _ => made(p),
     });
     let mut cmd = Command::new("clang");
-    cmd.args(objects).args(&link).arg("-o").arg(out).args(["-lm", "-lpthread"]);
+    cmd.args(objects).args(&link).arg("-o").arg(out);
+    if cfg!(not(windows)) {
+        cmd.args(["-lm", "-lpthread"]);
+    }
     clang(&mut cmd)?;
-    if beside {
+    if beside && cfg!(target_os = "macos") {
         // The linker leaves the lines in the objects, which are about to go.
         let done = Command::new("dsymutil").arg(out).output().map_err(|e| format!("cannot run dsymutil: {e}"))?;
         if !done.status.success() {
@@ -401,7 +421,8 @@ fn header(m: &Module, name: &str) -> String {
 /// library has, then its functions.
 fn wrappers(m: &Module, src: &Sources, name: &str) -> Vec<String> {
     const HEAD: &str = "#include \"runtime.h\"\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n\
-        #define ZS_API __attribute__((visibility(\"default\")))\n\
+        #ifdef _WIN32\n#define ZS_API __declspec(dllexport)\n\
+        #else\n#define ZS_API __attribute__((visibility(\"default\")))\n#endif\n\
         __attribute__((unused)) static void *give(const void *from, size_t size) {\n  \
         char *to = zs_memory(size + 1);\n  \
         if (size) memcpy(to, from, size);\n  to[size] = 0;\n  return to;\n}\n";
@@ -454,10 +475,10 @@ fn wrappers(m: &Module, src: &Sources, name: &str) -> Vec<String> {
         let prototype = prototype(f, name, &names, &w);
         o.push_str(&format!("{prototype};\n"));
         files[index / FUNCTIONS].push_str(&format!(
-            "\nvoid zx_{0}(ZArena *{types}, void *);\nZS_API {prototype} {{\n  ZGuard z_g, *volatile z_outer = z_guard;\n  \
-             z_g.top = z_top;\n  z_g.caught = 0;\n  if (ZS_SET(z_g.jump)) {{\n    z_guard = z_outer;\n    return 1;\n  }}\n  \
+            "\nvoid zx_{0}(ZArena *{types}, void *);\nZS_API {prototype} {{\n  ZGuard z_g;\n  z_g.top = z_top;\n  \
+             z_g.outer = z_guard;\n  z_g.caught = 0;\n  if (ZS_SET(z_g.jump)) return 1;\n  \
              z_guard = &z_g;\n  ZArena z_a;\n  zs_arena_open(&z_a);\n{setup}  zx_{0}(&z_a{args}, {out});\n{after}  \
-             zs_arena_close(&z_a);\n  z_guard = z_outer;\n  return 0;\n}}\n",
+             zs_arena_close(&z_a);\n  z_guard = z_g.outer;\n  return 0;\n}}\n",
             f.name,
         ));
     }

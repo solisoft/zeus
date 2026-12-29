@@ -234,7 +234,7 @@ fn run_one(program: &Path, which: usize) -> Outcome {
     let _ = (std::fs::remove_file(&out), std::fs::remove_file(&err));
     let error = match ended {
         Ok(Some(status)) if status.success() => None,
-        Ok(Some(status)) if said.is_empty() => Some(match status.code() {
+        Ok(Some(status)) if said.is_empty() => Some(match status.code().filter(|c| cfg!(not(windows)) || *c >= 0) {
             Some(code) => format!("the test left with `exit({code})`"),
             None => format!("the test was stopped by the system ({status})"),
         }),
@@ -292,7 +292,7 @@ pub fn run(wanted: &Wanted, opts: &build::Options) -> Result<bool, String> {
             files_in(path, &mut found);
             // Most files have no tests, and need no reading in full.
             found.retain(|p| std::fs::read_to_string(p).is_ok_and(|t| t.contains("test(") || t.contains("it(")));
-            paths.extend(found.iter().map(|p| p.strip_prefix("./").unwrap_or(p).display().to_string()));
+            paths.extend(found.iter().map(|p| source::shown(p.strip_prefix("./").unwrap_or(p))));
         } else {
             paths.push(p.to_string());
         }
@@ -300,7 +300,8 @@ pub fn run(wanted: &Wanted, opts: &build::Options) -> Result<bool, String> {
     let dir = build::Scratch::new()?;
     let made: Vec<Mutex<Option<Result<Suite, String>>>> = paths.iter().map(|_| Mutex::new(None)).collect();
     on_threads(wanted.jobs, paths.len(), |i| {
-        let suite = compile(&paths[i], dir.0.join(i.to_string()), wanted.filter.as_deref(), opts);
+        let program = dir.0.join(i.to_string()).with_extension(std::env::consts::EXE_EXTENSION);
+        let suite = compile(&paths[i], program, wanted.filter.as_deref(), opts);
         *made[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(suite);
     });
     let mut suites = Vec::new();

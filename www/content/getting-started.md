@@ -25,6 +25,20 @@ cargo build --release
 ./target/release/zeus --version
 ```
 
+## On Windows
+
+This is new, and no Windows has run it yet: there is no file to download, so build the compiler as above. Zeus needs two things there:
+
+- `clang` from [LLVM](https://releases.llvm.org), on the `PATH`.
+- The Build Tools for Visual Studio, with C++. They bring the linker and the C library.
+
+What differs from the other systems:
+
+- `zeus build` makes `hello.exe`, and `libstats.dll` with `--lib`. A C program links with the `libstats.lib` beside it.
+- Paths can have `/` or `\`, and `File.glob` does not tell `A` from `a`.
+- In a library, the threads of a `parallel for` do not stay for the next loop, so a short one gains less.
+- `-g` keeps lines and names in the format of gdb and lldb, not in the one of Visual Studio.
+
 ## Run a program
 
 Put this in `hello.zs`. Statements at the top level run in order, so there is no `main` to write.

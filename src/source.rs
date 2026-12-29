@@ -121,7 +121,13 @@ fn tidy(p: &Path) -> String {
             c => out.push(c),
         }
     }
-    out.display().to_string()
+    shown(&out)
+}
+
+/// A path as programs and messages write it, the same on every system.
+pub fn shown(p: &Path) -> String {
+    let text = p.display().to_string();
+    if cfg!(windows) { text.replace('\\', "/") } else { text }
 }
 
 impl Sources {
@@ -229,7 +235,7 @@ impl Sources {
         let to = &self.files[to].real;
         let up = folder.ancestors().take_while(|a| !to.starts_with(a)).count();
         let shared = folder.ancestors().nth(up).unwrap_or(Path::new(""));
-        let rest = to.strip_prefix(shared).unwrap_or(to).display();
+        let rest = shown(to.strip_prefix(shared).unwrap_or(to));
         if up == 0 { format!("./{rest}") } else { format!("{}{rest}", "../".repeat(up)) }
     }
 }

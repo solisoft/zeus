@@ -8,6 +8,15 @@ for path in File.glob("[ab]*")
 end
 print(File.glob("nope*").length)
 
+# A whole character, a set, its opposite, folders, and names that hide.
+mkdir_p("names/sub/deep")
+for name in ["é.csv", "ab.csv", ".hid.csv", "sub/z.csv", "sub/deep/x.csv", "[1].csv"]
+  File.write("names/" + name, "")
+end
+for pattern in ["?.csv", "[!a]*.csv", ".*", "*", "*/*.csv", "*/", "s*/*/*", "[[]*", "names", "a*b*.csv*"]
+  print(pattern, File.glob("names/" + pattern).map { |p| p.delete_prefix("names/") })
+end
+
 # Copied to itself, a file stays.
 File.copy("b", "./b")
 print(File.size("b"))

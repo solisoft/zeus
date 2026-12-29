@@ -636,7 +636,7 @@ SUMS(sum_float32, float, 16)
 #define WIDER(NAME, T) \
   __attribute__((target("avx2"))) static double NAME##_avx2(const T *a, const T *b, int64_t n) { return NAME(a, b, n); } \
   static double NAME##_any(const T *a, const T *b, int64_t n) { \
-    return __builtin_cpu_supports("avx2") ? NAME##_avx2(a, b, n) : NAME(a, b, n); \
+    return has_avx2() ? NAME##_avx2(a, b, n) : NAME(a, b, n); \
   }
 #else
 #define WIDER(NAME, T) static double NAME##_any(const T *a, const T *b, int64_t n) { return NAME(a, b, n); }
@@ -689,7 +689,7 @@ double zs_dot_float32(const ZArray *a, const ZArray *b, ZAt at) {
   __attribute__((target("avx2"))) static T NAME##_avx2(const T *a, int64_t n) { return NAME(a, n); } \
   T zs_##NAME(const ZArray *a) { \
     const T *items = (const T *)a->data; \
-    return __builtin_cpu_supports("avx2") ? NAME##_avx2(items, a->len) : NAME(items, a->len); \
+    return has_avx2() ? NAME##_avx2(items, a->len) : NAME(items, a->len); \
   }
 #else
 #define EXTREME_ANY(NAME, T, LANES, IS) \
@@ -732,7 +732,7 @@ EXTREME_ANY(max_int, int64_t, 16, >)
     return dots_##NAME(a, b, n); \
   } \
   static int64_t dot_##NAME(const T *a, const T *b, int64_t n) { \
-    return __builtin_cpu_supports("avx2") ? dot_##NAME##_avx2(a, b, n) : dots_##NAME(a, b, n); \
+    return has_avx2() ? dot_##NAME##_avx2(a, b, n) : dots_##NAME(a, b, n); \
   }
 #else
 #define WIDER_WHOLE(NAME, T) \
@@ -774,7 +774,7 @@ __attribute__((target("avx2"))) static void halves_of_avx2(const int32_t *a, con
 __attribute__((target("avx2"))) static double add_halves_avx2(const uint16_t *a, const uint16_t *b, int64_t n) {
   return add_halves(a, b, n);
 }
-#define AVX2(CALL, ELSE) (__builtin_cpu_supports("avx2") ? CALL : ELSE)
+#define AVX2(CALL, ELSE) (has_avx2() ? CALL : ELSE)
 #else
 #define AVX2(CALL, ELSE) ELSE
 #endif

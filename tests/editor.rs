@@ -72,6 +72,8 @@ impl Editor {
 
     fn uri(&self, file: &str) -> String {
         let path = self.folder.join(file).display().to_string().replace('\\', "/").replace(' ', "%20");
+        // What Windows writes before a path that it has made whole.
+        let path = path.strip_prefix("//?/").unwrap_or(&path);
         format!("file://{}{path}", if path.starts_with('/') { "" } else { "/" })
     }
 

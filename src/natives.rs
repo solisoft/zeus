@@ -148,7 +148,7 @@ pub static FILE: &[Method] = &[
     Method(&["is_file"], 1, native("file_is_file", &[Str], Bool).reads()),
     Method(&["is_dir"], 1, native("file_is_dir", &[Str], Bool).reads()),
     Method(&["size"], 1, native("file_size", &[Str], Int).fails().reads()),
-    Method(&["glob"], 1, native("file_glob", &[Str], Array).makes().fails().reads()),
+    Method(&["glob"], 1, native("file_glob", &[Str], Array).makes().reads()),
     Method(&["delete"], 1, native("file_delete", &[Str], Nothing).fails().changes()),
     Method(&["rename"], 2, native("file_rename", &[Str, Str], Nothing).fails().changes()),
     Method(&["copy"], 2, native("file_copy", &[Str, Str], Nothing).fails().changes()),

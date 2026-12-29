@@ -23,6 +23,7 @@ mod uses;
 mod wasm;
 mod writes;
 
+use std::env::consts::{DLL_SUFFIX, EXE_EXTENSION};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -262,11 +263,13 @@ fn run() -> Result<ExitCode, String> {
         }
         "run" => {
             let dir = build::Scratch::new()?;
-            let exe = dir.0.join("program");
+            let exe = dir.0.join("program").with_extension(EXE_EXTENSION);
             let exe = build::compile(&module, &src, path, &exe, &build::Options { lib: false, ..opts })?;
             let status =
                 std::process::Command::new(&exe).args(&given).status().map_err(|e| format!("cannot run it: {e}"))?;
-            return Ok(match status.code() {
+            // The system stops a program with a number below 0 on Windows, and
+            // without one elsewhere.
+            return Ok(match status.code().filter(|c| cfg!(not(windows)) || *c >= 0) {
                 Some(c) => ExitCode::from(c as u8),
                 None => {
                     eprintln!("error: the program was stopped by the system ({status})");
@@ -279,11 +282,15 @@ fn run() -> Result<ExitCode, String> {
             let default = if wasm {
                 path.with_extension("js")
             } else if lib {
-                path.with_file_name(format!("lib{name}{}", std::env::consts::DLL_SUFFIX))
+                path.with_file_name(format!("lib{name}{}", DLL_SUFFIX))
             } else {
-                path.with_extension("")
+                path.with_extension(EXE_EXTENSION)
             };
-            let out = out.unwrap_or(default);
+            let mut out = out.unwrap_or(default);
+            // Windows only starts a file with an extension.
+            if cfg!(windows) && !wasm && !lib && out.extension().is_none() {
+                out.set_extension(EXE_EXTENSION);
+            }
             if wasm {
                 build::compile_wasm(&module, &src, &out, &opts)?;
             } else {

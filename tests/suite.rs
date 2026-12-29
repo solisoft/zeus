@@ -36,8 +36,10 @@ fn read(p: impl AsRef<Path>) -> String {
     std::fs::read_to_string(p.as_ref()).unwrap_or_else(|e| panic!("{}: {e}", p.as_ref().display()))
 }
 
+const PYTHON: &str = if cfg!(windows) { "python" } else { "python3" };
+
 fn python(args: &[&str], folder: &Path) -> Output {
-    Command::new("python3")
+    Command::new(PYTHON)
         .current_dir(folder)
         .envs([("PYTHONPATH", root("python").as_os_str()), ("PYTHONDONTWRITEBYTECODE", "1".as_ref())])
         .args(args)
@@ -45,7 +47,8 @@ fn python(args: &[&str], folder: &Path) -> Output {
         .expect("python3 starts")
 }
 fn has_python() -> bool {
-    let found = Command::new("python3").arg("--version").output().is_ok();
+    // Windows has a `python` that only says where to find one.
+    let found = Command::new(PYTHON).arg("--version").output().is_ok_and(|o| o.status.success());
     if !found {
         eprintln!("python3 is not installed: python/zeus.py is not tested");
     }
@@ -401,7 +404,7 @@ fn tells_a_debugger_where_things_are() {
             .unwrap();
         assert_eq!(text(&out.stderr), "", "{name}");
     }
-    if cfg!(target_os = "macos") || Command::new("gdb").arg("--version").output().is_err() {
+    if cfg!(not(target_os = "linux")) || Command::new("gdb").arg("--version").output().is_err() {
         eprintln!("gdb is not here: its answers are not tested");
         return;
     }
@@ -569,9 +572,15 @@ fn builds_a_library_for_c() {
     assert!(read(tmp.file("stats.json")).contains("\"symbol\": \"stats_summary\"".replace(": ", ":").as_str()));
     let dir = tmp.0.display().to_string();
     let host = tmp.file("host");
+    let link = if cfg!(windows) {
+        // It looks for the library beside the program.
+        vec![tmp.file("libstats.lib")]
+    } else {
+        vec![format!("-L{dir}"), format!("-Wl,-rpath,{dir}"), "-lstats".into(), "-lm".into()]
+    };
     let cc = Command::new("clang")
-        .args(["-Wall", "-Werror", "tests/host/host.c", "-o", &host, "-lstats", "-lm"])
-        .args([format!("-I{dir}"), format!("-L{dir}"), format!("-Wl,-rpath,{dir}")])
+        .args(["-Wall", "-Werror", "tests/host/host.c", "-o", &host, &format!("-I{dir}")])
+        .args(link)
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()
         .unwrap();
@@ -589,7 +598,8 @@ fn keeps_threads_between_calls() {
     let out = zeus(&["build", "tests/host/threads.zs", "--lib", "-o", &so]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     let cc = Command::new("clang")
-        .args(["-Wall", "-Werror", "tests/host/threads.c", "-o", &host, "-ldl", "-lpthread"])
+        .args(["-Wall", "-Werror", "tests/host/threads.c", "-o", &host])
+        .args(if cfg!(windows) { &[][..] } else { &["-ldl", "-lpthread"] })
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()
         .unwrap();
@@ -774,6 +784,7 @@ fn knows_which_arrays_a_library_writes() {
 /// Each allocation of a call fails in turn, and the library is used again after
 /// each failure: see `tests/host/oom.c`. A `clang` ahead of the real one on the
 /// PATH gives the library that allocator.
+#[cfg(unix)]
 #[test]
 fn recovers_when_memory_runs_out() {
     use std::os::unix::fs::PermissionsExt;

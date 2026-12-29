@@ -13,7 +13,7 @@ from pathlib import Path
 
 import zeus
 
-SUFFIX = ".dylib" if sys.platform == "darwin" else ".so"
+SUFFIX = {"darwin": ".dylib", "win32": ".dll"}.get(sys.platform, ".so")
 FOLDER = Path(sys.argv.pop(1))
 
 

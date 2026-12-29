@@ -576,15 +576,15 @@ static int is_word(const char *p, const char *end, const char *word) {
   while (p < end && (*p | 32) == *word) p++, word++;
   return p == end && !*word;
 }
-enum { NO_NUMBER, NUMBER, WORD };
+enum { NO_NUMBER, NUMBER, NAMED };
 static int read_float(ZStr s, int comma, double *out) {
   const char *p = s.ptr, *end = p + s.len;
   ZWritten x = {0};
   int minus = p < end && *p == '-', point = 0, any = 0;
   if (p < end && (*p == '-' || *p == '+')) p++;
   int letter = p < end && (*p | 32) >= 'a';
-  if (letter && is_word(p, end, "nan")) return *out = __builtin_nan(""), WORD;
-  if (letter && (is_word(p, end, "inf") || is_word(p, end, "infinity"))) return *out = minus ? -__builtin_inf() : __builtin_inf(), WORD;
+  if (letter && is_word(p, end, "nan")) return *out = __builtin_nan(""), NAMED;
+  if (letter && (is_word(p, end, "inf") || is_word(p, end, "infinity"))) return *out = minus ? -__builtin_inf() : __builtin_inf(), NAMED;
   for (; p < end; p++) {
     uint32_t d = (uint8_t)*p - '0';
     if (*p == '.' || (comma && *p == ',')) {

@@ -1245,4 +1245,4 @@ A program that uses only what the two languages share prints the same thing in b
 
 ## Not in the language yet
 
-Threads that live longer than a loop, GPU code. WebAssembly has [no threads](/docs/browser#what-is-different-there). There are no classes: a struct has [methods](#methods), but no parent. The compiler runs on Linux and macOS, not on Windows.
+Threads that live longer than a loop, GPU code. WebAssembly has [no threads](/docs/browser#what-is-different-there). There are no classes: a struct has [methods](#methods), but no parent. The compiler runs on Linux and macOS. [Windows](/docs/getting-started#on-windows) is not tested yet.

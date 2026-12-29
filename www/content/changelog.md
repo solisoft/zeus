@@ -12,6 +12,12 @@ Not released yet.
 - `zeus check` reports all the syntax errors of a file at once, and no longer only the first. A missing `end` is reported at the block that lacks it, and an open quote on its line, not at the end of the file.
 - Only what changed is compiled again. A program that did not change builds in 2 ms instead of 60 to 80, and one function changed in a library of 10,000 lines takes 0.37 s instead of 0.93 with 16 threads, and instead of 3.4 with 2.
 - `zeus test` does not follow links to other folders, which could go round.
+- A short loop has the same speed wherever it lands in the program. It could take a third longer after an unrelated change.
+
+**Windows**
+
+- The compiler, its programs and its libraries can be built for Windows, for x86-64 processors. No Windows has run them yet, so this is not a promise. [On Windows](/docs/getting-started#on-windows) says what it needs and what differs.
+- `File.glob` finds the same names on every system. `?` and `[…]` stand for a whole character, such as `é`, and `.*` no longer finds `.` and `..`.
 
 **Repairs**
 
