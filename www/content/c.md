@@ -68,7 +68,6 @@ A `String` result was allocated for the caller, who releases it with `stats_free
 ## Traps
 
 - An array passed in cannot grow in place. After a `push`, the function writes to a copy that the caller does not see.
-- A recursion that never ends still crashes the process.
 
 ## The manifest
 
