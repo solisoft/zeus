@@ -15,6 +15,7 @@ pub struct Options {
 const HEADER: &str = "%str = type { ptr, i64 }
 %arr = type { ptr, i64, i64, ptr }
 %arena = type { ptr, ptr, ptr, ptr, ptr }
+%hash = type { ptr, i64, i64, ptr, ptr, i64, i64, i64 }
 
 declare void @zs_arena_open(ptr) nounwind
 declare void @zs_arena_close(ptr) nounwind
@@ -42,6 +43,16 @@ declare i64 @zs_sum_int(ptr, i1 zeroext, i32, i32) nounwind
 declare double @zs_dot_float(ptr, ptr, i32, i32) nounwind
 declare double @zs_dot_float32(ptr, ptr, i32, i32) nounwind
 declare i64 @zs_dot_int(ptr, ptr, i1 zeroext, i32, i32) nounwind
+declare noalias nonnull ptr @zs_hash_new(ptr) nounwind
+declare ptr @zs_hash_find_int(ptr, i64, i64) nounwind memory(read)
+declare ptr @zs_hash_find_str(ptr, ptr, i64) nounwind memory(read)
+declare nonnull ptr @zs_hash_add_int(ptr, i64, i64) nounwind
+declare nonnull ptr @zs_hash_add_str(ptr, ptr, i64, i1 zeroext) nounwind
+declare void @zs_hash_delete(ptr, ptr) nounwind
+declare noalias nonnull ptr @zs_hash_list(ptr, ptr, i64, i64, i64) nounwind
+declare void @zs_fail_key_int(i64, i32, i32) cold noreturn nounwind
+declare void @zs_fail_key_str(ptr, i32, i32) cold noreturn nounwind
+declare void @zs_fail_walk(i32, i32) cold noreturn nounwind
 declare void @zs_fail_index(i64, i64, i32, i32) cold noreturn nounwind
 declare void @zs_fail_overflow(i32, i32) cold noreturn nounwind
 declare void @zs_fail_zero(i32, i32) cold noreturn nounwind
@@ -82,6 +93,9 @@ const TBAA: &str = "
 !16 = !{!6, !6, i64 0}
 ";
 const HDR: &str = ", !tbaa !11";
+// Fields of `%hash`, which starts like `%arr`.
+const LIVE: usize = 6;
+const ADDED: usize = 7;
 
 /// A unit has at least this many lines, which clang takes about 0.15 s for.
 const UNIT: usize = 5000;
@@ -245,7 +259,7 @@ impl<'a> Gen<'a> {
             Ty::Bool => "i1".into(),
             Ty::Byte => "i8".into(),
             Ty::Str => "%str".into(),
-            Ty::Array(_) => "ptr".into(),
+            Ty::Array(_) | Ty::Hash(..) => "ptr".into(),
             Ty::Struct(i) => format!("%S.{}", self.m.structs[*i].name),
             Ty::Void | Ty::Error => "void".into(),
         }
@@ -492,9 +506,19 @@ impl<'a> Gen<'a> {
             TStmt::Store { arr, idx, path, value } => {
                 let a = self.expr(arr);
                 let i = self.expr(idx);
-                let v = self.expr(value);
-                let Ty::Array(t) = &arr.ty else { return };
-                let p = self.elem(&a, idx, &i, t);
+                let mut v = self.expr(value);
+                let (p, t) = match &arr.ty {
+                    Ty::Array(t) => (self.elem(&a, idx, &i, t), t),
+                    Ty::Hash(_, t) if path.is_empty() => {
+                        if **t == Ty::Str && !outlives(value, arr) {
+                            let home = self.header(&a, 3);
+                            v = self.copy(&v, &home);
+                        }
+                        (self.add(&a, arr, &i, idx), t)
+                    }
+                    Ty::Hash(_, t) => (self.value_of(&a, arr, &i, idx), t),
+                    _ => return,
+                };
                 let (t, p) = self.field_ptr((**t).clone(), p, path);
                 self.store(&t, &v, &p, Self::tag(&t));
             }
@@ -577,6 +601,48 @@ impl<'a> Gen<'a> {
                 self.jump(&test);
                 self.open(&stop);
             }
+            TStmt::ForHash { key, value, hash, body } => {
+                let h = self.expr(hash);
+                let i = self.slot("i64");
+                let before = self.counter(&h, ADDED);
+                let (test, look, run, step, stop) =
+                    (self.label("walk"), self.label("look"), self.label("do"), self.label("next"), self.label("end"));
+                self.line(&format!("store i64 0, ptr {i}"));
+                self.jump(&test);
+                self.open(&test);
+                let n = self.tmp(&format!("load i64, ptr {i}"));
+                let len = self.header(&h, 1);
+                let c = self.tmp(&format!("icmp ult i64 {n}, {len}"));
+                self.branch(&c, &look, &stop);
+                self.open(&look);
+                let entries = self.header(&h, 0);
+                let entry = self.tmp(&format!("getelementptr {}, ptr {entries}, i64 {n}", self.entry(&hash.ty)));
+                let mark = self.tmp(&format!("load i64, ptr {entry}"));
+                let there = self.tmp(&format!("icmp ne i64 {mark}, 0"));
+                self.branch(&there, &run, &step);
+                self.open(&run);
+                for (field, var) in [(1, Some(key)), (2, value.as_ref())] {
+                    if let (Some(var), Ty::Hash(k, v)) = (var, &hash.ty) {
+                        let t = if field == 1 { k } else { v };
+                        let p = self.entry_field(&hash.ty, &entry, field);
+                        let x = self.load(t, &p, Self::tag(t));
+                        let slot = self.vars[*var].clone();
+                        self.store(t, &x, &slot, "");
+                    }
+                }
+                self.loop_body(body, &step, &stop);
+                self.jump(&step);
+                self.open(&step);
+                let now = self.counter(&h, ADDED);
+                let ok = self.tmp(&format!("icmp eq i64 {now}, {before}"));
+                let at = self.at(hash.span);
+                self.guard(&ok, &format!("@zs_fail_walk({at})"));
+                let n = self.tmp(&format!("load i64, ptr {i}"));
+                let n = self.tmp(&format!("add nuw nsw i64 {n}, 1"));
+                self.line(&format!("store i64 {n}, ptr {i}"));
+                self.jump(&test);
+                self.open(&stop);
+            }
             TStmt::Arena(body) => {
                 let a = self.slot("%arena");
                 self.line(&format!("call void @zs_arena_open(ptr {a})"));
@@ -639,16 +705,69 @@ impl<'a> Gen<'a> {
         self.elem_at(a, &i, t)
     }
 
+    // ---- hashes -------------------------------------------------------------
+
+    /// One pair: its hash, or 0 once it is deleted, the key and the value.
+    fn entry(&self, hash: &Ty) -> String {
+        let Ty::Hash(k, v) = hash else { return "{}".into() };
+        format!("{{ i64, {}, {} }}", self.mem(k), self.mem(v))
+    }
+    fn entry_size(&self, hash: &Ty) -> String {
+        format!("ptrtoint (ptr getelementptr ({}, ptr null, i64 1) to i64)", self.entry(hash))
+    }
+    fn entry_field(&mut self, hash: &Ty, entry: &str, field: usize) -> String {
+        self.tmp(&format!("getelementptr {}, ptr {entry}, i32 0, i32 {field}", self.entry(hash)))
+    }
+    fn counter(&mut self, h: &str, field: usize) -> String {
+        let p = self.tmp(&format!("getelementptr %hash, ptr {h}, i32 0, i32 {field}"));
+        self.tmp(&format!("load i64, ptr {p}{HDR}"))
+    }
+    /// A key as the runtime takes it, with the end of the name of its functions.
+    fn key(&mut self, hash: &Ty, key: &str) -> (&'static str, String) {
+        match hash {
+            Ty::Hash(k, _) if **k == Ty::Str => ("str", format!("ptr {}", self.spill(key))),
+            _ => ("int", format!("i64 {key}")),
+        }
+    }
+    /// The pair of a key, or null.
+    fn find(&mut self, h: &str, hash: &Ty, key: &str) -> String {
+        let ((kind, key), size) = (self.key(hash, key), self.entry_size(hash));
+        self.tmp(&format!("call ptr @zs_hash_find_{kind}(ptr {h}, {key}, i64 {size})"))
+    }
+    /// Where the value of a key goes, with the key added if it is new.
+    fn add(&mut self, h: &str, hash: &TExpr, key: &str, from: &TExpr) -> String {
+        let ((kind, key), size) = (self.key(&hash.ty, key), self.entry_size(&hash.ty));
+        let copy = if kind == "str" { format!(", i1 zeroext {}", !outlives(from, hash)) } else { String::new() };
+        let entry = self.tmp(&format!("call ptr @zs_hash_add_{kind}(ptr {h}, {key}, i64 {size}{copy})"));
+        self.entry_field(&hash.ty, &entry, 2)
+    }
+    /// The value of a key that has to be there.
+    fn value_of(&mut self, h: &str, hash: &TExpr, key: &str, from: &TExpr) -> String {
+        let entry = self.find(h, &hash.ty, key);
+        let ok = self.tmp(&format!("icmp ne ptr {entry}, null"));
+        let ((kind, key), at) = (self.key(&hash.ty, key), self.at(from.span));
+        self.guard(&ok, &format!("@zs_fail_key_{kind}({key}, {at})"));
+        self.entry_field(&hash.ty, &entry, 2)
+    }
+    /// The same text in another arena.
+    fn copy(&mut self, v: &str, arena: &str) -> String {
+        let (p, out) = (self.spill(v), self.slot("%str"));
+        self.line(&format!("call void @zs_concat(ptr {out}, ptr {arena}, ptr {p}, i64 1)"));
+        self.tmp(&format!("load %str, ptr {out}"))
+    }
+
     /// The address of a value that already has one, to read a field without
     /// loading the whole struct.
     fn addr(&mut self, e: &TExpr) -> Option<(String, bool)> {
         match &e.kind {
             TKind::Var(v) => Some((self.vars[*v].clone(), false)),
             TKind::Index(a, i) => {
-                let Ty::Array(t) = &a.ty else { return None };
                 let av = self.expr(a);
                 let iv = self.expr(i);
-                Some((self.elem(&av, i, &iv, t), true))
+                match &a.ty {
+                    Ty::Array(t) => Some((self.elem(&av, i, &iv, t), true)),
+                    _ => Some((self.value_of(&av, a, &iv, i), true)),
+                }
             }
             TKind::Field(b, i) => {
                 let (p, heap) = self.addr(b)?;
@@ -753,6 +872,17 @@ impl<'a> Gen<'a> {
                     }
                 }
                 a
+            }
+            TKind::Hash(items) => {
+                let Ty::Hash(_, t) = &e.ty else { return "null".into() };
+                let h = self.tmp(&format!("call ptr @zs_hash_new(ptr {})", self.arena()));
+                for (key, value) in items {
+                    let k = self.expr(key);
+                    let v = self.expr(value);
+                    let p = self.add(&h, e, &k, key);
+                    self.store(t, &v, &p, Self::tag(t));
+                }
+                h
             }
             TKind::ArrayFill(n, v) => {
                 let Ty::Array(t) = &e.ty else { return "null".into() };
@@ -935,9 +1065,8 @@ impl<'a> Gen<'a> {
                 let Ty::Array(t) = &args[0].ty else { return String::new() };
                 let mut val = v[1].clone();
                 if b == B::PushCopy {
-                    let (p, out, home) = (self.spill(&val), self.slot("%str"), self.header(&v[0], 3));
-                    self.line(&format!("call void @zs_concat(ptr {out}, ptr {home}, ptr {p}, i64 1)"));
-                    val = self.tmp(&format!("load %str, ptr {out}"));
+                    let home = self.header(&v[0], 3);
+                    val = self.copy(&val, &home);
                 }
                 let (len, cap) = (self.header(&v[0], 1), self.header(&v[0], 2));
                 let full = self.tmp(&format!("icmp eq i64 {len}, {cap}"));
@@ -952,6 +1081,43 @@ impl<'a> Gen<'a> {
                 self.store(t, &val, &p, Self::tag(t));
                 self.set_len(&v[0], &len, 1);
                 String::new()
+            }
+            B::HashLen => self.counter(&v[0], LIVE),
+            B::HashHas => {
+                let entry = self.find(&v[0], &args[0].ty, &v[1]);
+                self.tmp(&format!("icmp ne ptr {entry}, null"))
+            }
+            B::HashDelete => {
+                let entry = self.find(&v[0], &args[0].ty, &v[1]);
+                self.line(&format!("call void @zs_hash_delete(ptr {}, ptr {entry})", v[0]));
+                String::new()
+            }
+            B::HashGet => {
+                let (hash, t) = (&args[0].ty, &e.ty);
+                let out = self.slot(&self.mem(t));
+                self.store(t, &v[2], &out, "");
+                let entry = self.find(&v[0], hash, &v[1]);
+                let there = self.tmp(&format!("icmp ne ptr {entry}, null"));
+                let (found, end) = (self.label("found"), self.label("end"));
+                self.branch(&there, &found, &end);
+                self.open(&found);
+                let p = self.entry_field(hash, &entry, 2);
+                let x = self.load(t, &p, Self::tag(t));
+                self.store(t, &x, &out, "");
+                self.jump(&end);
+                self.open(&end);
+                self.load(t, &out, "")
+            }
+            B::HashKeys | B::HashValues => {
+                let Ty::Array(t) = &e.ty else { return "null".into() };
+                let (hash, field) = (&args[0].ty, if b == B::HashKeys { 1 } else { 2 });
+                let (entry, size) = (self.entry(hash), self.entry_size(hash));
+                let from = format!("ptrtoint (ptr getelementptr ({entry}, ptr null, i32 0, i32 {field}) to i64)");
+                self.tmp(&format!(
+                    "call ptr @zs_hash_list(ptr {arena}, ptr {}, i64 {size}, i64 {from}, i64 {})",
+                    v[0],
+                    self.size(t)
+                ))
             }
             B::Pop => {
                 let Ty::Array(t) = &args[0].ty else { return "undef".into() };
@@ -1098,6 +1264,11 @@ impl<'a> Gen<'a> {
             _ => self.line(&format!("call void @zs_print_int(i64 {v})")),
         }
     }
+}
+
+/// Does a value live at least as long as the array or hash it goes into?
+fn outlives(v: &TExpr, home: &TExpr) -> bool {
+    v.reg.hi <= home.reg.lo
 }
 
 /// Does this function end with a call to itself? LLVM then makes a loop of it,

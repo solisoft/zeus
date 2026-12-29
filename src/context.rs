@@ -8,6 +8,10 @@ use crate::ir::*;
 fn collect(m: &Module, t: &Ty, out: &mut Vec<usize>) {
     match t {
         Ty::Array(t) => collect(m, t, out),
+        Ty::Hash(k, v) => {
+            collect(m, k, out);
+            collect(m, v, out);
+        }
         Ty::Struct(i) if !out.contains(i) => {
             out.push(*i);
             for (_, t) in &m.structs[*i].fields {

@@ -132,13 +132,13 @@ end
 
 Fill an array that the caller passes in, and return its length.
 
-### E0212: an empty array without a type
+### E0212: an empty array or hash without a type
 
 ```zeus E0212
 xs = []
 ```
 
-Write `let xs: Int[] = []`.
+Write `let xs: Int[] = []`, or `let h: Hash<String, Int> = {}`.
 
 ## Flow
 
@@ -158,7 +158,7 @@ Add an `else`, or a last line with the value.
 
 ### E0206: `break`, `next` or `return` in the wrong place
 
-`break` and `next` belong in a loop, `return` in a function.
+`break` and `next` belong in a loop, `return` in a function. A `return` in the block of `each` is refused, because in Soli it leaves only the block: use `for`.
 
 ```zeus E0206
 break
@@ -217,8 +217,11 @@ error: index 5 is out of bounds (length 2)
 | `integer overflow: the result does not fit in an Int` | an operation on integers, unless built with `--wrap` |
 | `division by zero` | `/` or `%` on integers |
 | `` `pop` on an empty array `` | |
+| `the key "bob" is not in the hash` | `h[key]`; `h.get(key, other)` gives another value instead |
+| `a key was added to the hash during a loop over it` | `each` or `for` |
 | `an array cannot have a negative length` | `Array.new` with a negative size |
 | `` `dot` needs two arrays of the same length, … `` | `dot` |
+| `this hash is too large` | more than two billion keys |
 | `this array is too large` | `Array.new` with an impossible size |
 | `too many nested calls: …` | a function that calls itself without end, or too deeply for the stack |
 | `assertion failed` | `assert` |

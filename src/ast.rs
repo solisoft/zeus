@@ -6,12 +6,14 @@ use crate::diag::Span;
 pub enum TypeExpr {
     Name(String, Span),
     Array(Box<TypeExpr>, Span),
+    /// `Hash<K, V>`
+    Hash(Box<TypeExpr>, Box<TypeExpr>, Span),
 }
 
 impl TypeExpr {
     pub fn span(&self) -> Span {
         match self {
-            TypeExpr::Name(_, s) | TypeExpr::Array(_, s) => *s,
+            TypeExpr::Name(_, s) | TypeExpr::Array(_, s) | TypeExpr::Hash(_, _, s) => *s,
         }
     }
 }
@@ -104,6 +106,7 @@ pub enum ExprKind {
     },
     Index(Box<Expr>, Box<Expr>),
     Array(Vec<Expr>),
+    Hash(Vec<(Expr, Expr)>),
 }
 
 #[derive(Debug, Clone)]
@@ -114,13 +117,45 @@ pub struct Stmt {
 
 #[derive(Debug, Clone)]
 pub enum StmtKind {
-    Let { name: String, name_span: Span, ty: Option<TypeExpr>, value: Expr },
-    Assign { target: Expr, op: Option<BinOp>, value: Expr },
+    Let {
+        name: String,
+        name_span: Span,
+        ty: Option<TypeExpr>,
+        value: Expr,
+    },
+    Assign {
+        target: Expr,
+        op: Option<BinOp>,
+        value: Expr,
+    },
     Expr(Expr),
-    If { cond: Expr, then: Vec<Stmt>, els: Vec<Stmt> },
-    While { cond: Expr, body: Vec<Stmt> },
-    ForRange { var: String, from: Expr, to: Expr, inclusive: bool, body: Vec<Stmt> },
-    ForEach { var: String, iter: Expr, body: Vec<Stmt> },
+    If {
+        cond: Expr,
+        then: Vec<Stmt>,
+        els: Vec<Stmt>,
+    },
+    While {
+        cond: Expr,
+        body: Vec<Stmt>,
+    },
+    ForRange {
+        var: String,
+        from: Expr,
+        to: Expr,
+        inclusive: bool,
+        body: Vec<Stmt>,
+    },
+    ForEach {
+        var: String,
+        iter: Expr,
+        body: Vec<Stmt>,
+    },
+    /// `xs.each do |x|` and `h.each do |k, v|`
+    Each {
+        iter: Expr,
+        vars: Vec<(String, Span)>,
+        body: Vec<Stmt>,
+    },
     Arena(Vec<Stmt>),
     Return(Option<Expr>),
     Break,

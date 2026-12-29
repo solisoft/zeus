@@ -18,6 +18,17 @@ typedef struct ZArena {
 
 typedef struct { char *data; int64_t len, cap; ZArena *arena; } ZArray;
 
+// It starts like an array. The pairs are in the order they were added; the
+// index finds them, and only it moves when a pair is looked for.
+typedef struct {
+  char *entries;
+  int64_t len, cap; // the deleted pairs count, until there is no room left
+  ZArena *arena;
+  uint64_t *index;  // half of a hash and the number of a pair from 1, or 0
+  int64_t mask;     // the size of the index, minus 1
+  int64_t live, added;
+} ZHash;
+
 // A library call sets a guard, and a failure jumps back to it: everything the
 // call allocated is in arenas, so closing them leaves nothing behind.
 typedef struct { jmp_buf jump; ZArena *top; } ZGuard;

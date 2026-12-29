@@ -189,6 +189,40 @@ print(xs[0])
 
 An array is shared, not copied: two variables can name the same one, and a function that receives an array changes the caller's.
 
+## Hashes
+
+```zeus run
+let ages: Hash<String, Int> = {"ada": 36}
+ages["alan"] = 41
+ages["ada"] += 1
+ages.each do |name, age|
+  print("#{name} is #{age}")
+end
+print(ages.get("bob", 0), ages.has_key("bob"), ages.length)
+```
+
+```output
+ada is 37
+alan is 41
+0 false 2
+```
+
+A key is an `Int` or a `String`, and a value has any type. The pairs stay in the order in which their keys were added. In a literal, `"a": 1` and `"a" => 1` mean the same.
+
+| Expression | Gives |
+|---|---|
+| `h[k]` | the value of a key; stops the program when the key is missing |
+| `h[k] = v` | adds the key, or replaces its value |
+| `h.get(k, other)` | the value of a key, or `other` when it is missing |
+| `h.has_key(k)` | is the key there? |
+| `h.delete(k)` | removes the key, if it is there |
+| `h.keys`, `h.values` | a new array of the keys, or of the values |
+| `h.length`, `len(h)` | the number of keys |
+
+`h.each do |key, value|` goes over the pairs, and `for key in h` over the keys. A loop can delete keys and change values, but the program stops if it adds a key. Arrays have `xs.each do |x|` too. `break` and `next` work in these blocks; to `return` from inside, use `for`.
+
+A hash is shared like an array. It copies a text that would not live as long as itself, so a word cut out in an [arena](/docs/memory) can be a key of a hash made before it.
+
 ## Strings
 
 ```zeus run
@@ -278,6 +312,8 @@ A program that uses only what the two languages share prints the same thing in b
 - A variable keeps its type, and one made in a block ends with it.
 - The fields of a struct can be assigned.
 - `Array.new(n, value)`, `swap` and `push_copy` exist only in Zeus.
+- A key that is missing from a hash is an error, not `nil`, and `delete` gives no value.
+- A `return` inside `each do … end` is refused. In Soli it leaves only the block.
 - A `Float` divided by zero is `inf`, not an error.
 - A negative index is an error, except for a literal such as `xs[-1]`.
 - An integer that overflows stops the program.
@@ -285,4 +321,4 @@ A program that uses only what the two languages share prints the same thing in b
 
 ## Not in the language yet
 
-Threads, generics, blocks passed to functions, hashes, modules, explicit vectors, GPU code. The tools lack a formatter and debug information, and the compiler runs on Linux only.
+Threads, generics, blocks passed to your own functions, modules, explicit vectors, GPU code. The tools lack a formatter and debug information, and the compiler runs on Linux only.

@@ -40,6 +40,8 @@ An arena is a list of blocks, the first of 64 KB and each next one twice as larg
 
 An array is a header (address, length, capacity, arena) and its data. When it is the last thing allocated, it grows where it is; otherwise its data moves. A string is an address and a length, which is why `byteslice` copies nothing.
 
+A hash keeps its pairs in one block, in the order they were added, and a separate index that finds them. The hash function starts from a number drawn when the program starts, so nobody can prepare keys that all fall in the same place.
+
 ## Failures
 
 A failed check calls a function that prints the message and exits. In a library, each exported function first sets a return point with `setjmp`. A failure closes the arenas opened since, then jumps back, and the call returns 1.

@@ -103,7 +103,21 @@ impl Parser {
 
     fn ty(&mut self) -> Res<TypeExpr> {
         let (name, span) = self.ident("a type")?;
-        let mut ty = TypeExpr::Name(name, span);
+        let mut ty = if name == "Hash" && self.eat_op("<") {
+            let key = Box::new(self.ty()?);
+            self.op(",")?;
+            let value = Box::new(self.ty()?);
+            // Two that close at once were read as a shift.
+            if self.peek() == &Tok::Op(">>") {
+                self.t[self.i].tok = Tok::Op(">");
+                self.t[self.i].span.start += 1;
+            } else {
+                self.op(">")?;
+            }
+            TypeExpr::Hash(key, value, span.to(self.prev()))
+        } else {
+            TypeExpr::Name(name, span)
+        };
         while self.eat_op("[") {
             self.op("]")?;
             ty = TypeExpr::Array(Box::new(ty), span.to(self.prev()));
@@ -297,11 +311,35 @@ impl Parser {
             Tok::Op("%=") => Some(BinOp::Rem),
             Tok::Op("<<=") => Some(BinOp::Shl),
             Tok::Op(">>=") => Some(BinOp::Shr),
+            Tok::Kw("do") => return self.each(target),
             _ => return Ok(StmtKind::Expr(target)),
         };
         self.i += 1;
         self.newlines();
         Ok(StmtKind::Assign { target, op, value: self.expr()? })
+    }
+
+    /// The rest of `xs.each do |x|`.
+    fn each(&mut self, call: Expr) -> Res<StmtKind> {
+        let start = call.span;
+        let iter = match call.kind {
+            ExprKind::Method { recv, name, args, .. } if name == "each" && args.is_empty() => *recv,
+            _ => {
+                return Err(Diag::new("E0101", self.span(), "only `each` takes a block")
+                    .help("write a function, or a `for` or `while` loop"));
+            }
+        };
+        self.i += 1;
+        let mut vars = Vec::new();
+        self.op("|")?;
+        loop {
+            vars.push(self.ident("a variable name")?);
+            if !self.eat_op(",") {
+                break;
+            }
+        }
+        self.op("|")?;
+        Ok(StmtKind::Each { iter, vars, body: self.body(start)? })
     }
 
     fn expr(&mut self) -> Res<Expr> {
@@ -452,6 +490,25 @@ impl Parser {
                     }
                 }
                 return Ok(Expr { kind: ExprKind::Array(items), span: start.to(self.prev()) });
+            }
+            Tok::Op("{") => {
+                self.i += 1;
+                let mut items = Vec::new();
+                while !self.eat_op("}") {
+                    let key = self.expr()?;
+                    if let (ExprKind::Name(n), Tok::Op(":")) = (&key.kind, self.peek()) {
+                        return Err(Diag::new("E0101", key.span, "is this key a text or a variable?")
+                            .help(format!("write `\"{n}\": …` for the text, or `{n} => …` for the variable")));
+                    }
+                    if !self.eat_op("=>") && !self.eat_op(":") {
+                        return self.unexpected("`:` or `=>`");
+                    }
+                    items.push((key, self.expr()?));
+                    if self.peek() != &Tok::Op("}") {
+                        self.op(",")?;
+                    }
+                }
+                return Ok(Expr { kind: ExprKind::Hash(items), span: start.to(self.prev()) });
             }
             _ => return self.unexpected("an expression"),
         };

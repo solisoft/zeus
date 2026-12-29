@@ -12,6 +12,8 @@
 #include <unistd.h>
 #ifdef __linux__
 #include <sys/syscall.h>
+#else
+#include <sys/random.h> // getentropy
 #endif
 
 #include "runtime.h"
@@ -50,6 +52,20 @@ _Noreturn __attribute__((cold)) void zs_fail_deep(int32_t line, int32_t col) {
   zs_fail(line, col, "too many nested calls: this function calls itself too deeply, or without end");
 }
 _Noreturn __attribute__((cold)) void zs_fail_assert(int32_t line, int32_t col) { zs_fail(line, col, "assertion failed"); }
+_Noreturn __attribute__((cold)) void zs_fail_key_int(int64_t key, int32_t line, int32_t col) {
+  char m[64];
+  snprintf(m, sizeof m, "the key %lld is not in the hash", (long long)key);
+  zs_fail(line, col, m);
+}
+_Noreturn __attribute__((cold)) void zs_fail_key_str(const ZStr *key, int32_t line, int32_t col) {
+  char m[128];
+  int long_one = key->len > 60;
+  snprintf(m, sizeof m, "the key \"%.*s%s\" is not in the hash", (int)(long_one ? 60 : key->len), key->ptr, long_one ? "…" : "");
+  zs_fail(line, col, m);
+}
+_Noreturn __attribute__((cold)) void zs_fail_walk(int32_t line, int32_t col) {
+  zs_fail(line, col, "a key was added to the hash during a loop over it");
+}
 _Noreturn __attribute__((cold)) void zs_fail_user(const ZStr *s, int32_t line, int32_t col) {
   char m[400];
   snprintf(m, sizeof m, "%.*s", (int)(s->len < 399 ? s->len : 399), s->ptr);
@@ -173,6 +189,152 @@ void zs_array_grow(ZArray *x, int64_t elem) {
     x->data = p;
   }
   x->cap = cap;
+}
+
+// ---- hashes ----------------------------------------------------------------
+
+// The start of each pair, whatever its value. A mark of 0 is a deleted pair;
+// the others are hashes, made odd.
+typedef struct { uint64_t mark; int64_t key; } IntEntry;
+typedef struct { uint64_t mark; ZStr key; } StrEntry;
+
+#define K0 0xa0761d6478bd642fu
+#define K1 0xe7037ed1a0b428dbu
+
+static uint64_t mix(uint64_t a, uint64_t b) {
+  unsigned __int128 r = (unsigned __int128)a * b;
+  return (uint64_t)r ^ (uint64_t)(r >> 64);
+}
+static uint64_t read8(const char *p) { uint64_t v; memcpy(&v, p, 8); return v; }
+static uint64_t read4(const char *p) { uint32_t v; memcpy(&v, p, 4); return v; }
+
+// Different in each process, so nobody can prepare keys that all collide. The
+// first hash sets it; a thread that comes second takes the same one.
+static uint64_t kept_seed;
+static uint64_t seed(void) { return __atomic_load_n(&kept_seed, __ATOMIC_RELAXED); }
+__attribute__((noinline, cold)) static void set_seed(void) {
+  uint64_t s, none = 0;
+  if (getentropy(&s, sizeof s)) s = (uint64_t)time(NULL) ^ (uint64_t)(uintptr_t)&none;
+  __atomic_compare_exchange_n(&kept_seed, &none, s | 1, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
+}
+static uint64_t hash_int(int64_t key) { return mix((uint64_t)key ^ K0, seed() ^ K1) | 1; }
+static uint64_t hash_str(const ZStr *s) { // after wyhash
+  const char *p = s->ptr;
+  uint64_t n = (uint64_t)s->len, a = 0, b = 0, h = seed();
+  if (n <= 16) {
+    if (n >= 4) {
+      uint64_t half = (n >> 3) << 2;
+      a = read4(p) << 32 | read4(p + half);
+      b = read4(p + n - 4) << 32 | read4(p + n - 4 - half);
+    } else if (n) {
+      a = (uint64_t)(uint8_t)p[0] << 16 | (uint64_t)(uint8_t)p[n >> 1] << 8 | (uint8_t)p[n - 1];
+    }
+  } else {
+    uint64_t i = n;
+    for (; i > 16; i -= 16, p += 16) h = mix(read8(p) ^ K0, read8(p + 8) ^ h);
+    a = read8(p + i - 16);
+    b = read8(p + i - 8);
+  }
+  return mix(K1 ^ n, mix(a ^ K0, b ^ h)) | 1;
+}
+
+ZHash *zs_hash_new(ZArena *a) {
+  if (__builtin_expect(!seed(), 0)) set_seed();
+  ZHash *h = zs_alloc(a, sizeof *h);
+  *h = (ZHash){.arena = a, .mask = -1};
+  return h;
+}
+
+#define TAG(mark) ((mark) >> 32 << 32)
+#define FIND(NAME, ENTRY, SAME) \
+  static ENTRY *NAME(const ZHash *h, uint64_t mark, int64_t size, KEY key) { \
+    if (!h->cap) return NULL; \
+    for (uint64_t i = mark >> 7;; i++) { \
+      uint64_t at = h->index[i & (uint64_t)h->mask]; \
+      if (!at) return NULL; \
+      if ((at ^ mark) >> 32) continue; \
+      ENTRY *e = (void *)(h->entries + ((at & 0xffffffff) - 1) * (uint64_t)size); \
+      if (e->mark == mark && (SAME)) return e; \
+    } \
+  }
+#define KEY int64_t
+FIND(find_int, IntEntry, e->key == key)
+#undef KEY
+#define KEY const ZStr *
+FIND(find_str, StrEntry, e->key.len == key->len && !memcmp(e->key.ptr, key->ptr, (size_t)key->len))
+#undef KEY
+
+void *zs_hash_find_int(const ZHash *h, int64_t key, int64_t size) { return find_int(h, hash_int(key), size, key); }
+void *zs_hash_find_str(const ZHash *h, const ZStr *key, int64_t size) { return find_str(h, hash_str(key), size, key); }
+
+static void index_pair(ZHash *h, uint64_t mark, int64_t n) {
+  uint64_t i = mark >> 7;
+  while (h->index[i & (uint64_t)h->mask]) i++;
+  h->index[i & (uint64_t)h->mask] = TAG(mark) | (uint64_t)(n + 1);
+}
+
+// Makes room for one more pair: a table twice as large, or the same one
+// without its deleted pairs when they are many.
+__attribute__((noinline, cold)) static void hash_grow(ZHash *h, int64_t size) {
+  char *from = h->entries;
+  if (h->live > h->cap / 4 * 3 || !h->cap) {
+    int64_t slots = h->cap ? (h->mask + 1) * 2 : 16;
+    if (slots > (int64_t)1 << 32) zs_fail(0, 0, "this hash is too large");
+    h->index = zs_alloc(h->arena, slots * 8);
+    h->entries = zs_alloc(h->arena, slots / 8 * 5 * size);
+    h->mask = slots - 1;
+    h->cap = slots / 8 * 5;
+  }
+  memset(h->index, 0, (size_t)(h->mask + 1) * 8);
+  int64_t n = 0;
+  for (int64_t i = 0; i < h->len; i++) {
+    char *e = from + i * size;
+    uint64_t mark = ((IntEntry *)e)->mark;
+    if (!mark) continue;
+    if (h->entries + n * size != e) memcpy(h->entries + n * size, e, (size_t)size);
+    index_pair(h, mark, n++);
+  }
+  h->len = n;
+}
+static void *hash_add(ZHash *h, uint64_t mark, int64_t size) {
+  if (h->len == h->cap) hash_grow(h, size);
+  index_pair(h, mark, h->len);
+  IntEntry *e = (void *)(h->entries + h->len * size);
+  e->mark = mark;
+  h->len++, h->live++, h->added++;
+  return e;
+}
+void *zs_hash_add_int(ZHash *h, int64_t key, int64_t size) {
+  uint64_t mark = hash_int(key);
+  IntEntry *e = find_int(h, mark, size, key);
+  if (!e) e = hash_add(h, mark, size), e->key = key;
+  return e;
+}
+// The key is copied to where the hash lives when it may not last as long.
+void *zs_hash_add_str(ZHash *h, const ZStr *key, int64_t size, uint8_t copy) {
+  uint64_t mark = hash_str(key);
+  StrEntry *e = find_str(h, mark, size, key);
+  if (e) return e;
+  ZStr kept = *key;
+  if (copy) kept.ptr = memcpy(zs_alloc(h->arena, key->len), key->ptr, (size_t)key->len);
+  e = hash_add(h, mark, size);
+  e->key = kept;
+  return e;
+}
+void zs_hash_delete(ZHash *h, IntEntry *e) {
+  if (!e) return;
+  e->mark = 0;
+  h->live--;
+}
+// The keys or the values, which are at `from` in each pair.
+ZArray *zs_hash_list(ZArena *a, const ZHash *h, int64_t size, int64_t from, int64_t bytes) {
+  ZArray *x = zs_array_new(a, h->live, bytes, 0, 0);
+  char *to = x->data;
+  for (int64_t i = 0; i < h->len; i++) {
+    char *e = h->entries + i * size;
+    if (((IntEntry *)e)->mark) memcpy(to, e + from, (size_t)bytes), to += bytes;
+  }
+  return x;
 }
 
 // ---- strings ---------------------------------------------------------------

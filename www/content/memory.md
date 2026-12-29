@@ -33,7 +33,7 @@ The program uses the memory of one round, not of a thousand. Without the `arena`
 
 On this site, code inside an `arena` is shaded, one shade darker for each level.
 
-What allocates: arrays, `push` when an array grows, strings built with `+` or `#{}`, and `bytes`. Numbers, structs and `byteslice` do not.
+What allocates: arrays and hashes, `push` and a new key when they grow, strings built with `+` or `#{}`, and `bytes`. Numbers, structs and `byteslice` do not.
 
 ## What the compiler refuses
 
@@ -105,6 +105,7 @@ error[E0302]: `names` belongs to the caller, and may live longer than this value
 The check works on bounds, not on what the program really does, so it also refuses some correct programs. These are the usual answers:
 
 - Copy a string with `push_copy`. It is made in the arena of the array.
+- Put a string in a hash, as a key or as a value: `h[k] = text` copies it when it would not live as long as the hash.
 - Exchange two elements with `swap(xs, i, j)`: both already live in the array.
 - Build the value before the `arena` block, and keep only the scratch work inside.
 - Return numbers and structs of numbers. They hold no memory, so they leave an arena freely.

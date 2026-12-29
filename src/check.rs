@@ -8,7 +8,7 @@ use crate::diag::{Diag, Span};
 use crate::ir::*;
 
 const BUILTINS: &[&str] = &["print", "len", "swap", "clock", "assert", "panic"];
-const TYPES: &[&str] = &["Int", "Float", "Float32", "Bool", "Byte", "String", "Array"];
+const TYPES: &[&str] = &["Int", "Float", "Float32", "Bool", "Byte", "String", "Array", "Hash"];
 
 pub fn check(src: &str, prog: &Program) -> Result<Module, Vec<Diag>> {
     let mut c = Checker {
@@ -124,7 +124,7 @@ impl Checker<'_> {
     /// Does a value of this type point at memory?
     fn refs(&self, t: &Ty) -> bool {
         match t {
-            Ty::Str | Ty::Array(_) => true,
+            Ty::Str | Ty::Array(_) | Ty::Hash(..) => true,
             Ty::Struct(i) => self.structs[*i].fields.iter().any(|(_, t)| self.refs(t)),
             _ => false,
         }
@@ -133,6 +133,7 @@ impl Checker<'_> {
     fn holds_refs(&self, t: &Ty) -> bool {
         match t {
             Ty::Array(t) => self.refs(t),
+            Ty::Hash(k, v) => self.refs(k) || self.refs(v),
             Ty::Struct(i) => self.structs[*i].fields.iter().any(|(_, t)| self.holds_refs(t)),
             _ => false,
         }
@@ -265,6 +266,11 @@ impl Checker<'_> {
     fn ty(&mut self, t: &TypeExpr) -> Ty {
         match t {
             TypeExpr::Array(t, _) => Ty::Array(Box::new(self.ty(t))),
+            TypeExpr::Hash(k, v, _) => {
+                let key = self.ty(k);
+                self.key_type(&key, k.span());
+                Ty::Hash(Box::new(key), Box::new(self.ty(v)))
+            }
             TypeExpr::Name(n, span) => match n.as_str() {
                 "Int" => Ty::Int,
                 "Float" => Ty::Float,
@@ -272,6 +278,11 @@ impl Checker<'_> {
                 "Bool" => Ty::Bool,
                 "Byte" => Ty::Byte,
                 "String" => Ty::Str,
+                "Hash" => {
+                    let msg = "a hash says the types of its keys and of its values";
+                    self.err(Diag::new("E0201", *span, msg).help("write it as `Hash<String, Int>`"));
+                    Ty::Error
+                }
                 _ => {
                     if let Some(i) = self.structs.iter().position(|s| s.name == *n) {
                         return Ty::Struct(i);
@@ -283,6 +294,13 @@ impl Checker<'_> {
                     Ty::Error
                 }
             },
+        }
+    }
+
+    fn key_type(&mut self, t: &Ty, span: Span) {
+        if !matches!(t, Ty::Int | Ty::Str | Ty::Error) {
+            let msg = format!("{} cannot be a key", self.name(t));
+            self.err(Diag::new("E0202", span, msg).help("a key is an Int or a String"));
         }
     }
 
@@ -448,21 +466,42 @@ impl Checker<'_> {
                 out.push(TStmt::ForRange { var, from, to, inclusive: *inclusive, body });
             }
             StmtKind::ForEach { var, iter, body } => {
-                let arr = self.expr(iter, None);
-                let elem = match &arr.ty {
-                    Ty::Array(t) => (**t).clone(),
-                    Ty::Error => Ty::Error,
+                let over = self.expr(iter, None);
+                if !matches!(over.ty, Ty::Array(_) | Ty::Hash(..) | Ty::Error) {
+                    let msg =
+                        format!("`for` goes over a range, an array or a hash, and this is {}", self.name(&over.ty));
+                    self.err(Diag::new("E0202", iter.span, msg).help("a range is written `0...n`"));
+                }
+                let stmt = self.each(over, &[var.as_str()], body);
+                out.push(stmt);
+            }
+            StmtKind::Each { iter, vars, body } => {
+                let over = self.expr(iter, None);
+                let want = match &over.ty {
+                    Ty::Array(_) => Some(("an array", 1)),
+                    Ty::Hash(..) => Some(("a hash", 2)),
+                    Ty::Error => None,
                     t => {
-                        let msg = format!("`for` goes over a range or an array, and this is {}", self.name(t));
-                        self.err(Diag::new("E0202", iter.span, msg).help("a range is written `0...n`"));
-                        Ty::Error
+                        let msg = format!("{} has no method `each`", self.name(t));
+                        self.err(Diag::new("E0204", iter.span, msg).help("arrays and hashes have it"));
+                        None
                     }
                 };
-                self.scopes.push(HashMap::new());
-                let var = self.bind(var, elem, arr.reg, false);
-                let body = self.body(body);
-                self.scopes.pop();
-                out.push(TStmt::ForEach { var, arr, body });
+                if let Some((what, n)) = want
+                    && vars.len() != n
+                {
+                    let shape = if n == 1 { "`|x|`" } else { "`|key, value|`" };
+                    let msg =
+                        format!("the block of `each` takes {n} variable{} for {what}", if n == 1 { "" } else { "s" });
+                    self.err(Diag::new("E0203", vars[0].1, msg).help(format!("write it as {shape}")));
+                }
+                if let Some(span) = body.iter().find_map(find_return) {
+                    let msg = "`return` in a block leaves only the block in Soli, so Zeus refuses it";
+                    self.err(Diag::new("E0206", span, msg).help("use a `for` loop to leave the function from inside"));
+                }
+                let names: Vec<&str> = vars.iter().map(|(n, _)| n.as_str()).collect();
+                let stmt = self.each(over, &names, body);
+                out.push(stmt);
             }
             StmtKind::Arena(body) => {
                 self.level += 1;
@@ -512,6 +551,27 @@ impl Checker<'_> {
                 }
                 out.push(if stop { TStmt::Break } else { TStmt::Next });
             }
+        }
+    }
+
+    /// A loop over an array, or over the keys of a hash and maybe their values.
+    fn each(&mut self, over: TExpr, vars: &[&str], body: &[Stmt]) -> TStmt {
+        self.scopes.push(HashMap::new());
+        let (first, second) = match &over.ty {
+            Ty::Array(t) => ((**t).clone(), Ty::Error),
+            Ty::Hash(k, v) => ((**k).clone(), (**v).clone()),
+            _ => (Ty::Error, Ty::Error),
+        };
+        let mut types = [first, second].into_iter();
+        let mut bound = Vec::new();
+        for name in vars {
+            bound.push(self.bind(name, types.next().unwrap_or(Ty::Error), over.reg, false));
+        }
+        let body = self.body(body);
+        self.scopes.pop();
+        match &over.ty {
+            Ty::Hash(..) => TStmt::ForHash { key: bound[0], value: bound.get(1).copied(), hash: over, body },
+            _ => TStmt::ForEach { var: bound[0], arr: over, body },
         }
     }
 
@@ -583,7 +643,12 @@ impl Checker<'_> {
                 out.push(TStmt::Set { var, path, value });
             }
             Place::Elem(arr, idx, path, _) => {
-                self.fits_array(&arr, &value, None);
+                let added = matches!(arr.ty, Ty::Hash(..)) && path.is_empty();
+                self.effects.allocates |= added;
+                // A hash copies a text that would not live as long as it does.
+                if !(added && value.ty == Ty::Str) {
+                    self.fits_array(&arr, &value, None);
+                }
                 out.push(TStmt::Store { arr, idx, path, value });
             }
             Place::Bad => {}
@@ -612,9 +677,9 @@ impl Checker<'_> {
             }
             ExprKind::Index(a, i) => {
                 let arr = self.expr(a, None);
-                let idx = self.typed(i, &Ty::Int);
+                let idx = self.index(&arr, i);
                 match arr.ty.clone() {
-                    Ty::Array(t) => Place::Elem(arr, idx, Vec::new(), *t),
+                    Ty::Array(t) | Ty::Hash(_, t) => Place::Elem(arr, idx, Vec::new(), *t),
                     Ty::Error => Place::Bad,
                     t => {
                         let msg = format!("{} cannot be changed by index", self.name(&t));
@@ -649,11 +714,20 @@ impl Checker<'_> {
         }
     }
 
+    /// What goes between the brackets: a key for a hash.
+    fn index(&mut self, over: &TExpr, i: &Expr) -> TExpr {
+        match &over.ty {
+            Ty::Hash(k, _) => self.typed(i, k),
+            Ty::Error => self.value(i, None),
+            _ => self.typed(i, &Ty::Int),
+        }
+    }
+
     fn read_place(&self, p: &Place, span: Span) -> TExpr {
         let (mut e, path) = match p {
             Place::Var(v, path, _) => (self.read(*v, span), path),
             Place::Elem(a, i, path, _) => {
-                let Ty::Array(t) = &a.ty else { return self.bad(span) };
+                let (Ty::Array(t) | Ty::Hash(_, t)) = &a.ty else { return self.bad(span) };
                 (self.mk(TKind::Index(Box::new(a.clone()), Box::new(i.clone())), (**t).clone(), a.reg, span), path)
             }
             Place::Bad => return self.bad(span),
@@ -699,7 +773,7 @@ impl Checker<'_> {
             return;
         }
         let what = self.text(arr.span);
-        let what = if what.len() < 40 && !what.contains('\n') { format!("`{what}`") } else { "the array".into() };
+        let what = if what.len() < 40 && !what.contains('\n') { format!("`{what}`") } else { "it".into() };
         let msg = if arr.reg.lo == 0 {
             format!("{what} belongs to the caller, and may live longer than this value")
         } else {
@@ -710,6 +784,7 @@ impl Checker<'_> {
             Some(span) if v.ty == Ty::Str => {
                 d.help("`push_copy` copies the string to where the array lives").fix(span, "push_copy", true)
             }
+            _ if matches!(arr.ty, Ty::Hash(..)) => d.help("create both in the same `arena`"),
             _ => d.help("create both in the same `arena`; to exchange two elements, use `swap(xs, i, j)`"),
         };
         self.err(d);
@@ -890,9 +965,9 @@ impl Checker<'_> {
             }
             ExprKind::Index(a, i) => {
                 let arr = self.value(a, None);
-                let idx = self.typed(i, &Ty::Int);
+                let idx = self.index(&arr, i);
                 match arr.ty.clone() {
-                    Ty::Array(t) => {
+                    Ty::Array(t) | Ty::Hash(_, t) => {
                         let reg = arr.reg;
                         self.mk(TKind::Index(Box::new(arr), Box::new(idx)), *t, reg, span)
                     }
@@ -908,6 +983,7 @@ impl Checker<'_> {
                 }
             }
             ExprKind::Array(items) => self.array(items, want, span),
+            ExprKind::Hash(items) => self.hash(items, want, span),
             ExprKind::Call { name, name_span, args } => self.call(name, *name_span, args, span),
             ExprKind::Method { recv, name, name_span, args } => self.method(recv, name, *name_span, args, want, span),
         }
@@ -915,32 +991,76 @@ impl Checker<'_> {
 
     fn array(&mut self, items: &[Expr], want: Option<&Ty>, span: Span) -> TExpr {
         self.effects.allocates = true;
+        let unknown = want == Some(&Ty::Error);
         let want = match want {
             Some(Ty::Array(t)) => Some((**t).clone()),
             _ => None,
         };
-        let mut out: Vec<TExpr> = items.iter().map(|e| self.value(e, want.as_ref())).collect();
-        let elem = match (&want, out.first()) {
-            (Some(t), _) => t.clone(),
-            (None, Some(first)) => {
-                let numbers = out.iter().all(|e| matches!(e.ty, Ty::Int | Ty::Float | Ty::Float32 | Ty::Byte));
-                // A literal takes the type of its neighbours.
-                let written = |t: &Ty| out.iter().any(|e| e.ty == *t && !literal_float(e));
-                let widest = [Ty::Float, Ty::Float32].into_iter().find(written);
-                let widest = widest.or_else(|| out.iter().any(literal_float).then_some(Ty::Float));
-                widest.filter(|_| numbers).unwrap_or(first.ty.clone())
-            }
-            (None, None) => {
-                self.err(
-                    Diag::new("E0212", span, "an empty array needs a type")
-                        .help("write it as `let xs: Int[] = []`, with the type it will hold"),
-                );
+        let out: Vec<TExpr> = items.iter().map(|e| self.value(e, want.as_ref())).collect();
+        let Some((elem, out)) = self.alike(want, out) else {
+            // A type that is ununknown was reported already.
+            if unknown {
                 return self.bad(span);
             }
+            self.err(
+                Diag::new("E0212", span, "an empty array needs a type")
+                    .help("write it as `let xs: Int[] = []`, with the type it will hold"),
+            );
+            return self.bad(span);
         };
-        out = out.into_iter().map(|e| self.coerce(e, &elem)).collect();
         let reg = out.iter().fold(self.fresh(), |r, e| r.join(e.reg));
         self.mk(TKind::Array(out), Ty::Array(Box::new(elem)), reg, span)
+    }
+
+    fn hash(&mut self, items: &[(Expr, Expr)], want: Option<&Ty>, span: Span) -> TExpr {
+        self.effects.allocates = true;
+        let unknown = want == Some(&Ty::Error);
+        let (want_key, want_value) = match want {
+            Some(Ty::Hash(k, v)) => (Some((**k).clone()), Some((**v).clone())),
+            _ => (None, None),
+        };
+        let (mut keys, mut values) = (Vec::new(), Vec::new());
+        for (k, v) in items {
+            keys.push(self.value(k, want_key.as_ref()));
+            values.push(self.value(v, want_value.as_ref()));
+        }
+        let (Some((key, keys)), Some((value, values))) = (self.alike(want_key, keys), self.alike(want_value, values))
+        else {
+            // A type that is ununknown was reported already.
+            if unknown {
+                return self.bad(span);
+            }
+            self.err(
+                Diag::new("E0212", span, "an empty hash needs a type")
+                    .help("write it as `let h: Hash<String, Int> = {}`, with the types it will hold"),
+            );
+            return self.bad(span);
+        };
+        if want.is_none() {
+            self.key_type(&key, items[0].0.span);
+        }
+        let reg = keys.iter().chain(&values).fold(self.fresh(), |r, e| r.join(e.reg));
+        let pairs = keys.into_iter().zip(values).collect();
+        self.mk(TKind::Hash(pairs), Ty::Hash(Box::new(key), Box::new(value)), reg, span)
+    }
+
+    /// The type shared by the items of an array: the one that is expected, or
+    /// the one of the first item. `None` when nothing says it.
+    fn alike(&mut self, want: Option<Ty>, items: Vec<TExpr>) -> Option<(Ty, Vec<TExpr>)> {
+        let elem = match want {
+            Some(t) => t,
+            None => {
+                let first = items.first()?.ty.clone();
+                let numbers = items.iter().all(|e| matches!(e.ty, Ty::Int | Ty::Float | Ty::Float32 | Ty::Byte));
+                // A literal takes the type of its neighbours.
+                let written = |t: &Ty| items.iter().any(|e| e.ty == *t && !literal_float(e));
+                let widest = [Ty::Float, Ty::Float32].into_iter().find(written);
+                let widest = widest.or_else(|| items.iter().any(literal_float).then_some(Ty::Float));
+                widest.filter(|_| numbers).unwrap_or(first)
+            }
+        };
+        let items = items.into_iter().map(|e| self.coerce(e, &elem)).collect();
+        Some((elem, items))
     }
 
     fn text_of(&mut self, e: TExpr) -> TExpr {
@@ -1108,6 +1228,7 @@ impl Checker<'_> {
     fn length(&mut self, recv: TExpr, span: Span) -> TExpr {
         let b = match recv.ty {
             Ty::Array(_) => Builtin::ArrayLen,
+            Ty::Hash(..) => Builtin::HashLen,
             Ty::Str => Builtin::StrLen,
             Ty::Error => return recv,
             _ => {
@@ -1157,18 +1278,15 @@ impl Checker<'_> {
         if let Some(Arg { name: Some((_, s)), .. }) = args.iter().find(|a| a.name.is_some()) {
             self.err(Diag::new("E0101", *s, "only `Struct.new` and `with` take named arguments"));
         }
-        let want = if name.starts_with("push") {
-            match &r.ty {
-                Ty::Array(t) => Some((**t).clone()),
-                _ => None,
-            }
-        } else {
-            None
+        // What an empty array or hash given as an argument is for.
+        let want = |i: usize| match (&r.ty, name, i) {
+            (Ty::Array(t), "push", 0) | (Ty::Hash(_, t), "get", 1) => Some((**t).clone()),
+            _ => None,
         };
-        let mut a: Vec<TExpr> = args.iter().map(|x| self.value(&x.value, want.as_ref())).collect();
+        let mut a: Vec<TExpr> = args.iter().enumerate().map(|(i, x)| self.value(&x.value, want(i).as_ref())).collect();
         use Builtin as B;
         let (b, params, ret): (B, Vec<Ty>, Ty) = match (&r.ty, name) {
-            (Ty::Array(_) | Ty::Str, "length") => {
+            (Ty::Array(_) | Ty::Hash(..) | Ty::Str, "length") => {
                 self.count("`length`", 0, a.len(), span);
                 return self.length(r, span);
             }
@@ -1180,6 +1298,11 @@ impl Checker<'_> {
             (Ty::Str, "byte") => (B::StrByte, vec![Ty::Int], Ty::Int),
             (Ty::Str, "byteslice") => (B::StrByteSlice, vec![Ty::Int, Ty::Int], Ty::Str),
             (Ty::Str, "bytes") => (B::StrBytes, vec![], Ty::Array(Box::new(Ty::Byte))),
+            (Ty::Hash(k, v), "get") => (B::HashGet, vec![(**k).clone(), (**v).clone()], (**v).clone()),
+            (Ty::Hash(k, _), "has_key") => (B::HashHas, vec![(**k).clone()], Ty::Bool),
+            (Ty::Hash(k, _), "delete") => (B::HashDelete, vec![(**k).clone()], Ty::Void),
+            (Ty::Hash(k, _), "keys") => (B::HashKeys, vec![], Ty::Array(k.clone())),
+            (Ty::Hash(_, v), "values") => (B::HashValues, vec![], Ty::Array(v.clone())),
             (Ty::Array(t), "sum") if matches!(**t, Ty::Int | Ty::Byte | Ty::Float | Ty::Float32) => {
                 (B::Sum, vec![], if matches!(**t, Ty::Int | Ty::Byte) { Ty::Int } else { Ty::Float })
             }
@@ -1219,6 +1342,7 @@ impl Checker<'_> {
                         &["length", "push", "pop", "sum", "dot"]
                     }
                     Ty::Array(_) => &["length", "push", "pop"],
+                    Ty::Hash(..) => &["length", "get", "has_key", "delete", "keys", "values"],
                     Ty::Str => &["length", "bytesize", "byte", "byteslice", "bytes"],
                     Ty::Float => &["to_i", "to_s", "to_f32", "floor", "ceil", "round", "abs", "sqrt"],
                     Ty::Float32 => &["to_f", "to_i", "to_s", "floor", "ceil", "round", "abs", "sqrt"],
@@ -1243,8 +1367,14 @@ impl Checker<'_> {
         if b == B::Push {
             self.fits_array(&r, &a[0], Some(name_span));
         }
-        self.effects.allocates |= matches!(b, B::Push | B::PushCopy | B::BytesToStr | B::StrBytes);
-        let reg = if matches!(b, B::Pop | B::StrByteSlice) { r.reg } else { self.fresh() };
+        self.effects.allocates |=
+            matches!(b, B::Push | B::PushCopy | B::BytesToStr | B::StrBytes | B::HashKeys | B::HashValues);
+        let reg = match b {
+            B::Pop | B::StrByteSlice => r.reg,
+            B::HashGet => r.reg.join(a[1].reg),
+            B::HashKeys | B::HashValues => r.reg.join(self.fresh()),
+            _ => self.fresh(),
+        };
         a.insert(0, r);
         self.mk(TKind::Builtin(b, a), ret, reg, span)
     }
@@ -1257,6 +1387,11 @@ impl Checker<'_> {
         hint: Option<&Ty>,
         span: Span,
     ) -> TExpr {
+        if ty == "Hash" {
+            let help = "write `let h: Hash<String, Int> = {}`";
+            self.err(Diag::new("E0204", method_span, "a hash is made with braces").help(help));
+            return self.bad(span);
+        }
         let known = ty == "Array" || self.structs.iter().any(|s| s.name == ty);
         if !known {
             let names: Vec<String> = self.structs.iter().map(|s| s.name.clone()).chain(["Array".to_string()]).collect();
@@ -1350,6 +1485,20 @@ fn return_last(stmts: &mut [Stmt]) {
         }
         StmtKind::Arena(b) => return_last(b),
         _ => {}
+    }
+}
+
+/// The first `return` of a statement, in the blocks inside it too.
+fn find_return(s: &Stmt) -> Option<Span> {
+    let first = |b: &[Stmt]| b.iter().find_map(find_return);
+    match &s.kind {
+        StmtKind::Return(_) => Some(s.span),
+        StmtKind::If { then, els, .. } => first(then).or_else(|| first(els)),
+        StmtKind::While { body, .. }
+        | StmtKind::ForRange { body, .. }
+        | StmtKind::ForEach { body, .. }
+        | StmtKind::Arena(body) => first(body),
+        _ => None,
     }
 }
 

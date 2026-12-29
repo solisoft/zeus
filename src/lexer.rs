@@ -30,13 +30,13 @@ pub struct Token {
 
 const KEYWORDS: &[&str] = &[
     "def", "end", "return", "if", "elsif", "else", "unless", "while", "for", "in", "break", "next", "let", "const",
-    "struct", "arena", "export", "extern", "true", "false", "and", "or", "not",
+    "struct", "arena", "export", "extern", "true", "false", "and", "or", "not", "do",
 ];
 
 // Longest first, so that `...` is not read as `..` and `.`.
 const OPS: &[&str] = &[
-    "...", "<<=", ">>=", "->", "..", "==", "!=", "<=", ">=", "&&", "||", "+=", "-=", "*=", "/=", "%=", "<<", ">>", "+",
-    "-", "*", "/", "%", "<", ">", "=", "!", "&", "|", "^", "(", ")", "[", "]", ",", ":", ".",
+    "...", "<<=", ">>=", "->", "=>", "..", "==", "!=", "<=", ">=", "&&", "||", "+=", "-=", "*=", "/=", "%=", "<<",
+    ">>", "+", "-", "*", "/", "%", "<", ">", "=", "!", "&", "|", "^", "(", ")", "[", "]", "{", "}", ",", ":", ".",
 ];
 
 pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
@@ -99,8 +99,8 @@ impl Lexer<'_> {
                         return Err(Diag::new("E0101", span, format!("unexpected character `{c}`")));
                     };
                     match *op {
-                        "(" | "[" => self.depth += 1,
-                        ")" | "]" => self.depth = self.depth.saturating_sub(1),
+                        "(" | "[" | "{" => self.depth += 1,
+                        ")" | "]" | "}" => self.depth = self.depth.saturating_sub(1),
                         _ => {}
                     }
                     self.i += op.len();

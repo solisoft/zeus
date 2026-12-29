@@ -15,6 +15,8 @@ pub enum Ty {
     Str,
     Void,
     Array(Box<Ty>),
+    /// Keys are `Int` or `Str`.
+    Hash(Box<Ty>, Box<Ty>),
     Struct(usize),
     /// Already reported: agrees with everything, so that one mistake is one error.
     Error,
@@ -78,6 +80,12 @@ pub enum Builtin {
     ToFloat,
     Sum,
     Dot,
+    HashLen,
+    HashGet,
+    HashHas,
+    HashDelete,
+    HashKeys,
+    HashValues,
     ByteToInt,
     IntToByte,
 }
@@ -97,10 +105,12 @@ pub enum TKind {
     Neg(Box<TExpr>),
     Call(usize, Vec<TExpr>),
     Builtin(Builtin, Vec<TExpr>),
+    /// An element of an array, or the value of a key.
     Index(Box<TExpr>, Box<TExpr>),
     Field(Box<TExpr>, usize),
     Array(Vec<TExpr>),
     ArrayFill(Box<TExpr>, Box<TExpr>),
+    Hash(Vec<(TExpr, TExpr)>),
     /// Fields in the order they were written, which is the order they run in.
     Struct(Vec<(usize, TExpr)>),
     With(Box<TExpr>, Vec<(usize, TExpr)>),
@@ -115,7 +125,7 @@ pub enum TStmt {
         path: Vec<usize>,
         value: TExpr,
     },
-    /// Writes an element of an array, or a field inside one.
+    /// Writes an element of an array or the value of a key, or a field inside one.
     Store {
         arr: TExpr,
         idx: TExpr,
@@ -142,6 +152,12 @@ pub enum TStmt {
     ForEach {
         var: usize,
         arr: TExpr,
+        body: Vec<TStmt>,
+    },
+    ForHash {
+        key: usize,
+        value: Option<usize>,
+        hash: TExpr,
         body: Vec<TStmt>,
     },
     Arena(Vec<TStmt>),
@@ -221,6 +237,7 @@ pub fn ty_name(structs: &[Struct], t: &Ty) -> String {
         Ty::Str => "String".into(),
         Ty::Void => "nothing".into(),
         Ty::Array(t) => format!("{}[]", ty_name(structs, t)),
+        Ty::Hash(k, v) => format!("Hash<{}, {}>", ty_name(structs, k), ty_name(structs, v)),
         Ty::Struct(i) => structs[*i].name.clone(),
         Ty::Error => "?".into(),
     }

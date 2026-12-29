@@ -52,7 +52,7 @@ fn function(m: &Module, f: &Func, known: &[Vec<bool>]) -> Vec<bool> {
 impl Walk<'_> {
     fn arrays(&self, t: &Ty) -> bool {
         match t {
-            Ty::Array(_) => true,
+            Ty::Array(_) | Ty::Hash(..) => true,
             Ty::Struct(i) => self.m.structs[*i].fields.iter().any(|(_, t)| self.arrays(t)),
             _ => false,
         }
@@ -87,6 +87,13 @@ impl Walk<'_> {
                     self.write(inner);
                 }
             }
+            TKind::Hash(items) => {
+                for (k, v) in items {
+                    self.expr(k);
+                    let inner = self.expr(v);
+                    self.write(inner);
+                }
+            }
             TKind::ArrayFill(n, v) => {
                 self.expr(n);
                 let inner = self.expr(v);
@@ -114,6 +121,9 @@ impl Walk<'_> {
             }
             TKind::Builtin(b, args) => {
                 let roots: Vec<Roots> = args.iter().map(|a| self.expr(a)).collect();
+                if *b == Builtin::HashGet {
+                    r = roots.iter().flatten().copied().collect();
+                }
                 if matches!(b, Builtin::Push | Builtin::PushCopy | Builtin::Pop | Builtin::Swap) {
                     roots.iter().for_each(|x| self.write(x.clone()));
                     r = roots.into_iter().next().unwrap_or_default();
@@ -159,6 +169,13 @@ impl Walk<'_> {
                     let r = self.expr(arr);
                     if self.arrays(&arr.ty) {
                         self.alias[*var].extend(r);
+                    }
+                    self.block(body);
+                }
+                TStmt::ForHash { value, hash, body, .. } => {
+                    let r = self.expr(hash);
+                    if let Some(v) = value {
+                        self.alias[*v].extend(r);
                     }
                     self.block(body);
                 }
