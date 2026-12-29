@@ -8,6 +8,7 @@ Not released yet.
 
 **Language**
 
+- A function can fill an array of strings, or of structs that hold strings, that it is given. It used to be refused, except with `push_copy`. The calls are checked instead: [Memory](/docs/memory#an-array-cannot-hold-something-that-dies-before-it) explains it.
 - Methods in structs: `def area -> Float` inside a `struct`, with `@x` for a field and `p.area` to call it. A method that assigns `@x` changes the value in place. [Methods](/docs/language#methods) has the rules.
 
 **Tools**

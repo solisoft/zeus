@@ -11,6 +11,7 @@ use crate::source::Sources;
 mod absent;
 mod blocks;
 mod generics;
+mod keeps;
 mod methods;
 mod parallel;
 
@@ -36,6 +37,7 @@ pub fn check(src: &Sources, prog: &Program) -> Result<Module, Vec<Diag>> {
         ret: Ty::Void,
         ret_ok: false,
         pack: None,
+        keeps: keeps::Keeps::default(),
         known: BTreeSet::new(),
         give: None,
         turn: None,
@@ -49,6 +51,7 @@ pub fn check(src: &Sources, prog: &Program) -> Result<Module, Vec<Diag>> {
     }
     let main = c.main(&prog.main);
     c.versions(&mut fns);
+    c.check_keeps();
     fns.push(main);
     if !c.diags.is_empty() {
         c.diags.sort_by_key(|d| d.span.start);
@@ -148,6 +151,7 @@ struct Checker<'a> {
     ret: Ty,
     ret_ok: bool,
     pack: Option<methods::Packed>,
+    keeps: keeps::Keeps,
     /// The variables of a type such as `Int?` that hold a value here.
     known: BTreeSet<usize>,
     /// Where the value of the block around goes.
@@ -480,6 +484,7 @@ impl Checker<'_> {
             self.bind(name, ty.clone(), Region { lo: 0, hi: 1 }, !block);
         }
         self.receive(i);
+        self.keeps.here = Some(i);
         let mut src = f.body.clone();
         if ret != Ty::Void {
             return_last(&mut src);
@@ -513,6 +518,7 @@ impl Checker<'_> {
     fn main(&mut self, stmts: &[Stmt]) -> Func {
         self.enter(Ty::Void, false);
         self.pack = None;
+        self.keeps.here = None;
         let body = self.block(stmts);
         let span = stmts.first().map_or(Span::default(), |s| s.span);
         self.leave("main", FnKind::Normal, Vec::new(), Ty::Void, body, span)
@@ -1017,6 +1023,9 @@ impl Checker<'_> {
         if !self.refs(&v.ty) || v.reg.hi <= arr.reg.lo && (!slots || v.reg.lo >= arr.reg.lo) {
             return;
         }
+        if self.callers_check(arr, v, push) {
+            return;
+        }
         let what = self.text(arr.span);
         let what = if what.len() < 40 && !what.contains('\n') { format!("`{what}`") } else { "it".into() };
         let msg = if arr.reg.lo == 0 {
@@ -1032,6 +1041,7 @@ impl Checker<'_> {
             _ if self.turn.is_some_and(|l| v.reg.hi >= l && arr.reg.lo < l) => {
                 d.help("what a turn builds is freed with it: it can leave numbers, Bool, and structs of them")
             }
+            _ if arr.reg.lo == 0 && v.reg.hi <= 1 => d.help("do it before or after the `arena`"),
             _ if matches!(arr.ty, Ty::Hash(..)) => d.help("create both in the same `arena`"),
             _ => d.help("create both in the same `arena`; to exchange two elements, use `swap(xs, i, j)`"),
         };

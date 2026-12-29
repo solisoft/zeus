@@ -132,6 +132,7 @@ impl<'a> Checker<'a> {
             self.calls.push(f);
         }
         out.extend(me);
+        self.may_keep(f, name, reg, span);
         self.mk(TKind::Call(f, out), ret, reg, span)
     }
 

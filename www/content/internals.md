@@ -71,6 +71,8 @@ Each value has a `Region`: two arena depths, where 0 is the program itself, 1 th
 - `hi` is the shortest-lived memory the value may reach. A value can only go somewhere that ends no later: that is `E0301`.
 - `lo` is the longest-lived array able to hold references that the value may reach. A reference can be stored through it only if it lives at least that long: that is `E0302`. Parameters have a `lo` of 0, as only the caller knows.
 
+A function that stores a value in one of its parameters is not refused. It is marked, and so are the functions that hand it their own parameters. When every function has been read, a call to a marked one is an error if what it is given can reach an array older than the arena of the call. To check this, programs full of arenas are written at random, their refused lines are removed, and the rest runs with AddressSanitizer: it must read no freed memory, and print what it prints when arenas free nothing. With the check taken out of the compiler, one program in four fails.
+
 A variable keeps the bounds of everything assigned to it. A call is assumed to return something that any of its arguments may reach, or that its block gives. A function may give a block only what lives as long as the function's own caller, since the block may keep it. Nothing is annotated in the source, and the price is that some correct programs are refused.
 
 ## Memory at run time

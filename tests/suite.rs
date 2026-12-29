@@ -308,7 +308,7 @@ fn applies_safe_fixes_only() {
     let out = zeus(&["fix", &f]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert!(read(&f).contains("names.push_copy(\"line #{n}\")"));
-    assert_eq!(text(&zeus(&["run", &f]).stdout), "line 1\n");
+    assert_eq!(text(&zeus(&["run", &f]).stdout), "line 1 line 2\n");
 
     // A guess is shown, never applied.
     let g = tmp.file("guess.zs");
@@ -330,7 +330,7 @@ fn knows_which_file_it_talks_about() {
     std::fs::create_dir(tmp.file("lib")).unwrap();
     write(
         "main.zs",
-        "import \"./lib/a.zs\"\nimport \"./lib/b.zs\"\nlet xs: String[] = []\nfill(xs, 2)\nprint(xs[1], at(3))\n",
+        "import \"./lib/a.zs\"\nimport \"./lib/b.zs\"\nlet xs: String[] = []\narena\n  fill(xs, 2)\nend\nprint(xs[1], at(3))\n",
     );
     write("lib/a.zs", "def fill(xs: String[], n: Int)\n  for i in 0...n\n    xs.push(\"é#{i}\")\n  end\nend\n");
     write("lib/b.zs", "\nexport def at(i: Int) -> Int\n  [5, 6][i]\nend\n");
@@ -338,7 +338,7 @@ fn knows_which_file_it_talks_about() {
     let json = text(&zeus(&["check", &main, "--json"]).stdout);
     let a = tmp.file("lib/a.zs");
     assert!(
-        json.contains(&format!("\"file\":\"{a}\",\"span\":{{\"start\":60,\"end\":68,\"line\":3,\"column\":13}}")),
+        json.contains("\"fix\":{\"span\":{\"start\":55,\"end\":59,\"line\":3,\"column\":8}") && json.contains(&a),
         "{json}"
     );
     let before = read(&main);

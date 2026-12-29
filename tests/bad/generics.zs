@@ -84,4 +84,7 @@ print(grows(1, 0))
 xs = [1]
 keep(xs, 2)
 words = ["a"]
-keep(words, "b")  #! E0213
+keep(words, "b")
+arena
+  keep(words, "c")  #! E0302
+end

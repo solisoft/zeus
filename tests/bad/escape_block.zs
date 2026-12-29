@@ -25,7 +25,7 @@ def down(n: Int, f: Fn(Int[]) -> Void)
 end
 
 def push(all: Int[][], f: Fn() -> Int[])
-  all.push(f())  #! E0302
+  all.push(f())
 end
 
 def old(f: Fn() -> Int[][])

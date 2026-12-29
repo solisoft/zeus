@@ -2,13 +2,21 @@ def keep(rows: String[][])
   let best: String[]? = nil
   while rows.length > 0
     if best != nil
-      best.push("a#{rows.length}")  #! E0302 `push_copy`
+      best.push("a#{rows.length}")
     end
     best = rows[0]
   end
 end
 def late(names: String?[])
-  names.push("a#{names.length}")  #! E0302
+  names.push("a#{names.length}")
+end
+let all: String[][] = [[]]
+let some: String?[] = []
+keep(all)
+late(some)
+arena
+  keep(all)  #! E0302 `push_copy`
+  late(some)  #! E0302
 end
 let t: String? = nil
 arena

@@ -29,8 +29,9 @@ Every command exits with 0 when all went well and 1 otherwise. `zeus run` exits 
 `zeus check` is the fast one: it needs no `clang`. With `--json` it prints one object for a program to read, on one line. Here it is laid out for this source:
 
 ```zeus E0302 json
-def keep(names: String[], n: Int)
-  names.push("line #{n}")
+let names: String[] = []
+arena
+  names.push("line #{1}")
 end
 ```
 
@@ -41,12 +42,12 @@ end
   "diagnostics": [
     {
       "code": "E0302",
-      "message": "`names` belongs to the caller, and may live longer than this value",
+      "message": "this value may be freed before `names`, which would still point at it",
       "file": "main.zs",
-      "span": { "start": 47, "end": 58, "line": 2, "column": 14 },
+      "span": { "start": 44, "end": 55, "line": 3, "column": 14 },
       "help": "`push_copy` copies the string to where the array lives",
       "fix": {
-        "span": { "start": 42, "end": 46, "line": 2, "column": 9 },
+        "span": { "start": 39, "end": 43, "line": 3, "column": 9 },
         "replacement": "push_copy",
         "safe": true
       }

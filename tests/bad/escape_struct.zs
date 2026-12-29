@@ -4,7 +4,10 @@ struct Pair
 end
 
 def mix(p: Pair)
-  p.b[0] = p.a  #! E0302
+  p.b[0] = p.a
 end
 
-print(1)
+let rows: String[][] = [[]]
+arena
+  mix(Pair.new(["a"], rows))  #! E0302
+end

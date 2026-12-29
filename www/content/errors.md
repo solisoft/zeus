@@ -361,6 +361,8 @@ arena
 end
 ```
 
+A call has this error when the function, or one that it calls, [puts something new in an array it is given](/docs/memory#an-array-cannot-hold-something-that-dies-before-it).
+
 ## Errors of a running program
 
 A running program checks what the compiler cannot know. It stops with a message, the place in the source, and exit code 1. In a library, the call returns the same message instead.

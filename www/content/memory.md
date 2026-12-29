@@ -82,21 +82,27 @@ error[E0302]: this value may be freed before `kept`, which would still point at 
   = `zeus fix` can apply this: `push_copy`
 ```
 
-A function does not know how long its parameters live, so it cannot store something new in them either:
+A function can store something new in an array it is given. It does not know how long the array lives, but each call does, so the calls are checked: the array must have been made in the arena of the call.
 
 ```zeus E0302
 def keep(names: String[], n: Int)
   names.push("line #{n}")
 end
+
+let all: String[] = []
+keep(all, 1)
+arena
+  keep(all, 2)
+end
 ```
 
 ```error
-error[E0302]: `names` belongs to the caller, and may live longer than this value
- --> main.zs:2:14
+error[E0302]: `keep` keeps a value in an array that lives longer than this `arena`
+ --> main.zs:8:3
   |
-2 |   names.push("line #{n}")
-  |              ^^^^^^^^^^^
-  = help: `push_copy` copies the string to where the array lives
+8 |   keep(all, 2)
+  |   ^^^^^^^^^^^^
+  = help: `push_copy` at main.zs:2 copies the string to where the array lives
   = `zeus fix` can apply this: `push_copy`
 ```
 
