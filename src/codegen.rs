@@ -104,6 +104,7 @@ declare <4 x double> @llvm.sqrt.v4f64(<4 x double>)
 declare <8 x float> @llvm.fabs.v8f32(<8 x float>)
 declare <4 x double> @llvm.fabs.v4f64(<4 x double>)
 declare i64 @llvm.usub.sat.i64(i64, i64)
+declare ptr @zs_array_recast(ptr, ptr, i64, i64, i32, i32)
 declare void @zs_fail_lanes(i64, i64, i64, i32, i32) cold noreturn
 declare double @llvm.sin.f64(double)
 declare double @llvm.cos.f64(double)
@@ -1175,6 +1176,7 @@ impl<'a> Gen<'a> {
                             | B::HashValues
                             | B::Sort
                             | B::SortBy
+                            | B::Recast
                     ) || matches!(b, B::Native(n) if n.makes)
                 }
                 _ => false,
@@ -2397,6 +2399,12 @@ impl<'a> Gen<'a> {
             B::IntToFloat => self.tmp(&format!("sitofp i64 {} to {}", v[0], self.reg(&e.ty))),
             B::ToFloat => self.resize(&args[0].ty, &e.ty, &v[0]),
             B::FloatToInt => self.whole(&args[0].ty, &v[0]),
+            B::Recast => {
+                let (Ty::Array(from), Ty::Array(to)) = (&args[0].ty, &e.ty) else { return "undef".into() };
+                let (from, to) = (self.size(from), self.size(to));
+                let args = format!("ptr {arena}, ptr {}, i64 {from}, i64 {to}, {at}", v[0]);
+                self.tmp(&format!("call ptr @zs_array_recast({args})"))
+            }
             B::Lanes => {
                 let (t, count) = (self.reg(&e.ty), e.ty.lanes().map_or(0, |l| l.1));
                 let lane = self.reg(&args[0].ty);

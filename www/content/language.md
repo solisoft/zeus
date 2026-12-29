@@ -955,6 +955,23 @@ What cannot be done is an [error](#errors) that says why. `File.read("/dev/stdin
 
 A file is any bytes: `File.read(path).bytes` gives them, and a text that is not UTF-8 stays as it is. Reading 32 MB of numbers, one on each line, and adding them takes 55 ms.
 
+A large file of numbers, such as the weights of a model, has them as they are in memory, without text. `xs.to_bytes` gives the bytes of an array, and `Float32.from_bytes(bytes)` the numbers of these bytes. `Float`, `Float16`, `Int`, `Int8`, `Int16` and `Int32` have it too:
+
+```zeus run
+let weights: Float32[] = [0.5, -1.0, 2.0]
+File.write("weights.bin", weights.to_bytes)
+bytes = File.read("weights.bin").bytes
+print(bytes.length, Float32.from_bytes(bytes))
+print(Float32.from_bytes(bytes.slice(4, 8)))
+```
+
+```output
+12 [0.5, -1, 2]
+[-1]
+```
+
+The low byte of a number comes first, as in the files of nearly all programs.
+
 These need a system around the program, so [WebAssembly](/docs/browser) has none of them. A library can read and write files; its `System.argv` is empty and `exit` is an error there.
 
 ## Vectors
@@ -1113,7 +1130,7 @@ print((sum / n).round(9), best.round(3), odd)
 - The turns are cut in 1024 parts, in order. Each part adds up on its own, and the parts are added in order at the end. So the answer is the same with any number of cores. For floats, its last digits can differ from those of the loop without `parallel`, which adds in another order.
 - When a turn fails, the totals keep the value they had before the loop.
 
-The loop starts its threads and waits for them, which takes about 0.1 ms. A loop of many short turns stays on one core when it would gain nothing. Inside a parallel loop, another one runs on the core of its turn. Set `ZEUS_THREADS` to use fewer threads.
+The first loop starts the threads, which takes about 0.1 ms. They stay for the next ones: a loop then costs about 5 µs more than its turns, and up to 60 µs if the threads had time to fall asleep. A loop of many short turns stays on one core when it would gain nothing. Inside a parallel loop, another one runs on the core of its turn. Set `ZEUS_THREADS` to use fewer threads.
 
 ## Tests
 

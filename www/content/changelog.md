@@ -13,10 +13,12 @@ Not released yet.
 - `Int8`, `Int16`, `Int32` and `Float16` store numbers in less room. `sum` and `dot` read them directly. [Compact numbers](/docs/language#compact-numbers) has the rules.
 - Vectors: `Float32x8` and `Floatx4` hold several floats, for one instruction to compute with. `xs.load(i)` and `xs.store(i, v)` go from an array to a vector and back. [Vectors](/docs/language#vectors) shows them.
 - A turn of a `parallel for` can write a row of a matrix, `c[i * n + j]`. [Rows](/docs/language#rows) has the rule.
+- `Float32.from_bytes(bytes)` and `xs.to_bytes` read and write numbers as a file has them, for all the types of numbers.
 - `let x: Float32 = 1.0 / 3.0` needs no `.to_f32`: the compiler computes it.
 
 **Speed**
 
+- The threads of a `parallel for` stay for the next one, also between two calls of a library. A loop of 8 turns of 2.6 µs takes 4 µs instead of 110.
 - `min` and `max` are 9 times as fast on a `Float[]` or an `Int[]`, and 15 on a `Float32[]`.
 - `xs.slice(a, b).sum`, and the same with `dot`, `min` and `max`, copy nothing. A `dot` of two slices of 256 numbers is 15 times as fast.
 - `round`, `floor` and `ceil` are up to 3 times as fast on a processor without a special instruction, which is what a program is built for without `--native`.

@@ -72,9 +72,8 @@ impl Checker<'_> {
         let places = Places::new(turn, own, body);
         // Whether a turn has one element of an array or a row.
         let mut has: HashMap<usize, Place> = HashMap::new();
-        let place = |idx: &'b TExpr, lanes: Option<&Ty>| match lanes.and_then(Ty::lanes) {
-            Some((_, count)) => places.of_lanes(idx, count),
-            None => places.of(idx),
+        let place = |idx: &'b TExpr, lanes: Option<&Ty>| {
+            places.of(idx, lanes.and_then(Ty::lanes).map_or(1, |(_, count)| count))
         };
         let mut mine = |arr: &TExpr, idx: &'b TExpr, lanes: Option<&Ty>| {
             let (v, place) = (outside(arr)?, place(idx, lanes)?);
@@ -101,7 +100,7 @@ impl Checker<'_> {
                 if mine(arr, idx, None).is_some() {
                     safe.insert(arr);
                 }
-                if let (Some(v), Some(_)) = (outside(arr), places.of(idx)) {
+                if let (Some(v), Some(_)) = (outside(arr), places.of(idx, 1)) {
                     written.entry(v).or_insert(arr.span);
                 }
             }

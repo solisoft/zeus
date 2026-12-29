@@ -1949,6 +1949,10 @@ impl Checker<'_> {
             (Ty::Array(t), "dot") if t.is_number() => {
                 (B::Dot, vec![r.ty.clone()], if t.is_whole() { Ty::Int } else { Ty::Float })
             }
+            (Ty::Array(t), "to_bytes") if t.is_number() && **t != Ty::Byte => {
+                self.count("`to_bytes`", 0, a.len(), span);
+                return self.recast(r, Ty::Byte, before, span);
+            }
             (Ty::Array(t), "load") if let Some(v) = t.vector() => (B::Load, vec![Ty::Int], v),
             (Ty::Array(t), "store") if let Some(v) = t.vector() => (B::Store, vec![Ty::Int, v], Ty::Void),
             (t, "sum") if t.lanes().is_some() => (B::LanesSum, vec![], Ty::Float),
@@ -2070,6 +2074,9 @@ impl Checker<'_> {
         let known = self.struct_named(ty, ty_span);
         if known.is_none() && ty == "Math" {
             return self.maths((method, method_span), args, span);
+        }
+        if let (None, Some(t)) = (known, library::packed(ty)) {
+            return self.numbers_in(t, (method, method_span), args, span);
         }
         if let (None, "Float32x8" | "Floatx4") = (known, ty) {
             let t = if ty == "Floatx4" { Ty::Floatx4 } else { Ty::Float32x8 };

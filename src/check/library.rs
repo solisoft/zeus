@@ -124,6 +124,9 @@ pub fn known(t: &Ty) -> Vec<&'static str> {
             if t.is_number() {
                 all.extend(["sum", "dot"]);
             }
+            if t.is_number() && **t != Ty::Byte {
+                all.push("to_bytes");
+            }
             if t.vector().is_some() {
                 all.extend(["load", "store"]);
             }
@@ -157,6 +160,20 @@ pub fn known(t: &Ty) -> Vec<&'static str> {
         _ => &["to_s"],
     };
     own.to_vec()
+}
+
+/// The numbers that a file can hold side by side.
+pub fn packed(name: &str) -> Option<Ty> {
+    Some(match name {
+        "Int" => Ty::Int,
+        "Int8" => Ty::Int8,
+        "Int16" => Ty::Int16,
+        "Int32" => Ty::Int32,
+        "Float" => Ty::Float,
+        "Float16" => Ty::Float16,
+        "Float32" => Ty::Float32,
+        _ => return None,
+    })
 }
 
 /// The method that is meant by a name that none has.
@@ -353,6 +370,31 @@ impl Checker<'_> {
         let cond = self.plain(some, Ty::Bool, span);
         out.push(TStmt::If { cond, then: vec![self.set(var, item)], els: Vec::new() });
         self.after(out, self.read(var, span))
+    }
+
+    /// `Float32.from_bytes(bytes)`: the numbers that these bytes are.
+    pub fn numbers_in(&mut self, t: Ty, (method, at): (&str, Span), args: &[Arg], span: Span) -> TExpr {
+        let name = self.name(&t);
+        if method != "from_bytes" {
+            args.iter().for_each(|a| drop(self.value(&a.value, None)));
+            let msg = format!("{name} has no function `{method}`");
+            let help = format!("`{name}.from_bytes(bytes)` gives the numbers of a `Byte[]`");
+            self.err(Diag::new("E0204", at, msg).help(help));
+            return self.bad(span);
+        }
+        if !self.count(&format!("`{name}.from_bytes`"), 1, args.len(), span) {
+            return self.bad(span);
+        }
+        let before = self.effects.allocates;
+        let bytes = self.typed(&args[0].value, &Ty::Array(Box::new(Ty::Byte)));
+        self.recast(bytes, t, before, span)
+    }
+
+    /// The same bytes, in a new array of `t`.
+    pub fn recast(&mut self, r: TExpr, t: Ty, before: bool, span: Span) -> TExpr {
+        let from = self.in_place(vec![r], before);
+        self.effects.allocates = true;
+        self.mk(TKind::Builtin(Builtin::Recast, from), Ty::Array(Box::new(t)), self.fresh(), span)
     }
 
     /// The arrays that a builtin reads now. A slice among them is not copied, if

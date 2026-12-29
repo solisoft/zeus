@@ -262,7 +262,7 @@ impl<'a> Walk<'a> {
                     let count = args[2].ty.lanes().map_or(0, |l| l.1);
                     let mine = self.turn.as_ref().is_some_and(|(p, places)| {
                         matches!(args[0].kind, TKind::Var(a) if !p.turns.own.contains(&a))
-                            && places.of_lanes(&args[1], count).is_some()
+                            && places.of(&args[1], count).is_some()
                     });
                     if !mine {
                         self.write(roots[0].clone(), args[0].span, How::Store);
@@ -323,7 +323,7 @@ impl<'a> Walk<'a> {
                     let part = |p: &Parallel| matches!(idx.kind, TKind::Var(i) if p.part == Some(i));
                     let mine = self.turn.as_ref().is_some_and(|(p, places)| {
                         matches!(arr.kind, TKind::Var(a) if !p.turns.own.contains(&a))
-                            && (part(p) || places.of(idx).is_some())
+                            && (part(p) || places.of(idx, 1).is_some())
                     });
                     let mine = mine && matches!(arr.ty, Ty::Array(_));
                     self.expr(idx);

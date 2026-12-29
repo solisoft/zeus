@@ -52,52 +52,61 @@ impl<'a> Places<'a> {
         p
     }
 
-    /// The place of the element `idx`, if it is one of this turn.
-    pub fn of(&self, idx: &'a TExpr) -> Option<Place<'a>> {
-        let idx = self.value(idx);
-        if self.is_turn(idx) {
+    /// The place of the `count` elements that start at `idx`, if they are all of
+    /// this turn. A row starts at `i * n`. What is added to that stays in the row:
+    /// a number, `j` which is one of `0...n`, or `b * 8` where `b` is one of
+    /// `0...n / 8`, and a number too.
+    pub fn of(&self, idx: &'a TExpr, count: usize) -> Option<Place<'a>> {
+        if count == 1 && self.is_turn(self.value(idx)) {
             return Some(Place::Item);
         }
-        let TKind::Bin(BinOp::Add, a, b) = &idx.kind else { return None };
-        [(a, b), (b, a)].into_iter().find_map(|(row, col)| {
-            let TKind::Var(j) = self.value(col).kind else { return None };
-            let width = self.value(self.loops.get(&j)?);
-            let TKind::Bin(BinOp::Mul, a, b) = &self.value(row).kind else { return None };
-            let mine = |(i, n): (&'a TExpr, &'a TExpr)| self.is_turn(self.value(i)) && same(self.value(n), width);
-            (self.stays(width) && [(&**a, &**b), (&**b, &**a)].into_iter().any(mine)).then_some(Place::Row(width))
-        })
-    }
-
-    /// The place of the `count` elements that start at `at`: `i * n`, `i * n + 8`
-    /// if the row has them, or `i * n + b * 8` where `b` is one of `0...n / 8`.
-    pub fn of_lanes(&self, at: &'a TExpr, count: usize) -> Option<Place<'a>> {
-        let (at, count) = (self.value(at), count as i64);
-        // The numbers that a turn multiplies by its own one.
-        let width = |e: &'a TExpr| {
-            let TKind::Bin(BinOp::Mul, a, b) = &self.value(e).kind else { return None };
-            let other = |(i, n): (&'a TExpr, &'a TExpr)| self.is_turn(self.value(i)).then(|| self.value(n));
-            other((a, b)).or_else(|| other((b, a))).filter(|n| self.stays(n))
+        let mut terms = Vec::new();
+        self.terms(idx, &mut terms);
+        // What is multiplied by the number of the turn.
+        let width = |e: &&'a TExpr| {
+            let TKind::Bin(BinOp::Mul, a, b) = &e.kind else { return None };
+            let other = |i: &'a TExpr, n: &'a TExpr| self.is_turn(self.value(i)).then(|| self.value(n));
+            other(a, b).or_else(|| other(b, a)).filter(|n| self.stays(n))
         };
-        let (row, col) = match &at.kind {
-            TKind::Bin(BinOp::Add, a, b) if width(a).is_some() => (width(a)?, Some(self.value(b))),
-            TKind::Bin(BinOp::Add, a, b) => (width(b)?, Some(self.value(a))),
-            _ => (width(at)?, None),
-        };
-        let fits = |from: i64| matches!(row.kind, TKind::Int(n) if from >= 0 && from.saturating_add(count) <= n);
-        let inside = match col.map(|c| &c.kind) {
-            None => fits(0),
-            Some(TKind::Int(from)) => fits(*from),
-            Some(TKind::Bin(BinOp::Mul, a, b)) => [(a, b), (b, a)].into_iter().any(|(block, by)| {
-                let by = self.value(by);
-                let TKind::Var(block) = self.value(block).kind else { return false };
-                let Some(blocks) = self.loops.get(&block).map(|e| self.value(e)) else { return false };
-                let whole = matches!(&blocks.kind, TKind::Bin(BinOp::Div, n, d) if same(self.value(n), row) && same(self.value(d), by));
-                let known = matches!((&blocks.kind, &row.kind, &by.kind), (TKind::Int(k), TKind::Int(n), TKind::Int(b)) if k.checked_mul(*b).is_some_and(|all| all <= *n));
-                matches!(by.kind, TKind::Int(b) if b >= count) && (whole || known)
-            }),
-            _ => false,
+        let at = terms.iter().position(|t| width(t).is_some())?;
+        let row = width(&terms.swap_remove(at))?;
+        // The numbers written in the source, and what counts.
+        let (mut end, mut counter) = (count as i64, None);
+        for t in terms {
+            match &t.kind {
+                TKind::Int(n) if *n >= 0 => end = end.checked_add(*n)?,
+                _ if counter.is_none() => counter = Some(t),
+                _ => return None,
+            }
+        }
+        let is = |e: &TExpr| if let TKind::Int(n) = e.kind { Some(n) } else { None };
+        let within = |last: Option<i64>| last.zip(is(row)).is_some_and(|(last, n)| last <= n);
+        let Some(counter) = counter else { return within(Some(end)).then_some(Place::Row(row)) };
+        let turns =
+            |e: &TExpr| if let TKind::Var(j) = e.kind { self.loops.get(&j).map(|to| self.value(to)) } else { None };
+        let inside = if let Some(to) = turns(counter) {
+            end == 1 && same(to, row) || within(is(to).and_then(|to| (to - 1).checked_add(end)))
+        } else {
+            let TKind::Bin(BinOp::Mul, a, b) = &counter.kind else { return None };
+            let (a, b) = (self.value(a), self.value(b));
+            let (to, by) = turns(a).map(|to| (to, b)).or_else(|| turns(b).map(|to| (to, a)))?;
+            let blocks =
+                matches!(&to.kind, TKind::Bin(BinOp::Div, n, d) if same(self.value(n), row) && same(self.value(d), by));
+            is(by).is_some_and(|by| end <= by && (blocks || within(is(to).and_then(|to| to.checked_mul(by)))))
         };
         inside.then_some(Place::Row(row))
+    }
+
+    /// What is added up in `e`.
+    fn terms(&self, e: &'a TExpr, out: &mut Vec<&'a TExpr>) {
+        let e = self.value(e);
+        match &e.kind {
+            TKind::Bin(BinOp::Add, a, b) => {
+                self.terms(a, out);
+                self.terms(b, out);
+            }
+            _ => out.push(e),
+        }
     }
 
     /// Is `from` 0 or more, when it is before `to`? It is for `n / 8 * 8...n` and

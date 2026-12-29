@@ -179,6 +179,8 @@ pub enum Builtin {
     /// A vector from the elements of an array that start at an index, and back.
     Load,
     Store,
+    /// The same memory as numbers of another type, in a new array.
+    Recast,
     /// `xs.slice(from, to)`, for a builtin that only reads it now: the elements
     /// stay where they are.
     View,

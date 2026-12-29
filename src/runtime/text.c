@@ -846,6 +846,18 @@ ZArray *zs_array_drop(ZArena *a, const ZArray *x, int64_t n, int64_t size, int32
   if (n < 0) zs_fail(line, col, "`drop` needs a count of 0 or more");
   return array_part(a, x, n < x->len ? n : x->len, x->len, size);
 }
+// The same bytes, as items of another size.
+ZArray *zs_array_recast(ZArena *a, const ZArray *x, int64_t from, int64_t to, int32_t line, int32_t col) {
+  int64_t bytes = x->len * from;
+  if (bytes % to != 0) {
+    ZMessage m = {.len = 0};
+    say_int(&m, bytes), SAY(&m, " bytes do not make a whole count of numbers of "), say_int(&m, to), SAY(&m, " bytes");
+    zs_fail(line, col, m.text);
+  }
+  ZArray *z = zs_array_new(a, bytes / to, to, line, col);
+  if (bytes > 0) memcpy(z->data, x->data, (size_t)bytes);
+  return z;
+}
 // A negative place counts from the end.
 ZArray *zs_array_slice(ZArena *a, const ZArray *x, int64_t from, int64_t to, int64_t size) {
   int64_t *ends[] = {&from, &to};
