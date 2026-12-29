@@ -10,6 +10,7 @@ Not released yet.
 
 - Blocks on arrays, written as in Soli: `map`, `filter`, `reduce`, `sort`, `sort_by`, `any?`, `all?` and `each_with_index`. They run as fast as the loop written by hand. [Blocks](/docs/language#blocks) has the list.
 - Your own functions can receive a block, with a parameter such as `ok: Fn(Int) -> Bool`.
+- Functions for any type: `def largest<T>(xs: T[]) -> T`, compiled once for each type that a call needs. [Functions for any type](/docs/language#functions-for-any-type) explains it.
 - The name of a function can end with `?`.
 
 **Libraries**

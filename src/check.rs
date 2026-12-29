@@ -9,6 +9,7 @@ use crate::ir::*;
 use crate::source::Sources;
 
 mod blocks;
+mod generics;
 
 const BUILTINS: &[&str] = &["fn", "print", "len", "swap", "clock", "assert", "panic"];
 const TYPES: &[&str] = &["Int", "Float", "Float32", "Bool", "Byte", "String", "Array", "Hash"];
@@ -16,6 +17,10 @@ const TYPES: &[&str] = &["Int", "Float", "Float32", "Bool", "Byte", "String", "A
 pub fn check(src: &Sources, prog: &Program) -> Result<Module, Vec<Diag>> {
     let mut c = Checker {
         src,
+        fns: &prog.fns,
+        generics: HashMap::new(),
+        versions: Vec::new(),
+        current: None,
         structs: Vec::new(),
         sigs: Vec::new(),
         consts: HashMap::new(),
@@ -33,9 +38,11 @@ pub fn check(src: &Sources, prog: &Program) -> Result<Module, Vec<Diag>> {
     c.declare(prog);
     let mut fns = Vec::new();
     for (i, f) in prog.fns.iter().enumerate() {
-        fns.push(c.function(i, f));
+        fns.push(c.with_unknown(f, |c| c.function(i, f)));
     }
-    fns.push(c.main(&prog.main));
+    let main = c.main(&prog.main);
+    c.versions(&mut fns);
+    fns.push(main);
     if !c.diags.is_empty() {
         c.diags.sort_by_key(|d| d.span.start);
         return Err(c.diags);
@@ -86,6 +93,7 @@ struct Sig {
     params: Vec<(String, Ty)>,
     ret: Ty,
     name_span: Span,
+    generic: bool,
 }
 
 enum Place {
@@ -96,6 +104,12 @@ enum Place {
 
 struct Checker<'a> {
     src: &'a Sources,
+    fns: &'a [FnDecl],
+    /// The types behind the names of the current generic function.
+    generics: HashMap<String, Ty>,
+    versions: Vec<generics::Version>,
+    /// The version being checked.
+    current: Option<usize>,
     structs: Vec<Struct>,
     sigs: Vec<Sig>,
     /// By name: two files can have a private one of the same name.
@@ -121,7 +135,12 @@ impl Checker<'_> {
         self.diags.push(d);
     }
     fn name(&self, t: &Ty) -> String {
-        ty_name(&self.structs, t)
+        let name = ty_name(&self.structs, t);
+        // A type that a call will decide has a name in the source.
+        match self.generics.iter().next() {
+            Some((n, Ty::Error)) if self.generics.len() == 1 => name.replace('?', n),
+            _ => name,
+        }
     }
     fn text(&self, s: Span) -> &str {
         self.src.slice(s)
@@ -267,8 +286,8 @@ impl Checker<'_> {
             }
         }
         for f in &prog.fns {
-            let params: Vec<_> = f.params.iter().map(|p| (p.name.clone(), self.param_ty(&p.ty))).collect();
-            let ret = f.ret.as_ref().map_or(Ty::Void, |t| self.ty(t));
+            self.generic_names(f);
+            let (params, ret) = self.with_unknown(f, |c| c.shape(f));
             let private = f.name.starts_with('_') && f.kind == FnKind::Normal;
             let here = self.src.file(f.name_span.start);
             let clash =
@@ -287,7 +306,8 @@ impl Checker<'_> {
             if f.kind != FnKind::Normal {
                 self.c_types(f, &params, &ret);
             }
-            self.sigs.push(Sig { name: f.name.clone(), private, params, ret, name_span: f.name_span });
+            let (generic, name_span) = (!f.generics.is_empty(), f.name_span);
+            self.sigs.push(Sig { name: f.name.clone(), private, params, ret, name_span, generic });
         }
     }
 
@@ -346,6 +366,9 @@ impl Checker<'_> {
                     Ty::Error
                 }
                 _ => {
+                    if let Some(t) = self.generics.get(n) {
+                        return t.clone();
+                    }
                     if let Some(i) = self.struct_named(n, *span) {
                         return Ty::Struct(i);
                     }
@@ -415,7 +438,10 @@ impl Checker<'_> {
             );
         }
         self.effects.calls_c |= f.kind == FnKind::Extern;
-        self.leave(&f.name, f.kind, params, ret, body, f.span)
+        let mut out = self.leave(&f.name, f.kind, params, ret, body, f.span);
+        out.generic = self.sigs[i].generic;
+        out.head = f.head;
+        out
     }
 
     fn main(&mut self, stmts: &[Stmt]) -> Func {
@@ -442,6 +468,8 @@ impl Checker<'_> {
             name: name.to_string(),
             symbol: if private { format!("{file}.{name}") } else { name.to_string() },
             kind,
+            generic: false,
+            made_from: None,
             params,
             ret,
             vars: std::mem::take(&mut self.vars),
@@ -450,6 +478,7 @@ impl Checker<'_> {
             recursive: false,
             effects: self.effects,
             span,
+            head: span,
         }
     }
 
@@ -901,7 +930,7 @@ impl Checker<'_> {
     }
 
     fn coerce(&mut self, e: TExpr, want: &Ty) -> TExpr {
-        if e.ty == *want || e.ty == Ty::Error || *want == Ty::Error {
+        if same(&e.ty, want) {
             return e;
         }
         let span = e.span;
@@ -1105,7 +1134,7 @@ impl Checker<'_> {
         };
         let out: Vec<TExpr> = items.iter().map(|e| self.value(e, want.as_ref())).collect();
         let Some((elem, out)) = self.alike(want, out) else {
-            // A type that is ununknown was reported already.
+            // A type that is unknown was reported already.
             if unknown {
                 return self.bad(span);
             }
@@ -1133,7 +1162,7 @@ impl Checker<'_> {
         }
         let (Some((key, keys)), Some((value, values))) = (self.alike(want_key, keys), self.alike(want_value, values))
         else {
-            // A type that is ununknown was reported already.
+            // A type that is unknown was reported already.
             if unknown {
                 return self.bad(span);
             }
@@ -1268,31 +1297,7 @@ impl Checker<'_> {
             self.no_function(name, name_span);
             return self.bad(span);
         };
-        let (params, ret) = (self.sigs[f].params.clone(), self.sigs[f].ret.clone());
-        self.calls.push(f);
-        if !self.count(&format!("`{name}`"), params.len(), args.len(), span) {
-            return TExpr { ty: if ret == Ty::Void { Ty::Error } else { ret }, ..self.bad(span) };
-        }
-        let block = |t: &Ty| matches!(t, Ty::Fn(..));
-        let mut out: Vec<TExpr> = Vec::new();
-        for (a, (_, t)) in args.iter().zip(&params) {
-            out.push(if block(t) { self.bad(a.span) } else { self.typed(a, t) });
-        }
-        // The result is new, or was reached through an argument. So is what the
-        // function gives to a block, and what the block gives back may be old.
-        let mut reg = out.iter().fold(self.fresh(), |r, a| r.join(a.reg));
-        let mut takes_reg = reg;
-        if params.iter().any(|(_, t)| matches!(t, Ty::Fn(_, gives) if self.holds_refs(gives))) {
-            takes_reg.lo = 0;
-        }
-        for (i, (a, (_, t))) in args.iter().zip(&params).enumerate() {
-            if let Ty::Fn(takes, gives) = t {
-                let (block, gave) = self.closure(name, a, takes, gives, takes_reg);
-                out[i] = block;
-                reg = reg.join(gave);
-            }
-        }
-        self.mk(TKind::Call(f, out), ret, reg, span)
+        self.call_function(f, name, args, span)
     }
 
     fn builtin_call(&mut self, name: &str, args: &[Expr], span: Span) -> TExpr {
@@ -1300,9 +1305,10 @@ impl Checker<'_> {
         let (b, ty) = match name {
             "print" => {
                 self.effects.prints = true;
-                for a in &out {
+                let open = self.generics.values().any(|t| *t == Ty::Error);
+                for a in out.iter().filter(|a| open || !generics::unknown(&a.ty)) {
                     if !matches!(a.ty, Ty::Int | Ty::Float | Ty::Float32 | Ty::Bool | Ty::Byte | Ty::Str | Ty::Error) {
-                        let msg = format!("{} cannot be printed", ty_name(&self.structs, &a.ty));
+                        let msg = format!("{} cannot be printed", self.name(&a.ty));
                         self.diags.push(Diag::new("E0202", a.span, msg).help("print its fields or its elements"));
                     }
                 }
@@ -1532,6 +1538,10 @@ impl Checker<'_> {
                     Ty::Int => &["to_f", "to_f32", "to_s", "to_byte", "abs", "sqrt"],
                     _ => &["to_s"],
                 };
+                // The type of a generic function decides whether it has it.
+                if matches!(t, Ty::Array(t) if **t == Ty::Error) && ["sum", "dot", "to_s"].contains(&name) {
+                    return self.bad(span);
+                }
                 let near = nearest(name, all.iter().map(|s| s.to_string()));
                 let msg = format!("{} has no method `{name}`", self.name(t));
                 let mut d = Diag::new("E0204", name_span, msg).help(format!("it has {}", all.join(", ")));
@@ -1681,6 +1691,17 @@ fn diverges(e: &Expr) -> bool {
 
 fn returns(b: &[TStmt]) -> bool {
     always(b, &|s| matches!(s, TStmt::Return(_)))
+}
+
+/// Are they the same type? One that is unknown is like all the others.
+fn same(a: &Ty, b: &Ty) -> bool {
+    match (a, b) {
+        (Ty::Error, _) | (_, Ty::Error) => true,
+        (Ty::Array(a), Ty::Array(b)) => same(a, b),
+        (Ty::Hash(k, v), Ty::Hash(l, w)) => same(k, l) && same(v, w),
+        (Ty::Fn(a, r), Ty::Fn(b, s)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b)) && same(r, s),
+        _ => a == b,
+    }
 }
 
 /// Does every way through these statements meet one that is an `end`?

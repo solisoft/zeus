@@ -217,6 +217,10 @@ pub struct Func {
     /// Its name in the IR: two files can have a private function of one name.
     pub symbol: String,
     pub kind: FnKind,
+    /// It has types that a call decides. Only the versions made for the calls
+    /// are compiled, and `made_from` tells which function they come from.
+    pub generic: bool,
+    pub made_from: Option<usize>,
     pub params: Vec<(String, Ty)>,
     pub ret: Ty,
     pub vars: Vec<Var>,
@@ -227,6 +231,8 @@ pub struct Func {
     pub recursive: bool,
     pub effects: Effects,
     pub span: Span,
+    /// Its first line.
+    pub head: Span,
 }
 
 #[derive(Debug, Clone)]

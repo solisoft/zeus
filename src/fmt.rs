@@ -39,12 +39,14 @@ struct Layout<'a> {
     lines: Vec<Line>,
     /// What is open around the current token, and the line that opened it.
     open: Vec<(Kind, usize)>,
-    /// The open `<` of `Hash<K, V>`.
+    /// The open `<` of `Hash<K, V>`, or of `def f<T>`.
     angles: usize,
     /// Between the bars of `do |x|`.
     bars: bool,
     /// Just after the variables of `fn(x)`.
     vars: bool,
+    /// Just after the name of a function.
+    named: bool,
     /// The token before, unless it was a line break.
     before: Option<Tok>,
     /// Nothing goes between it and the next one.
@@ -61,6 +63,7 @@ pub fn format(src: &str, tokens: &[Token]) -> Option<String> {
         angles: 0,
         bars: false,
         vars: false,
+        named: false,
         before: None,
         glued: true,
     };
@@ -172,7 +175,7 @@ impl Layout<'_> {
             _ => false,
         };
         let called = matches!(self.before, Some(Tok::Ident(_)));
-        let angle = op == "<" && self.before == Some(Tok::Ident("Hash".into()));
+        let angle = op == "<" && (self.named || self.before == Some(Tok::Ident("Hash".into())));
         let shut = self.angles > 0 && matches!(op, ">" | ">>");
         let tight = match op {
             "}" => !in_block,
@@ -219,8 +222,8 @@ impl Layout<'_> {
         self.angles += angle as usize;
         if shut {
             self.angles = self.angles.saturating_sub(op.len());
-            // What follows belongs to the type: `Hash<Int, Int>[]`.
-            self.glued = *next == Tok::Op("[");
+            // `Hash<Int, Int>[]` is one type, and `def f<T>(` starts a list.
+            self.glued = matches!(next, Tok::Op("[" | "("));
         }
 
         let outer = self.open.is_empty();
@@ -244,6 +247,7 @@ impl Layout<'_> {
             "end" => line.last = matches!(self.open.pop(), Some((Kind::Def, _))) && self.open.is_empty(),
             _ => {}
         }
+        self.named = self.before == Some(Tok::Kw("def"));
         self.before =
             Some(if word.is_empty() && matches!(tok, Tok::Kw(_)) { Tok::Ident(text.into()) } else { tok.clone() });
         starts && word == "export" || body

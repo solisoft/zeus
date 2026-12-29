@@ -162,6 +162,37 @@ xs = []
 
 Write `let xs: Int[] = []`, or `let h: Hash<String, Int> = {}`.
 
+### E0213: a type that a function cannot take
+
+A function [for any type](/docs/language#functions-for-any-type) does something that the type of this call does not allow. The help says where, and what.
+
+```zeus E0213
+struct Item
+  price: Float
+end
+
+def largest<T>(xs: T[]) -> T
+  best = xs[0]
+  for x in xs
+    best = x if x > best
+  end
+  best
+end
+
+print(largest([Item.new(2.5)]).price)
+```
+
+```error
+error[E0213]: `largest` does not work with `T` = Item
+  --> main.zs:13:7
+   |
+13 | print(largest([Item.new(2.5)]).price)
+   |       ^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: at main.zs:8, `>` does not go with Item and Item
+```
+
+Here, give the function a block that says what to compare, or call it with an array of numbers. The same code reports a `<T>` that no parameter uses, and a function that calls itself with a new type each time.
+
 ## Flow
 
 ### E0205: a function or a block that can end without a result

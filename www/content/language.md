@@ -78,7 +78,7 @@ report("clamped", clamp(300, 0, 255))
 clamped: 255
 ```
 
-Functions can be defined in any order and call each other. A call always has parentheses, even without arguments. A name can end with `?`, as in `def even?(n: Int) -> Bool`. A function can also receive a [block](#in-your-own-functions).
+Functions can be defined in any order and call each other. A call always has parentheses, even without arguments. A name can end with `?`, as in `def even?(n: Int) -> Bool`. A function can also receive a [block](#in-your-own-functions), or work [for any type](#functions-for-any-type).
 
 ## Control flow
 
@@ -300,6 +300,42 @@ print(seen)
 
 A block goes from a function to the functions it calls, and nowhere else: a variable, an array or a struct cannot hold one, and `export def` cannot receive one.
 
+## Functions for any type
+
+`<T>` after the name of a function stands for a type that each call decides. It is written as in Soli.
+
+```zeus run
+def largest<T>(xs: T[]) -> T
+  best = xs[0]
+  for x in xs
+    best = x if x > best
+  end
+  best
+end
+
+def group<T, K>(xs: T[], key: Fn(T) -> K) -> K[]
+  let keys: K[] = []
+  for x in xs
+    k = key(x)
+    keys.push(k) unless keys.any? { |other| other == k }
+  end
+  keys
+end
+
+print(largest([3, 9, 2]), largest(["fig", "pear"]))
+print(group([1, 2, 3, 4]) { |n| n % 2 == 0 }.length)
+```
+
+```output
+9 pear
+2
+```
+
+- A call never names the type: Zeus finds it in the arguments, or in what a block gives. So each type has to appear in a parameter.
+- Zeus compiles one version of the function for each type, as fast as if you had written it for that type.
+- The body can do anything with a `T`. If a type does not allow it, the error is [at the call](/docs/errors#e0213-a-type-that-a-function-cannot-take).
+- An `export def` has only one version, so it writes its types.
+
 ## Hashes
 
 ```zeus run
@@ -435,4 +471,4 @@ A program that uses only what the two languages share prints the same thing in b
 
 ## Not in the language yet
 
-Threads, generics, explicit vectors, GPU code. The compiler runs on Linux and macOS, not on Windows.
+Threads, structs for any type, explicit vectors, GPU code. The compiler runs on Linux and macOS, not on Windows.

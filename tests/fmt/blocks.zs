@@ -66,3 +66,6 @@ end
 t=xs.map{|x|-x}.map{|x|[x]}.sort_by(fn(r)-r[0])
 u=xs.map(fn(x)[x])
 v=(xs.map{|x|x}).length|1
+def  pair< T,U >( x:T,f:Fn( T )->U )->Hash<Int,Hash<Int,U>>
+{ 1:{1:f( x )} }
+end

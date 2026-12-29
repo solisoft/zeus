@@ -258,7 +258,7 @@ impl<'a> Gen<'a> {
         ids.iter().for_each(|&id| seen[id] = true);
         let mut next: Vec<usize> = Vec::new();
         let mut globals = String::new();
-        for &id in ids {
+        for &id in ids.iter().filter(|&&id| !self.m.fns[id].generic) {
             let p = &pieces[id];
             globals.push_str(&p.globals);
             let hidden = "define hidden fastcc";
@@ -435,6 +435,9 @@ impl<'a> Gen<'a> {
     fn function(&mut self, id: usize) -> (String, String) {
         let m = self.m;
         let f = &m.fns[id];
+        if f.generic {
+            return Default::default();
+        }
         let types: Vec<String> = f.params.iter().map(|(_, t)| self.reg(t)).collect();
         let ret = self.reg(&f.ret);
         if f.kind == FnKind::Extern {

@@ -191,8 +191,12 @@ pub struct FnDecl {
     pub kind: FnKind,
     pub name: String,
     pub name_span: Span,
+    /// The names of the types that a call decides: `<T>`.
+    pub generics: Vec<(String, Span)>,
     pub params: Vec<Param>,
     pub ret: Option<TypeExpr>,
+    /// Its first line, from `def` to the type it returns.
+    pub head: Span,
     pub body: Vec<Stmt>,
     pub span: Span,
 }

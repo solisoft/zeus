@@ -161,6 +161,16 @@ impl Parser {
             return self.unexpected("`def`");
         }
         let (name, name_span) = self.ident("a function name")?;
+        let mut generics = Vec::new();
+        if self.eat_op("<") {
+            loop {
+                generics.push(self.ident("the name of a type, such as `T`")?);
+                if !self.eat_op(",") {
+                    break;
+                }
+            }
+            self.op(">")?;
+        }
         let mut params = Vec::new();
         if self.eat_op("(") {
             while !self.eat_op(")") {
@@ -177,7 +187,8 @@ impl Parser {
             }
         }
         let ret = if self.eat_op("->") { Some(self.ty()?) } else { None };
-        let mut span = start.to(self.prev());
+        let head = start.to(self.prev());
+        let mut span = head;
         self.end_of_stmt()?;
         let mut body = Vec::new();
         if kind != FnKind::Extern {
@@ -185,7 +196,7 @@ impl Parser {
             self.i += 1;
             span = start.to(self.prev());
         }
-        Ok(FnDecl { kind, name, name_span, params, ret, body, span })
+        Ok(FnDecl { kind, name, name_span, generics, params, ret, head, body, span })
     }
 
     fn structure(&mut self) -> Res<StructDecl> {

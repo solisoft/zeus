@@ -1,0 +1,328 @@
+//! Generic functions. Their body is checked once with types that are not known,
+//! which finds the errors that every call would have. Each call then decides the
+//! types, and a version of the function is compiled for them.
+
+use super::{Checker, Sig, same};
+use crate::ast::*;
+use crate::diag::{Diag, Span};
+use crate::ir::*;
+
+/// A generic function with its types.
+pub struct Version {
+    /// Its place in the program.
+    of: usize,
+    types: Vec<Ty>,
+    /// The call that needed it first, and the version that has this call.
+    call: Span,
+    from: Option<usize>,
+}
+
+/// More versions than that come from a function that calls itself with a larger
+/// type each time.
+const MOST: usize = 1000;
+
+/// What a call knows of the types so far.
+type Types = Vec<(String, Option<Ty>)>;
+
+impl<'a> Checker<'a> {
+    pub fn generic_names(&mut self, f: &FnDecl) {
+        for (i, (name, span)) in f.generics.iter().enumerate() {
+            let taken = super::TYPES.contains(&name.as_str()) || self.structs.iter().any(|s| s.name == *name);
+            if taken || f.generics[..i].iter().any(|(n, _)| n == name) {
+                self.err(Diag::new("E0207", *span, format!("the type `{name}` already exists")));
+            } else if !name.starts_with(|c: char| c.is_ascii_uppercase()) {
+                self.err(Diag::new("E0207", *span, "the name of a type starts with a capital letter"));
+            } else if !f.params.iter().any(|p| mentions(&p.ty, name)) {
+                let msg = format!("no parameter has the type `{name}`, so a call cannot tell what it is");
+                self.err(Diag::new("E0213", *span, msg));
+            }
+        }
+        if let (true, Some((_, span))) = (f.kind != FnKind::Normal, f.generics.first()) {
+            let msg = "a function that C can call has only one version, so its types are written";
+            self.err(Diag::new("E0211", *span, msg));
+        }
+    }
+
+    pub fn shape(&mut self, f: &FnDecl) -> (Vec<(String, Ty)>, Ty) {
+        let params = f.params.iter().map(|p| (p.name.clone(), self.param_ty(&p.ty))).collect();
+        (params, f.ret.as_ref().map_or(Ty::Void, |t| self.ty(t)))
+    }
+
+    /// Runs `what` while the types of `f` are not known: nothing that depends on
+    /// them is an error.
+    pub fn with_unknown<T>(&mut self, f: &FnDecl, what: impl FnOnce(&mut Self) -> T) -> T {
+        self.generics = f.generics.iter().map(|(n, _)| (n.clone(), Ty::Error)).collect();
+        let out = what(self);
+        self.generics.clear();
+        out
+    }
+
+    /// The type written in a function, once a call has decided what it needs.
+    /// What is wrong with it was reported with the function.
+    fn written<T>(&mut self, types: &Types, what: impl FnOnce(&mut Self) -> T) -> T {
+        let known = types.iter().map(|(n, t)| (n.clone(), t.clone().unwrap_or(Ty::Error))).collect();
+        let outer = std::mem::replace(&mut self.generics, known);
+        let before = self.diags.len();
+        let out = what(self);
+        self.diags.truncate(before);
+        self.generics = outer;
+        out
+    }
+    fn decided(&mut self, t: &TypeExpr, types: &Types) -> Option<Ty> {
+        let open = types.iter().any(|(n, known)| known.is_none() && mentions(t, n));
+        if open { None } else { Some(self.written(types, |c| c.ty(t))) }
+    }
+
+    // ---- calls --------------------------------------------------------------
+
+    pub fn call_function(&mut self, f: usize, name: &str, args: &[Expr], span: Span) -> TExpr {
+        let decl = self.fns.get(f).filter(|f| !f.generics.is_empty());
+        let mut types: Types = decl.map_or(Vec::new(), |f| f.generics.iter().map(|(n, _)| (n.clone(), None)).collect());
+        let (params, mut ret) = (self.sigs[f].params.clone(), self.sigs[f].ret.clone());
+        if decl.is_none() {
+            self.calls.push(f);
+        }
+        if !self.count(&format!("`{name}`"), params.len(), args.len(), span) {
+            return TExpr { ty: if ret == Ty::Void { Ty::Error } else { ret }, ..self.bad(span) };
+        }
+        let block = |t: &Ty| matches!(t, Ty::Fn(..));
+        let mut out: Vec<TExpr> = args.iter().map(|a| self.bad(a.span)).collect();
+        // A literal takes the type that the other arguments decide.
+        for late in [false, true] {
+            for (i, (a, (_, t))) in args.iter().zip(&params).enumerate() {
+                if block(t) || late != (decl.is_some() && is_literal(a)) {
+                    continue;
+                }
+                out[i] = match decl {
+                    Some(d) => self.argument(a, &d.params[i].ty, &mut types),
+                    None => self.typed(a, t),
+                };
+            }
+        }
+        // The result is new, or was reached through an argument. So is what the
+        // function gives to a block, and what the block gives back may be old.
+        let mut reg = out.iter().fold(self.fresh(), |r, a| r.join(a.reg));
+        let mut takes_reg = reg;
+        if params.iter().any(|(_, t)| matches!(t, Ty::Fn(_, gives) if **gives == Ty::Error || self.holds_refs(gives))) {
+            takes_reg.lo = 0;
+        }
+        for (i, (a, (_, t))) in args.iter().zip(&params).enumerate() {
+            let Ty::Fn(takes, gives) = t else { continue };
+            let (block, gave) = match decl.map(|d| &d.params[i].ty) {
+                Some(TypeExpr::Fn(takes, gives, _)) => {
+                    self.block_argument(name, a, (takes, gives), &mut types, takes_reg)
+                }
+                _ => self.closure(name, a, takes, Some(gives), takes_reg),
+            };
+            out[i] = block;
+            reg = reg.join(gave);
+        }
+        let mut f = f;
+        if let Some(d) = decl {
+            (f, ret) = match self.version(f, d, &types, span) {
+                Some(v) => (v, self.sigs[v].ret.clone()),
+                None => {
+                    self.calls.push(f);
+                    let ty = d.ret.as_ref().map(|t| self.written(&types, |c| c.ty(t)));
+                    return TExpr { ty: ty.unwrap_or(Ty::Void), ..self.bad(span) };
+                }
+            };
+            self.calls.push(f);
+        }
+        self.mk(TKind::Call(f, out), ret, reg, span)
+    }
+
+    /// An argument whose type `t` may depend on the call.
+    fn argument(&mut self, a: &Expr, t: &TypeExpr, types: &mut Types) -> TExpr {
+        let before = self.diags.len();
+        let value = match self.decided(t, types) {
+            Some(want) => self.typed(a, &want),
+            None => {
+                let value = self.value(a, None);
+                learn(t, &value.ty, types);
+                match self.decided(t, types) {
+                    Some(want) => self.coerce(value, &want),
+                    None if value.ty == Ty::Error => value,
+                    None => {
+                        let msg =
+                            format!("`{}` is needed here, and this is {}", self.text(t.span()), self.name(&value.ty));
+                        self.err(Diag::new("E0202", a.span, msg));
+                        self.bad(a.span)
+                    }
+                }
+            }
+        };
+        let known = types.iter().find(|(n, known)| known.is_some() && mentions(t, n)).cloned();
+        if let (Some((n, Some(ty))), Some(i)) = (known, (self.diags.len() > before).then_some(self.diags.len() - 1)) {
+            let help = format!("`{n}` is {} in this call", self.name(&ty));
+            self.diags[i].help.get_or_insert(help);
+        }
+        value
+    }
+
+    /// A block whose types may depend on the call. What it gives can decide one.
+    fn block_argument(
+        &mut self,
+        name: &str,
+        a: &Expr,
+        (takes, gives): (&[TypeExpr], &TypeExpr),
+        types: &mut Types,
+        reg: Region,
+    ) -> (TExpr, Region) {
+        // The parameter of the caller has all its types.
+        if let ExprKind::Name(n) = &a.kind
+            && let Some(v) = self.lookup(n)
+            && let Ty::Fn(own, _) = self.vars[v].ty.clone()
+        {
+            takes.iter().zip(&own).for_each(|(t, own)| learn(t, own, types));
+        }
+        let mut known = Vec::new();
+        for t in takes {
+            let Some(t) = self.decided(t, types) else {
+                let msg = format!("the other arguments do not tell what `{}` is", self.text(t.span()));
+                self.err(Diag::new("E0213", a.span, msg));
+                return (self.bad(a.span), Region::NONE);
+            };
+            known.push(t);
+        }
+        let want = match gives {
+            TypeExpr::Name(n, _) if n == "Void" => Some(Ty::Void),
+            t => self.decided(t, types),
+        };
+        let (block, gave) = self.closure(name, a, &known, want.as_ref(), reg);
+        if let (None, Ty::Fn(_, own)) = (want, &block.ty) {
+            learn(gives, own, types);
+            if self.decided(gives, types).is_none_or(|t| !same(&t, own)) {
+                let msg = format!("this block gives {}, and `{}` is needed", self.name(own), self.text(gives.span()));
+                self.err(Diag::new("E0202", a.span, msg));
+            }
+        }
+        (block, gave)
+    }
+
+    // ---- versions -----------------------------------------------------------
+
+    /// The function `f` for these types. `None` when one of them is not known,
+    /// because of an error or because the caller is generic itself.
+    fn version(&mut self, f: usize, decl: &FnDecl, types: &Types, call: Span) -> Option<usize> {
+        let types: Vec<Ty> = types.iter().map(|(_, t)| t.clone().filter(|t| !unknown(t))).collect::<Option<_>>()?;
+        let first = self.sigs.len() - self.versions.len();
+        if let Some(i) = self.versions.iter().position(|v| v.of == f && v.types == types) {
+            return Some(first + i);
+        }
+        let names: Vec<String> = types.iter().map(|t| self.name(t)).collect();
+        let known = decl.generics.iter().map(|(n, _)| n.clone()).zip(types.iter().cloned().map(Some)).collect();
+        let (params, ret) = self.written(&known, |c| c.shape(decl));
+        let sig = Sig {
+            // No call can write this name.
+            name: format!("{}<{}>", decl.name, names.join(", ")),
+            private: self.sigs[f].private,
+            params,
+            ret,
+            name_span: decl.name_span,
+            generic: false,
+        };
+        self.sigs.push(sig);
+        self.versions.push(Version { of: f, types, call, from: self.current });
+        Some(self.sigs.len() - 1)
+    }
+
+    /// Checks the versions that the calls need, which may need others.
+    pub fn versions(&mut self, fns: &mut Vec<Func>) {
+        let broken: Vec<bool> = self
+            .fns
+            .iter()
+            .map(|f| self.diags.iter().any(|d| f.span.start <= d.span.start && d.span.end <= f.span.end))
+            .collect();
+        let first = self.fns.len();
+        let mut i = 0;
+        while i < self.versions.len() {
+            let Version { of, types, .. } = &self.versions[i];
+            let (of, types) = (*of, types.clone());
+            let decl = &self.fns[of];
+            self.generics = decl.generics.iter().map(|(n, _)| n.clone()).zip(types).collect();
+            self.current = Some(i);
+            let before = self.diags.len();
+            let mut f = self.function(first + i, decl);
+            let errors = self.diags.split_off(before);
+            if let (Some(d), false) = (errors.into_iter().min_by_key(|d| d.span.start), broken[of]) {
+                self.does_not_work(i, d);
+            }
+            f.name = self.sigs[first + i].name.clone();
+            f.symbol = f.symbol.replacen(&decl.name, &f.name, 1);
+            f.made_from = Some(of);
+            fns.push(f);
+            i += 1;
+            if i == MOST {
+                let v = &self.versions[i - 1];
+                let msg = format!("`{}` needs a new type each time it calls itself", self.fns[v.of].name);
+                self.err(Diag::new("E0213", self.fns[v.of].name_span, msg));
+                break;
+            }
+        }
+        self.generics.clear();
+        self.current = None;
+    }
+
+    /// Reports an error of a version where the program asked for these types.
+    fn does_not_work(&mut self, i: usize, d: Diag) {
+        let mut i = i;
+        while let Some(from) = self.versions[i].from {
+            i = from;
+        }
+        let v = &self.versions[i];
+        let decl = &self.fns[v.of];
+        let types: Vec<String> =
+            decl.generics.iter().zip(&v.types).map(|((n, _), t)| format!("`{n}` = {}", self.name(t))).collect();
+        let msg = format!("`{}` does not work with {}", decl.name, types.join(" and "));
+        let (file, line, _) = self.src.at(d.span.start);
+        let help = format!("at {}:{line}, {}", file.path, d.message);
+        self.err(Diag::new("E0213", v.call, msg).help(help));
+    }
+}
+
+fn mentions(t: &TypeExpr, name: &str) -> bool {
+    match t {
+        TypeExpr::Name(n, _) => n == name,
+        TypeExpr::Array(t, _) => mentions(t, name),
+        TypeExpr::Hash(k, v, _) => mentions(k, name) || mentions(v, name),
+        TypeExpr::Fn(params, ret, _) => params.iter().any(|t| mentions(t, name)) || mentions(ret, name),
+    }
+}
+
+/// Finds in the type of a value the types that `t` leaves open.
+fn learn(t: &TypeExpr, ty: &Ty, types: &mut Types) {
+    match (t, ty) {
+        (TypeExpr::Name(n, _), ty) => {
+            if let Some((_, known)) = types.iter_mut().find(|(m, known)| m == n && known.is_none()) {
+                *known = Some(ty.clone());
+            }
+        }
+        (TypeExpr::Array(t, _), Ty::Array(ty)) => learn(t, ty, types),
+        (TypeExpr::Hash(k, v, _), Ty::Hash(key, value)) => {
+            learn(k, key, types);
+            learn(v, value, types);
+        }
+        _ => {}
+    }
+}
+
+pub fn unknown(t: &Ty) -> bool {
+    match t {
+        Ty::Error => true,
+        Ty::Array(t) => unknown(t),
+        Ty::Hash(k, v) => unknown(k) || unknown(v),
+        _ => false,
+    }
+}
+
+/// Does it leave a doubt about its type? `1` can be a Float, and `[]` anything.
+fn is_literal(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Int(_) | ExprKind::Float(_) => true,
+        ExprKind::Neg(e) => is_literal(e),
+        ExprKind::Array(items) => items.iter().all(is_literal),
+        ExprKind::Hash(items) => items.is_empty(),
+        _ => false,
+    }
+}

@@ -34,6 +34,10 @@ A block given to a function of the program becomes a function of its own. The ca
 
 `sort` turns each element into a 64-bit number that sorts like it, and orders these numbers one byte at a time. Texts go by groups of 8 bytes, and only as far as needed to tell them apart.
 
+## How functions for any type are compiled
+
+The body of a function with a `<T>` is checked once with a type that agrees with everything. That finds what is wrong for every type, even if nothing calls the function. Each call then decides the types, and the function is checked and compiled again for them, once for each different list of types. What fails there is reported at the call, as `E0213`.
+
 ## How lifetimes are checked
 
 Each value has a `Region`: two arena depths, where 0 is the program itself, 1 the caller's arena, and 2 and up the `arena` blocks around the code.

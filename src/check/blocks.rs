@@ -20,7 +20,9 @@ pub enum Give {
     /// A variable, made for the first value when there are several.
     Var { var: Option<usize>, want: Option<Ty>, level: usize },
     /// The function that called the block. `reg` covers all that it was given.
-    Caller { ret: Ty, level: usize, reg: Region },
+    /// Nobody knows the type `ret` before the first value when a generic
+    /// function leaves it to its block.
+    Caller { ret: Option<Ty>, level: usize, reg: Region },
 }
 
 type Lines<'e> = (Vec<(String, Span)>, std::borrow::Cow<'e, [Stmt]>);
@@ -140,7 +142,7 @@ impl Checker<'_> {
         let want = match &to {
             Give::Var { var: Some(v), .. } => Some(self.vars[*v].ty.clone()),
             Give::Var { want, .. } => want.clone(),
-            Give::Caller { ret, .. } => Some(ret.clone()),
+            Give::Caller { ret, .. } => ret.clone(),
         };
         // A block inside this expression has its own.
         let value = match &want {
@@ -158,7 +160,8 @@ impl Checker<'_> {
                 self.vars[v].reg = self.vars[v].reg.join(reg);
                 TStmt::Set { var: v, path: Vec::new(), value }
             }
-            Give::Caller { reg, .. } => {
+            Give::Caller { ret, reg, .. } => {
+                ret.get_or_insert_with(|| value.ty.clone());
                 *reg = reg.join(value.reg);
                 TStmt::Return(Some(value))
             }
@@ -343,18 +346,19 @@ impl Checker<'_> {
 
     /// The block given to a function, and what it gives back. `reg` is what the
     /// function can reach, and so what it can give to the block.
-    pub fn closure(&mut self, name: &str, e: &Expr, takes: &[Ty], gives: &Ty, reg: Region) -> (TExpr, Region) {
-        let ty = Ty::Fn(takes.to_vec(), Box::new(gives.clone()));
+    pub fn closure(&mut self, name: &str, e: &Expr, takes: &[Ty], gives: Option<&Ty>, reg: Region) -> (TExpr, Region) {
         if let ExprKind::Name(n) = &e.kind
             && let Some(v) = self.lookup(n)
-            && self.vars[v].ty == ty
+            && let Ty::Fn(own, gives_own) = self.vars[v].ty.clone()
+            && own == takes
+            && gives.is_none_or(|g| *g == *gives_own)
         {
             // The caller of this function may keep what its block receives.
             if reg.hi > 1 && takes.iter().any(|t| self.refs(t)) {
                 let msg = format!("`{name}` may give `{n}` a value that is freed when this `arena` ends");
                 self.err(Diag::new("E0301", e.span, msg).help(format!("call `{name}` outside the `arena`")));
             }
-            let given = self.mk(TKind::Error, gives.clone(), Region { lo: 0, hi: 1 }, e.span).reg;
+            let given = self.mk(TKind::Error, *gives_own, Region { lo: 0, hi: 1 }, e.span).reg;
             return (self.read(v, e.span), given);
         }
         let Some((params, body)) = self.lines(name, e, takes.len()) else {
@@ -368,23 +372,25 @@ impl Checker<'_> {
             vars.push(self.bind(name, t.clone(), reg, true));
         }
         let mut body = body.to_vec();
-        if *gives != Ty::Void {
+        let silent = gives == Some(&Ty::Void);
+        if !silent {
             end_with(&mut body, &StmtKind::Give);
         }
-        let to = Give::Caller { ret: gives.clone(), level: self.level, reg: Region::NONE };
+        let to = Give::Caller { ret: gives.cloned(), level: self.level, reg: Region::NONE };
         let (outer, loops) = (self.give.replace(to), std::mem::take(&mut self.loops));
         let before = self.diags.len();
         let body = self.block(&body);
         self.loops = loops;
-        let given = match std::mem::replace(&mut self.give, outer) {
-            Some(Give::Caller { reg, .. }) => reg,
-            _ => Region::NONE,
+        let (gives, given) = match std::mem::replace(&mut self.give, outer) {
+            Some(Give::Caller { ret, reg, .. }) => (ret.unwrap_or(Ty::Error), reg),
+            _ => (Ty::Error, Region::NONE),
         };
         self.scopes.pop();
-        if *gives != Ty::Void && !returns(&body) && self.diags.len() == before {
+        if !silent && !returns(&body) && self.diags.len() == before {
             self.no_value(e.span);
         }
-        let block = Block { params: vars, own: first..self.vars.len(), body, ret: gives.clone() };
+        let ty = Ty::Fn(takes.to_vec(), Box::new(gives.clone()));
+        let block = Block { params: vars, own: first..self.vars.len(), body, ret: gives };
         (self.plain(TKind::Block(Box::new(block)), ty, e.span), given)
     }
 }
