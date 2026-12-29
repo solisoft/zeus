@@ -10,6 +10,7 @@ import re
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 from common import ROOT, Missing, Work
 
@@ -23,7 +24,7 @@ NAMES = {MEMORY: "sanitize_address", THREADS: "sanitize_thread"}
 
 def runtime(kind, folder):
     """The runtime, compiled once for many programs."""
-    work, out = Work(folder), f"runtime-{kind}.o"
+    work, out = Work(Path(folder) / f"runtime-{kind}"), "runtime.o"
     # Some systems have it in a package of its own.
     work.write("empty.c", "int main(void) { return 0; }")
     if work.run("clang", f"-fsanitize={kind}", "empty.c", "-o", "empty", limit=False).returncode:
