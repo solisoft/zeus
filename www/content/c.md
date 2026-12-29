@@ -25,11 +25,11 @@ int32_t stats_summary(const double *xs, int64_t xs_len, double *out, int64_t out
 | `Float32` | `float` | `float *result` |
 | `Bool`, `Byte` | `uint8_t` | `uint8_t *result` |
 | `String` | `const char *`, and its length in bytes | `char **result, int64_t *result_len` |
-| `Int[]`, `Float[]`, `Float32[]`, `Bool[]`, `Byte[]` | an address and a number of elements | not possible |
+| `Float[]`, and the other arrays of numbers and `Bool` | `double *`, and its number of elements | `double **result, int64_t *result_len` |
 
 An array is used in place, without a copy. It is `const` when the compiler has proved that the function only reads it.
 
-To return several values, or an array, let the caller pass an array to fill, as `summary` does with `out`.
+To return several values, return an array, or let the caller pass one to fill, as `summary` does with `out`. Filling saves the copy that a returned array costs.
 
 ## Calling it
 
@@ -63,7 +63,7 @@ index 1 is out of bounds (length 1) at examples/stats.zs:17:7
 
 A failure frees everything the call had allocated. The message belongs to the thread and is replaced by its next failure, so two threads can call the library at the same time.
 
-A `String` result was allocated for the caller, who releases it with `stats_free(text)`.
+A `String` or an array that comes back was allocated for the caller, who releases it with `stats_free(result)`.
 
 ## Traps
 
@@ -92,9 +92,9 @@ typedef struct {
 const char *zeus_manifest(void);
 int32_t     zeus_call(int32_t index, const ZSlot *args, ZSlot *result);
 const char *zeus_error(void);
-void        zeus_free(void *text);
+void        zeus_free(void *result);
 ```
 
-A number goes in `i` or `f`. A string or an array puts its address in `p` and its length in `len`. The four names are the same in every library, so load each one with `dlopen(path, RTLD_LOCAL)`.
+A number goes in `i` or `f`. A string or an array puts its address in `p` and its length in `len`, for an argument as for a result. The four names are the same in every library, so load each one with `dlopen(path, RTLD_LOCAL)`.
 
-The manifest's `abi` field is the version of this convention, now 1. Refuse a library that has another.
+The manifest's `abi` field is the version of this convention: 1, or 2 for a library with a function that returns an array. Refuse a library that has another.

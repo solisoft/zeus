@@ -2,6 +2,18 @@
 
 What each version brings, the newest first.
 
+## 0.3, in progress
+
+Not released yet.
+
+**Libraries**
+
+- An `export def` can return an array of numbers or of `Bool`: Python receives an `array.array`, and C an address and a length. [From C](/docs/c#the-header), [from Python](/docs/python#what-crosses)
+
+**Speed**
+
+- Large arrays fill about three times faster on Linux: adding five million integers one by one takes 18 ms instead of 67. Zeus asks the system for large pages of memory.
+
 ## 0.2.0, December 29, 2026
 
 Hashes, programs of several files, macOS, and binaries to [download](/docs/getting-started#install).

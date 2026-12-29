@@ -303,13 +303,12 @@ impl Checker<'_> {
                 self.err(Diag::new("E0211", p.ty.span(), msg).help(format!("the types allowed here are {what}")));
             }
         }
-        let ok = scalar(ret) || *ret == Ty::Void || export && *ret == Ty::Str;
+        let ok =
+            scalar(ret) || *ret == Ty::Void || export && (*ret == Ty::Str || matches!(ret, Ty::Array(t) if scalar(t)));
         if let (false, Some(t)) = (ok, &f.ret) {
             let msg = format!("`{}` cannot be returned to C", self.name(ret));
-            self.err(
-                Diag::new("E0211", t.span(), msg)
-                    .help("fill an array that the caller passes in, and return its length"),
-            );
+            let what = if export { "a number, a Bool, a String or an array of numbers" } else { "a number or a Bool" };
+            self.err(Diag::new("E0211", t.span(), msg).help(format!("a function can return {what} here")));
         }
     }
 

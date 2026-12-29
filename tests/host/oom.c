@@ -52,5 +52,16 @@ int main(void) {
     good();
     assert(live <= 1);
   }
+  // The copy of an array for the caller is the last allocation.
+  long fails = 0;
+  for (int bad = 1; bad; ) {
+    int64_t *xs = NULL, len = -1;
+    calls = 0, fail_at = ++fails;
+    bad = oom_squares(100000, &xs, &len);
+    assert(bad ? !xs && len == -1 : len == 100000 && xs[99999] == 99999LL * 99999);
+    oom_free(xs);
+    assert(live <= 1);
+  }
+  assert(fails > 3);
   printf("%ld allocations failed in turn\n", count);
 }

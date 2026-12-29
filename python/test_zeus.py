@@ -136,6 +136,20 @@ class Difference(unittest.TestCase):
         with self.assertRaisesRegex(TypeError, "`x` must be a Float32, got str"):
             singles.half("0.2")
 
+    def test_arrays_come_back(self):
+        results = library("results")
+        self.assertEqual(results.squares(4), array("q", [0, 1, 4, 9]))
+        self.assertEqual(results.squares(0), array("q"))
+        self.assertEqual(results.halves([1, 5]), array("d", [0.5, 2.5]))
+        self.assertEqual(results.singles([0.1]), array("f", [0.1]))
+        self.assertEqual(results.letters("é"), "é".encode())
+        self.assertEqual(results.positive([3, -1]), [True, False])
+        # What came back is a copy: the library keeps nothing of it.
+        xs = array("q", [1, 2])
+        ys = results.same(xs)
+        xs[1] = 5
+        self.assertEqual((list(xs), list(ys)), ([7, 5], [7, 2]))
+
     def test_an_endless_recursion_is_an_error(self):
         down = library("deep").down
 

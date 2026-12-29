@@ -35,11 +35,11 @@ Loading a library runs native code. Never build the path from a request.
 | `Bool` | a `bool` | a `bool` |
 | `Byte` | an `int` from 0 to 255 | an `int` |
 | `String` | a `str` | a `str` |
-| `Float[]` | `array("d")` or a NumPy array of `float64` | |
-| `Float32[]` | `array("f")` or a NumPy array of `float32` | |
-| `Int[]` | `array("q")` or a NumPy array of `int64` | |
-| `Byte[]` | `bytes`, `bytearray` or `array("B")` | |
-| `Bool[]` | a NumPy array of `bool` | |
+| `Float[]` | `array("d")` or a NumPy array of `float64` | an `array("d")` |
+| `Float32[]` | `array("f")` or a NumPy array of `float32` | an `array("f")` |
+| `Int[]` | `array("q")` or a NumPy array of `int64` | an `array("q")` |
+| `Byte[]` | `bytes`, `bytearray` or `array("B")` | `bytes` |
+| `Bool[]` | a NumPy array of `bool` | a list of `bool` |
 
 An argument of the wrong type is a `TypeError` that names it.
 
@@ -48,6 +48,8 @@ An argument of the wrong type is a `TypeError` that names it.
 Zeus works in the memory of the Python array, so a large one costs nothing to pass, and what the function writes is there after the call. A slice with a step is refused, because its items are not side by side.
 
 A list is copied, so it is accepted only where the function does not write.
+
+An array that a function returns is copied too. `numpy.frombuffer(result)` makes a NumPy array of it without another copy.
 
 A call by itself takes about 3 µs. Make one call over an array instead of one for each element.
 

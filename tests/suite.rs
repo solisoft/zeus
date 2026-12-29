@@ -389,7 +389,14 @@ fn is_called_from_python() {
         return;
     }
     let tmp = Temp::new("python");
-    for file in ["examples/stats", "examples/diff", "tests/lib/writes", "tests/lib/deep", "tests/lib/singles"] {
+    for file in [
+        "examples/stats",
+        "examples/diff",
+        "tests/lib/writes",
+        "tests/lib/deep",
+        "tests/lib/singles",
+        "tests/lib/results",
+    ] {
         let so = tmp.lib(file.rsplit('/').next().unwrap());
         let out = zeus(&["build", &format!("{file}.zs"), "--lib", "-o", &so]);
         assert!(out.status.success(), "{}", text(&out.stderr));

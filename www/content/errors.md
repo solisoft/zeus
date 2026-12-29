@@ -144,7 +144,7 @@ const START = clock()
 
 ### E0211: a type that cannot cross to C
 
-`extern def` takes and returns numbers and `Bool`. `export def` also takes `String` and arrays of numbers, and can return a `String`.
+`extern def` takes and returns numbers and `Bool`. `export def` also takes `String` and arrays of numbers, and can return any of these.
 
 ```zeus E0211
 export def words(text: String) -> String[]
@@ -152,7 +152,7 @@ export def words(text: String) -> String[]
 end
 ```
 
-Fill an array that the caller passes in, and return its length.
+Return one `String` with a separator, or the positions of the words in an `Int[]`.
 
 ### E0212: an empty array or hash without a type
 

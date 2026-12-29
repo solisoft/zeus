@@ -38,6 +38,7 @@ extern _Thread_local char z_error[512];
 extern _Thread_local ZArena *z_top;
 
 _Noreturn void zs_fail(int32_t line, int32_t col, const char *msg);
+void *zs_memory(size_t size);
 void zs_arena_open(ZArena *a);
 void zs_arena_close(ZArena *a);
 

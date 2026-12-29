@@ -36,7 +36,7 @@ Loading a library runs native code with the rights of the application. Never bui
 | `Int[]`, `Float[]`, `Bool[]` | an array | |
 | `Byte[]` | an array, or a string or `Bytes` that the function only reads | |
 
-`Float32` does not cross yet: Soli refuses a library that exports a function with one.
+`Float32` and arrays as results do not cross yet: Soli refuses a library with a function that has one.
 
 An argument of the wrong type is an error that names it, such as `` Stats.summary: `xs[1]` must be a Float, got string ``.
 

@@ -4,6 +4,9 @@
 #include <errno.h>
 #include <math.h>
 #include <pthread.h>
+#ifdef __linux__
+#include <sys/mman.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -141,6 +144,22 @@ void zs_arena_close(ZArena *a) {
   z_top = a->outer;
 }
 
+// New memory, or an error. The system gives it one page of 4 KB at a time, on
+// the first write to each, which can take longer than filling it: for a large
+// block, ask for pages of 2 MB. It is a wish, and the memory is as good without.
+void *zs_memory(size_t size) {
+  char *p = malloc(size);
+  if (!p) zs_fail(0, 0, "out of memory");
+#ifdef __linux__
+  size_t huge = 2 << 20;
+  if (size >= 2 * huge) {
+    size_t skip = -(uintptr_t)p % huge;
+    madvise(p + skip, (size - skip) / huge * huge, MADV_HUGEPAGE);
+  }
+#endif
+  return p;
+}
+
 __attribute__((noinline, cold)) static void *alloc_slow(ZArena *a, size_t size) {
   size_t want = a->blocks ? a->blocks->size * 2 : BLOCK;
   if (want > BLOCK_MAX) want = BLOCK_MAX;
@@ -150,8 +169,7 @@ __attribute__((noinline, cold)) static void *alloc_slow(ZArena *a, size_t size) 
     b = z_spare;
     z_spare = NULL;
   } else {
-    b = malloc(want);
-    if (!b) zs_fail(0, 0, "out of memory");
+    b = zs_memory(want);
   }
   b->size = want;
   b->prev = a->blocks;

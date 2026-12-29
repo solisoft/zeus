@@ -22,7 +22,9 @@ from typing import Any
 
 __all__ = ["Error", "Library", "load"]
 
-ABI = 1
+# The versions of the calling convention that this module knows. The second one
+# adds arrays as results.
+ABI = (1, 2)
 # The items of an array: what `array.array` calls them, and the formats a buffer
 # may announce for the same bytes.
 ITEMS = {"Float": ("d", "d"), "Float32": ("f", "f"), "Int": ("q", "ql"), "Byte": ("B", "B"), "Bool": ("B", "?")}
@@ -90,6 +92,17 @@ def _lend(name: str, kind: str, writes: bool, value: Any) -> tuple[int, int, obj
     return ctypes.cast(ctypes.c_char_p(fixed), ctypes.c_void_p).value or 0, len(view), fixed
 
 
+def _received(kind: str, result: _Slot) -> Any:
+    """A copy of the text or the array that the library made for its caller."""
+    if kind in ("String", "Byte[]"):
+        data = ctypes.string_at(result.bits, result.len)
+        return data.decode(errors="replace") if kind == "String" else data
+    items = array(ITEMS[kind.removesuffix("[]")][0])
+    # Read where they are: `string_at` would be one more copy.
+    items.frombytes((ctypes.c_char * (result.len * items.itemsize)).from_address(result.bits))
+    return list(map(bool, items)) if kind == "Bool[]" else items
+
+
 class Library:
     """An open library: one method for each function it exports."""
 
@@ -106,8 +119,9 @@ class Library:
         except AttributeError:
             raise ImportError(f"{full} is not a Zeus library: build it with `zeus build FILE.zs --lib`") from None
         manifest = json.loads(lib.zeus_manifest())
-        if manifest["abi"] != ABI:
-            raise ImportError(f"{full} uses version {manifest['abi']} of the calling convention, and this module {ABI}")
+        if manifest["abi"] not in ABI:
+            known = " and ".join(map(str, ABI))
+            raise ImportError(f"{full} uses version {manifest['abi']} of the calling convention, and this module {known}")
         self._module: str = manifest["module"]
         for index, function in enumerate(manifest["functions"]):
             setattr(self, function["name"], _function(lib, self._module, index, function))
@@ -151,9 +165,9 @@ def _function(lib: ctypes.CDLL, module: str, index: int, about: dict[str, Any]) 
             raise Error(f"{name}: {lib.zeus_error().decode(errors='replace')}")
         if returns is None:
             return None
-        if returns == "String":
+        if returns == "String" or returns.endswith("[]"):
             try:
-                return ctypes.string_at(result.bits, result.len).decode(errors="replace") if result.len else ""
+                return _received(returns, result)
             finally:
                 lib.zeus_free(result.bits)
         if returns in ("Float", "Float32"):
