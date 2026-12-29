@@ -77,7 +77,7 @@ impl Checker<'_> {
         };
         let mut mine = |arr: &TExpr, idx: &'b TExpr, lanes: Option<&Ty>| {
             let (v, place) = (outside(arr)?, place(idx, lanes)?);
-            has.entry(v).or_insert(place).is(place).then_some(v)
+            (*has.entry(v).or_insert_with(|| place.clone()) == place).then_some(v)
         };
         // An expression of the turn's own element, or of the length, is no risk.
         let mut safe: HashSet<*const TExpr> = HashSet::new();
@@ -141,9 +141,9 @@ impl Checker<'_> {
         for (v, at) in written.keys().filter_map(|v| Some((v, read.get(v)?))) {
             let name = &self.vars[*v].name;
             let i = &self.vars[turn].name;
-            let idx = match has[v] {
+            let idx = match &has[v] {
                 Place::Item => i.clone(),
-                Place::Row(n) => format!("{i} * {} + j", self.src.slice(n.span)),
+                Place::Row(n) => format!("{i} * {} + j", n.text(|e| self.src.slice(e.span).to_string())),
             };
             let msg = format!("the turns write `{name}` at the same time, so a turn can only use `{name}[{idx}]`");
             errors.push(Diag::new("E0214", *at, msg).help("read one array and write another"));
@@ -166,7 +166,7 @@ impl Checker<'_> {
             }
             for (&r, &at) in used.iter().filter(|(r, _)| **r != w) {
                 let same = self.vars[r].ty == self.vars[w].ty;
-                let alike = has.get(&r).is_none_or(|place| place.is(has[&w]));
+                let alike = has.get(&r).is_none_or(|place| *place == has[&w]);
                 if same && !read.contains_key(&r) && alike
                     || !self.may_hold(&self.vars[r].ty, &self.vars[w].ty, &mut Vec::new())
                 {
