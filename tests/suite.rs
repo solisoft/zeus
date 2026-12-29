@@ -213,7 +213,7 @@ fn is_called_from_python() {
         return;
     }
     let tmp = Temp::new("python");
-    for file in ["examples/stats", "examples/diff", "tests/lib/writes"] {
+    for file in ["examples/stats", "examples/diff", "tests/lib/writes", "tests/lib/deep"] {
         let so = tmp.file(&format!("lib{}{}", file.rsplit('/').next().unwrap(), std::env::consts::DLL_SUFFIX));
         let out = zeus(&["build", &format!("{file}.zs"), "--lib", "-o", &so]);
         assert!(out.status.success(), "{}", text(&out.stderr));

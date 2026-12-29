@@ -168,6 +168,9 @@ pub struct Func {
     pub vars: Vec<Var>,
     pub body: Vec<TStmt>,
     pub calls: Vec<usize>,
+    /// It can be running more than once at the same time: it calls itself, or
+    /// something that calls it back.
+    pub recursive: bool,
     pub effects: Effects,
     pub span: Span,
 }

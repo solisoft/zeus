@@ -1,13 +1,20 @@
 // The Zeus runtime: arenas, strings, printing and failure. It is compiled with
 // every program, so it stays small.
+#define _GNU_SOURCE // pthread_getattr_np
 #include <errno.h>
 #include <math.h>
+#include <pthread.h>
 #include <setjmp.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <time.h>
+#include <unistd.h>
+#ifdef __linux__
+#include <sys/syscall.h>
+#endif
 
 typedef struct { const char *ptr; int64_t len; } ZStr;
 
@@ -17,6 +24,7 @@ typedef struct ZArena {
   char *ptr, *end;
   ZBlock *blocks;
   struct ZArena *outer;
+  char *limit; // where recursion stops, see `stack_limit`
 } ZArena;
 
 typedef struct { char *data; int64_t len, cap; ZArena *arena; } ZArray;
@@ -55,6 +63,9 @@ _Noreturn __attribute__((cold)) void zs_fail_overflow(int32_t line, int32_t col)
 }
 _Noreturn __attribute__((cold)) void zs_fail_zero(int32_t line, int32_t col) { fail(line, col, "division by zero"); }
 _Noreturn __attribute__((cold)) void zs_fail_empty(int32_t line, int32_t col) { fail(line, col, "`pop` on an empty array"); }
+_Noreturn __attribute__((cold)) void zs_fail_deep(int32_t line, int32_t col) {
+  fail(line, col, "too many nested calls: this function calls itself too deeply, or without end");
+}
 _Noreturn __attribute__((cold)) void zs_fail_assert(int32_t line, int32_t col) { fail(line, col, "assertion failed"); }
 _Noreturn __attribute__((cold)) void zs_fail_user(const ZStr *s, int32_t line, int32_t col) {
   char m[400];
@@ -70,10 +81,47 @@ _Noreturn __attribute__((cold)) void zs_fail_user(const ZStr *s, int32_t line, i
 // One block is kept per thread, so an arena in a loop does not call malloc.
 static _Thread_local ZBlock *z_spare;
 
+// The lowest address a recursive function may use. Below it there is room for
+// the runtime, and for the functions that do not recurse. Each arena carries
+// it, so a function reads it where its arena is. NULL checks nothing: the
+// caller runs on a stack that is not the thread's own, a coroutine for example.
+static char *stack_limit(void) {
+  static _Thread_local char *low, *high;
+  static _Thread_local int known;
+  if (!known) {
+    known = 1;
+#ifdef __APPLE__
+    high = pthread_get_stackaddr_np(pthread_self());
+    low = high - pthread_get_stacksize_np(pthread_self());
+#else
+    pthread_attr_t attr;
+    void *start;
+    size_t size;
+    struct rlimit max;
+    if (!pthread_getattr_np(pthread_self(), &attr)) {
+      if (!pthread_attr_getstack(&attr, &start, &size)) {
+        // The first thread's stack grows up to a limit, and some C libraries
+        // give the size it has now.
+        if (syscall(SYS_gettid) == getpid() && !getrlimit(RLIMIT_STACK, &max) && max.rlim_cur != RLIM_INFINITY)
+          start = (char *)start + size - max.rlim_cur, size = max.rlim_cur;
+        low = start;
+        high = low + size;
+      }
+      pthread_attr_destroy(&attr);
+    }
+#endif
+  }
+  char *here = __builtin_frame_address(0);
+  if (here < low || here >= high) return NULL;
+  size_t room = (size_t)(high - low) / 4;
+  return low + (room < 128 * 1024 ? room : 128 * 1024);
+}
+
 void zs_arena_open(ZArena *a) {
   a->ptr = a->end = NULL;
   a->blocks = NULL;
   a->outer = z_top;
+  a->limit = z_top ? z_top->limit : stack_limit();
   z_top = a;
 }
 

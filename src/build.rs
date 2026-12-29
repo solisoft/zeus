@@ -70,7 +70,7 @@ pub fn compile(m: &Module, src: &str, path: &Path, out: &Path, opts: &Options) -
     if opts.lib {
         cmd.args(["-DZS_LIB", "-shared", "-fPIC", "-fvisibility=hidden"]);
     }
-    cmd.arg(&ir).arg(&c).arg("-o").arg(out).arg("-lm");
+    cmd.arg(&ir).arg(&c).arg("-o").arg(out).args(["-lm", "-lpthread"]);
     let done = cmd.output().map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => "clang is not installed, and Zeus needs it to produce machine code".to_string(),
         _ => format!("cannot run clang: {e}"),

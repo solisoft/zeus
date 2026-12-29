@@ -14,7 +14,7 @@ pub struct Options {
 
 const HEADER: &str = "%str = type { ptr, i64 }
 %arr = type { ptr, i64, i64, ptr }
-%arena = type { ptr, ptr, ptr, ptr }
+%arena = type { ptr, ptr, ptr, ptr, ptr }
 
 declare void @zs_arena_open(ptr) nounwind
 declare void @zs_arena_close(ptr) nounwind
@@ -37,11 +37,13 @@ declare void @zs_fail_index(i64, i64, i32, i32) cold noreturn nounwind
 declare void @zs_fail_overflow(i32, i32) cold noreturn nounwind
 declare void @zs_fail_zero(i32, i32) cold noreturn nounwind
 declare void @zs_fail_empty(i32, i32) cold noreturn nounwind
+declare void @zs_fail_deep(i32, i32) cold noreturn nounwind
 declare void @zs_fail_assert(i32, i32) cold noreturn nounwind
 declare void @zs_fail_user(ptr, i32, i32) cold noreturn nounwind
 declare {i64, i1} @llvm.sadd.with.overflow.i64(i64, i64)
 declare {i64, i1} @llvm.ssub.with.overflow.i64(i64, i64)
 declare {i64, i1} @llvm.smul.with.overflow.i64(i64, i64)
+declare ptr @llvm.stacksave.p0()
 declare i64 @llvm.fptosi.sat.i64.f64(double)
 declare i64 @llvm.abs.i64(i64, i1)
 declare double @llvm.fabs.f64(double)
@@ -91,8 +93,8 @@ pub fn generate(m: &Module, src: &str, file: &str, opts: &Options) -> String {
         let _ = writeln!(out, "%S.{} = type {{ {} }}", s.name, fields.join(", "));
     }
     let _ = writeln!(out, "@zs_file = hidden constant [{} x i8] {}", file.len() + 1, bytes(file, true));
-    for (i, f) in m.fns.iter().enumerate() {
-        out.push_str(&g.function(f, i + 1 == m.fns.len()));
+    for id in 0..m.fns.len() {
+        out.push_str(&g.function(id));
     }
     out.push_str("@.true = private unnamed_addr constant [4 x i8] c\"true\"\n");
     out.push_str("@.false = private unnamed_addr constant [5 x i8] c\"false\"\n");
@@ -237,7 +239,9 @@ impl Gen<'_> {
 
     // ---- functions ----------------------------------------------------------
 
-    fn function(&mut self, f: &Func, is_main: bool) -> String {
+    fn function(&mut self, id: usize) -> String {
+        let m = self.m;
+        let f = &m.fns[id];
         let types: Vec<String> = f.params.iter().map(|(_, t)| self.reg(t)).collect();
         let ret = self.reg(&f.ret);
         if f.kind == FnKind::Extern {
@@ -262,21 +266,57 @@ impl Gen<'_> {
             let slot = self.vars[i].clone();
             self.store(t, &format!("%a{i}"), &slot, "");
         }
+        let store_params = std::mem::take(&mut self.body);
         self.block(&f.body);
         if !self.done {
             self.line(if f.ret == Ty::Void { "ret void" } else { "unreachable" });
         }
+        if id + 1 == m.fns.len() {
+            return format!(
+                "\ndefine hidden void @zs_main(ptr %arena) nounwind {{\nentry:\n{}{}}}\n",
+                self.slots, self.body
+            );
+        }
+        let body = std::mem::take(&mut self.body);
+        if f.recursive {
+            self.stack_check(f.span);
+        }
+        let check = std::mem::take(&mut self.body);
         let params: String = types.iter().enumerate().map(|(i, t)| format!(", {t} %a{i}")).collect();
-        let head = if is_main {
-            "hidden void @zs_main(ptr %arena".to_string()
-        } else {
-            format!("internal fastcc {ret} @\"z.{}\"(ptr %arena{params}", f.name)
-        };
-        let mut out = format!("\ndefine {head}) nounwind {{\nentry:\n{}{}}}\n", self.slots, self.body);
+        let me = format!("@\"z.{}\"(", f.name);
+        let copies = if loops(&f.body, id) { 0 } else { copies(&body, &me) };
+        let mut names: Vec<String> = (1..=copies).map(|i| format!("@\"z.{}.{i}\"(", f.name)).collect();
+        names.push(me.clone());
+        let slots = &self.slots;
+        let mut out = format!(
+            "\ndefine internal fastcc {ret} {me}ptr %arena{params}) nounwind {{\nentry:\n\
+             {slots}{check}{store_params}{}}}\n",
+            body.replace(&me, &names[0])
+        );
+        // Each copy calls the next, and the last one the function itself.
+        for pair in names.windows(2) {
+            let _ = write!(
+                out,
+                "\ndefine internal fastcc {ret} {}ptr %arena{params}) nounwind alwaysinline {{\nentry:\n\
+                 {slots}{store_params}{}}}\n",
+                pair[0],
+                body.replace(&me, &pair[1])
+            );
+        }
         if f.kind == FnKind::Export {
             out.push_str(&self.bridge(f, &types));
         }
         out
+    }
+
+    /// A recursion that never ends stops here, and not on a memory fault.
+    fn stack_check(&mut self, span: Span) {
+        let here = self.tmp("call ptr @llvm.stacksave.p0()");
+        let limit = self.tmp("getelementptr %arena, ptr %arena, i32 0, i32 4");
+        let limit = self.tmp(&format!("load ptr, ptr {limit}"));
+        let ok = self.tmp(&format!("icmp uge ptr {here}, {limit}"));
+        let at = self.at(span);
+        self.guard(&ok, &format!("@zs_fail_deep({at})"));
     }
 
     /// The same function with the C calling convention and its result behind a
@@ -924,6 +964,30 @@ impl Gen<'_> {
             _ => self.line(&format!("call void @zs_print_int(i64 {v})")),
         }
     }
+}
+
+/// Does this function end with a call to itself? LLVM then makes a loop of it,
+/// which is better than copies.
+fn loops(b: &[TStmt], me: usize) -> bool {
+    let own = |e: &TExpr| matches!(e.kind, TKind::Call(f, _) if f == me);
+    let last = b.len().saturating_sub(1);
+    b.iter().enumerate().any(|(i, s)| match s {
+        TStmt::Return(Some(e)) => own(e),
+        TStmt::Expr(e) => i == last && own(e),
+        TStmt::If { then, els, .. } => loops(then, me) || loops(els, me),
+        TStmt::While { body, .. } | TStmt::ForRange { body, .. } | TStmt::ForEach { body, .. } => {
+            matches!(body.last(), Some(TStmt::Return(Some(e))) if own(e))
+        }
+        _ => false,
+    })
+}
+
+/// How many times to copy a small recursive function into itself. LLVM never
+/// does it, and in a function like `fib` most of the time goes into calls.
+fn copies(body: &str, me: &str) -> usize {
+    let (lines, calls) = (body.lines().count(), body.matches(me).count());
+    let size = |n: u32| (0..=n).map(|i| lines * calls.pow(i)).sum::<usize>();
+    if calls == 0 { 0 } else { (0..=2).rev().find(|&n| size(n) <= 300).unwrap_or(0) as usize }
 }
 
 /// C passes a bool or a byte with the rest of its register cleared.

@@ -37,6 +37,7 @@ pub fn check(src: &str, prog: &Program) -> Result<Module, Vec<Diag>> {
         return Err(c.diags);
     }
     spread_effects(&mut fns);
+    find_recursion(&mut fns);
     Ok(Module { structs: c.structs, fns })
 }
 
@@ -58,6 +59,19 @@ fn spread_effects(fns: &mut [Func]) {
         if !changed {
             return;
         }
+    }
+}
+
+fn find_recursion(fns: &mut [Func]) {
+    for i in 0..fns.len() {
+        let mut seen = vec![false; fns.len()];
+        let mut next = fns[i].calls.clone();
+        while let Some(j) = next.pop() {
+            if !std::mem::replace(&mut seen[j], true) {
+                next.extend(&fns[j].calls);
+            }
+        }
+        fns[i].recursive = seen[i];
     }
 }
 
@@ -341,6 +355,7 @@ impl Checker<'_> {
             vars: std::mem::take(&mut self.vars),
             body,
             calls: std::mem::take(&mut self.calls),
+            recursive: false,
             effects: self.effects,
             span,
         }

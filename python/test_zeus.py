@@ -1,8 +1,9 @@
 """python3 python/test_zeus.py FOLDER, where the suite of the compiler has built
-`examples/stats.zs`, `examples/diff.zs` and `tests/lib/writes.zs`."""
+`examples/stats.zs`, `examples/diff.zs` and the ones of `tests/lib`."""
 
 import random
 import sys
+import threading
 import unittest
 from array import array
 from concurrent.futures import ThreadPoolExecutor
@@ -122,6 +123,26 @@ class Difference(unittest.TestCase):
                 b.insert(chance.randrange(len(b) + 1), chance.randrange(kinds + 1))
             wanted = SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks()[:-1]
             self.assertEqual(self.common(a, b), [tuple(m) for m in wanted], (a, b))
+
+
+    def test_an_endless_recursion_is_an_error(self):
+        down = library("deep").down
+
+        def deep():
+            for _ in range(2):
+                self.assertEqual(down(1000), 1000)
+                with self.assertRaisesRegex(zeus.Error, r"too many nested calls.* at .*deep\.zs:2:1"):
+                    down(1 << 60)
+
+        deep()
+        # A thread has a smaller stack, and here a very small one.
+        former = threading.stack_size(256 * 1024)
+        try:
+            with ThreadPoolExecutor(2) as pool:
+                for done in [pool.submit(deep) for _ in range(4)]:
+                    done.result()
+        finally:
+            threading.stack_size(former)
 
 
 if __name__ == "__main__":

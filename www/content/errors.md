@@ -219,6 +219,7 @@ error: index 5 is out of bounds (length 2)
 | `` `pop` on an empty array `` | |
 | `an array cannot have a negative length` | `Array.new` with a negative size |
 | `this array is too large` | `Array.new` with an impossible size |
+| `too many nested calls: …` | a function that calls itself without end, or too deeply for the stack |
 | `assertion failed` | `assert` |
 | your own text | `panic` |
 | `out of memory` | the system has none left |

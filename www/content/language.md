@@ -267,4 +267,4 @@ A program that uses only what the two languages share prints the same thing in b
 
 ## Not in the language yet
 
-Threads, generics, blocks passed to functions, hashes, modules, `Float32`, explicit vectors, GPU code. The tools lack a formatter and debug information, and the compiler runs on Linux only. A recursion that never ends crashes the program instead of reporting an error, in a library too.
+Threads, generics, blocks passed to functions, hashes, modules, `Float32`, explicit vectors, GPU code. The tools lack a formatter and debug information, and the compiler runs on Linux only.
