@@ -5,6 +5,7 @@
 //!   backquotes after the code is the correction to suggest.
 //! - `fail/`: programs that stop while running, with the message on line 1.
 //! - `fmt/`: programs without layout, and their `.out` with it.
+//! - `past/`: the programs of past versions, which still give the same answers.
 //! - `random/`: makers of random programs, and what to compare them with.
 //! - `run/`: programs that only Zeus runs. The `.out` file is the answer.
 //!   What they import is in `parts/`.
@@ -159,6 +160,15 @@ fn prints(f: &str, want: &str) -> Result<(), String> {
 #[test]
 fn runs_programs() {
     each("tests/run", |f| prints(f, &read(root(f).with_extension("out"))));
+}
+
+/// Every program that a past version ran, and the hosts that it had.
+#[test]
+fn keeps_its_word() {
+    if has_python() {
+        let out = compiler_for(Command::new(PYTHON).arg(root("tests/past/past.py"))).output().unwrap();
+        assert!(out.status.success(), "{}{}", text(&out.stdout), text(&out.stderr));
+    }
 }
 
 /// A few programs of each kind that `tests/random` makes, always the same ones.

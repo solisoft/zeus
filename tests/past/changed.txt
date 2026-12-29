@@ -1,0 +1,9 @@
+# What a past version accepted, and that is an error today: the version, the
+# program and its error, then `fixed` if `zeus fix` is enough for it to run as it
+# did. www/content/changelog.md says why. After 1.0, nothing is added here.
+
+# 0.6: a function cannot change a field of its parameter.
+0.4 tests/run/methods.zs E0207
+
+# 0.8: `throw` has replaced `panic`.
+0.5 tests/run/errors.zs E0201 fixed

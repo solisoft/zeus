@@ -1,0 +1,26 @@
+index 3 is out of bounds (length 3) at tests/run/errors.zs:10:16
+division by zero at tests/run/errors.zs:12:13
+division by zero at tests/run/errors.zs:14:13
+the key "Bob" is not in the hash at tests/run/errors.zs:16:18
+assertion failed at tests/run/errors.zs:18:7
+an array cannot have a negative length at tests/run/errors.zs:20:13
+the same as `throw`
+nothing
+9207 true
+took 30
+Ada has no money left
+took 20
+50
+10 14 7
+seen 4 and 0
+after seen 4
+after seen 0
+seen 2 and 1
+after seen 2
+found
+299700400
+turn 700
+turn 3
+division by zero at tests/run/errors.zs:135:13
+30 3 -1
+8

@@ -137,6 +137,8 @@ cargo clippy --all-targets -- -D warnings
 
 The tests run the compiler on programs: the ones in `tests/bad` must be refused with a given error on a given line, the ones in `tests/fail` must stop with a given message, and the ones in `tests/soli` must print the same in Soli. A C program calls a library and checks that failed calls leave no memory behind, and another makes each allocation fail in turn.
 
+`tests/past` has the programs that each version ran, as they were then. They must compile and print the same today, and so must the Python and C hosts of these versions with libraries built by this compiler. If a change of the language refuses one of them, `tests/past/changed.txt` has to say so.
+
 The Zeus examples on this site are compiled and run by the same tests, and their output compared. A code block goes in `www/content` as Markdown:
 
 - `zeus` has to compile, and with `run` after it, to print the `output` block that follows;

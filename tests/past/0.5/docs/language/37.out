@@ -1,0 +1,4 @@
+[Point(x: 1, name: "a"), Point(x: 2, name: null)]
+{a => [1, 2], b => [3]}
+true false
+[Ada, Alan] ["Ada", "Alan"]

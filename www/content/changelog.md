@@ -19,6 +19,7 @@ Not released yet. The language stops changing: this version makes sure of what i
 **Tests**
 
 - Random programs are part of the repository, eleven kinds of them, each compared with C, Soli, Python or a simpler way to run the same program. New ones run every night. [Random programs](/docs/internals#random-programs) lists them.
+- The programs of every past version are kept, and must give the same answers. Of the 183 from 0.2 to 0.7, two are refused today. One changed a field of a parameter, which [is an error since 0.6](#06). The other called `panic`, and `zeus fix` repairs it.
 
 ## 0.7
 
