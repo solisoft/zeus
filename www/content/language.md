@@ -154,7 +154,7 @@ letter space digit
 large
 ```
 
-Every way has to give a value of the same type, or to leave with `return`, `next`, `break` or `panic`. `case` alone, without a value after it, runs the first `when` whose condition is true.
+Every way has to give a value of the same type, or to leave with `return`, `next`, `break` or `throw`. A [`try`](#errors) can give a value too. `case` alone, without a value after it, runs the first `when` whose condition is true.
 
 ## Several files
 
@@ -553,7 +553,7 @@ true
 
 The compiler refuses to use an `Int?` as an `Int` before a test: [E0215](/docs/errors#e0215). It follows the tests, and knows that the value is there:
 
-- inside `if x != nil`, and after `return 0 if x == nil`, or `next`, `break` or `panic` in place of `return`
+- inside `if x != nil`, and after `return 0 if x == nil`, or `next`, `break` or `throw` in place of `return`
 - on the right of `and` in `x != nil and x > 3`, and of `or` in `x == nil or x > 3`
 - after an assignment such as `x = 3`
 
@@ -569,6 +569,69 @@ It knows it of variables only. Give a name to a field or to an element, then tes
 `??` goes last: `n + x ?? 0` is `(n + x) ?? 0`, so write `n + (x ?? 0)`.
 
 `Struct.new` can leave out a field whose type accepts `nil`. `Int?[]` is an array whose elements may be `nil`, and `Int[]?` an array that may be absent. An `Int?` takes 16 bytes, and cannot cross to C.
+
+## Errors
+
+`throw` stops what is running with a text, and `try` runs lines that may stop. The words are those of Soli.
+
+```zeus run
+def half(n: Int) -> Int
+  throw "#{n} is odd" if n % 2 == 1
+
+  n / 2
+end
+
+for n in [8, 7]
+  try
+    print(half(n))
+  catch e
+    print("no: #{e}")
+  finally
+    print("done with #{n}")
+  end
+end
+
+# A value, whatever happens.
+size = try
+  half(5)
+catch
+  0
+end
+print(size, half(9) rescue 1)
+```
+
+```output
+4
+done with 8
+no: 7 is odd
+done with 7
+0 1
+```
+
+- `catch e` runs after an error, and `e` is its text, a `String`. `catch` alone does not keep it. There is one `catch`, for every error.
+- `finally` runs in any case: after the last line, after an error, and when a `return`, a `break` or a `next` leaves the `try`. It cannot leave by itself.
+- `a rescue b` gives `b` when `a` fails. It goes last on its line: `1 + half(3) rescue 0` gives `0`. `save(x) rescue nil` ignores an error.
+- `throw e` in a `catch` sends the error further.
+
+A `try` also stops the [errors that Zeus finds](/docs/errors#errors-of-a-running-program), such as an index out of bounds, a division by zero or a recursion without end. Their text says where they come from, because they are often mistakes in the program:
+
+```zeus run
+xs = [1, 2]
+i = 5
+try
+  print(xs[i])
+catch e
+  print(e)
+end
+```
+
+```output
+index 5 is out of bounds (length 2) at main.zs:4:12
+```
+
+What was done before the error stays done: an array keeps what was written in it, and a variable its value. There are two exceptions. A method that fails changes nothing in its struct, because the changes arrive when it ends. After an error in a `parallel for`, nobody knows which elements the turns after it had time to write.
+
+A `try` costs about 8 ns, and an error that it catches 20 to 40 ns more. In WebAssembly it is 60 ns, and 500.
 
 ## Strings
 
@@ -679,7 +742,7 @@ The loop starts its threads and waits for them, which takes about 0.1 ms. A loop
 | `swap(xs, i, j)` | exchanges two elements |
 | `clock()` | seconds, as a `Float`, to measure a duration |
 | `assert(condition)` | stops the program when the condition is false |
-| `panic(message)` | stops the program with this message |
+| `panic(message)` | the same as `throw message`, written as a call |
 
 ## Calling C
 
@@ -708,6 +771,9 @@ A program that uses only what the two languages share prints the same thing in b
 - `Array.new(n, value)`, `swap`, `push_copy` and `parallel for` exist only in Zeus.
 - `h[k]` is an error when the key is missing. `h.get(k)` gives `nil`, as in Soli. `delete` gives no value.
 - A file uses only the names of the files it imports. In Soli every imported name is visible everywhere.
+- An error is a text, and there is one `catch` for all of them. In Soli it can be an object, and a `catch` can choose its class.
+- A method that fails changes nothing in its struct. In Soli, what it did before the error stays.
+- A `finally` cannot contain a `return`, or a `break` or a `next` that leaves it.
 - A `return` inside a block is refused. In Soli it leaves only the block.
 - `next` and `break` work in the block of `each`, and are refused in a block that gives a value.
 - A block cannot be kept in a variable.

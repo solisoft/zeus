@@ -23,42 +23,6 @@
 #include "runtime.h"
 #include "powers.h"
 
-// The files of the program, and how many lines come before each: a line number
-// counts from the first line of the first file. A null name ends the table.
-typedef struct { const char *name; int32_t before; } ZFile;
-extern const ZFile zs_files[] __attribute__((visibility("hidden")));
-
-// ---- failure ---------------------------------------------------------------
-
-_Thread_local ZGuard *z_guard;
-_Thread_local char z_error[512];
-_Thread_local ZArena *z_top;
-// In a parallel loop, a failure is not reported before all the turns end. Its
-// place goes there, and only the message in `z_error`.
-static _Thread_local int32_t *z_place;
-
-_Noreturn __attribute__((cold)) void zs_fail(int32_t line, int32_t col, const char *msg) {
-  if (z_place) {
-    snprintf(z_error, sizeof z_error, "%s", msg);
-    z_place[0] = line;
-    z_place[1] = col;
-    while (z_top != z_guard->top) zs_arena_close(z_top);
-    longjmp(z_guard->jump, 1);
-  }
-  const ZFile *file = zs_files;
-  while (file[1].name && line > file[1].before) file++;
-  line -= file->before;
-  if (z_guard) {
-    snprintf(z_error, sizeof z_error, "%s at %s:%d:%d", msg, file->name, line, col);
-    // Closed here and not after the jump: they are on the stack we leave.
-    while (z_top != z_guard->top) zs_arena_close(z_top);
-    longjmp(z_guard->jump, 1);
-  }
-  fflush(stdout);
-  fprintf(stderr, "error: %s\n  --> %s:%d:%d\n", msg, file->name, line, col);
-  exit(1);
-}
-
 static uint64_t any_number(void) {
   uint64_t n;
   return getentropy(&n, sizeof n) ? (uint64_t)time(NULL) ^ (uint64_t)(uintptr_t)&n : n;
@@ -119,6 +83,58 @@ void *zs_memory(size_t size) {
 
 #include "core.c"
 
+// ---- failure ---------------------------------------------------------------
+
+_Thread_local char z_error[512];
+// In a parallel loop, a failure is not reported before all the turns end. It
+// goes there, with its text in `z_error`.
+static _Thread_local ZFailure *z_failure;
+
+_Noreturn static void jump(ZGuard *g) { ZS_JUMP(g->jump); }
+
+// How much of a text goes in `room` bytes, without a part of a character.
+static int cut(ZStr s, int room) {
+  if (s.len <= room) return (int)s.len;
+  while (room && (s.ptr[room] & 0xC0) == 0x80) room--;
+  return room;
+}
+_Noreturn static void leave(const ZFailure *f) {
+  ZStr s = f->message;
+  if (z_failure) {
+    int size = cut(s, sizeof z_error);
+    memcpy(z_error, s.ptr, (size_t)size);
+    *z_failure = (ZFailure){{z_error, size}, f->line, f->col, f->thrown};
+    close_to(z_guard->top);
+    jump(z_guard);
+  }
+  const ZFile *file = file_of(f->line);
+  int32_t line = f->line - file->before;
+  if (z_guard) {
+    char place[128];
+    int size = snprintf(place, sizeof place, " at %s:%d:%d", file->name, line, f->col);
+    if (size >= (int)sizeof place) size = sizeof place - 1;
+    snprintf(z_error, sizeof z_error, "%.*s%s", cut(s, (int)sizeof z_error - 1 - size), s.ptr, place);
+    close_to(z_guard->top);
+    jump(z_guard);
+  }
+  fflush(stdout);
+  fputs("error: ", stderr);
+  fwrite(s.ptr, 1, (size_t)s.len, stderr);
+  fprintf(stderr, "\n  --> %s:%d:%d\n", file->name, line, f->col);
+  exit(1);
+}
+
+int32_t zs_try(ZBody *body, void *env, ZArena *arena, ZFailure *to, int32_t shown) {
+  ZGuard guard = {.top = z_top, .caught = caught, .to = to, .arena = arena, .shown = shown, .outer = z_guard};
+  int32_t end = FAILED;
+  if (!ZS_SET(guard.jump)) {
+    z_guard = &guard;
+    end = body(env);
+  }
+  z_guard = guard.outer;
+  return end;
+}
+
 // ---- parallel loops --------------------------------------------------------
 
 // The turns go to the threads in parts, in order. The threads live as long as
@@ -132,7 +148,7 @@ typedef struct {
   _Atomic uint64_t end;  // the first part that failed, or the number of parts
   pthread_mutex_t lock;
   char error[512];
-  int32_t place[2];
+  ZFailure failure;
 } ZLoop;
 
 // A loop inside a parallel one runs on the core of its turn.
@@ -142,14 +158,14 @@ static _Thread_local int z_inside;
 // first one, the same as without `parallel`.
 static void take_parts(ZLoop *l) {
   ZGuard guard = {.top = z_top}, *outer = z_guard;
-  int32_t place[2], *before = z_place;
+  ZFailure failure, *before = z_failure;
   z_guard = &guard;
-  z_place = place;
+  z_failure = &failure;
   z_inside = 1;
   for (;;) {
     uint64_t part = atomic_fetch_add(&l->next, 1);
     if (part >= atomic_load(&l->end)) break;
-    if (!setjmp(guard.jump)) {
+    if (!ZS_SET(guard.jump)) {
       uint64_t first = part * l->size, left = l->turns - first;
       run_turns(l->run, l->env, l->from, first, left < l->size ? left : l->size);
     } else {
@@ -157,13 +173,13 @@ static void take_parts(ZLoop *l) {
       if (part < atomic_load(&l->end)) {
         atomic_store(&l->end, part);
         memcpy(l->error, z_error, sizeof l->error);
-        memcpy(l->place, place, sizeof place);
+        l->failure = failure;
       }
       pthread_mutex_unlock(&l->lock);
     }
   }
   z_inside = 0;
-  z_place = before;
+  z_failure = before;
   z_guard = outer;
 }
 static void *worker(void *loop) {
@@ -235,9 +251,8 @@ void zs_parallel(ZTurns *run, void **env, int64_t from, int64_t to, int32_t incl
   while (started > 0) pthread_join(others[--started], NULL);
   pthread_mutex_destroy(&l.lock);
   if (atomic_load(&l.end) != (l.turns - 1) / l.size + 1) {
-    char error[sizeof l.error];
-    memcpy(error, l.error, sizeof error);
-    zs_fail(l.place[0], l.place[1], error);
+    l.failure.message.ptr = l.error;
+    fail(l.failure);
   }
 }
 

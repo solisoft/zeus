@@ -7,7 +7,8 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use super::{Checker, always};
+use super::Checker;
+use super::choose::leaves;
 use crate::ast::*;
 use crate::diag::{Diag, Span};
 use crate::ir::*;
@@ -196,13 +197,18 @@ impl Checker<'_> {
         let then = self.block(then);
         let first = std::mem::replace(&mut self.known, other);
         let els = self.block(els);
-        let ends = |b: &[TStmt]| always(b, &|s| matches!(s, TStmt::Return(_) | TStmt::Break | TStmt::Next));
-        match (ends(&then), ends(&els)) {
-            (true, _) => {}
-            (false, true) => self.known = first,
-            (false, false) => self.known.retain(|v| first.contains(v)),
-        }
+        self.either((&then, first), &els);
         (then, els)
+    }
+
+    /// What is known after one way, or after the other, which was the last to be
+    /// checked.
+    pub fn either(&mut self, (one, known): (&[TStmt], BTreeSet<usize>), other: &[TStmt]) {
+        match (leaves(one), leaves(other)) {
+            (true, _) => {}
+            (false, true) => self.known = known,
+            (false, false) => self.known.retain(|v| known.contains(v)),
+        }
     }
 
     /// These statements may run again, or later: what they assign may be nil

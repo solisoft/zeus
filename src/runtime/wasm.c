@@ -15,23 +15,12 @@ static int compare(const void *a, const void *b, size_t size) {
 }
 
 #define FROM_JS(name) __attribute__((import_module("js"), import_name(name)))
-FROM_JS("fail") _Noreturn void js_fail(const char *message, const char *file, int32_t line, int32_t col);
+FROM_JS("fail") _Noreturn void js_fail(const char *message, size_t size, const char *file, int32_t line, int32_t col);
+FROM_JS("jump") _Noreturn void js_jump(void);
+FROM_JS("attempt") int32_t js_attempt(int32_t (*body)(void *env), void *env);
 FROM_JS("print") void js_print(const char *text, size_t size);
 FROM_JS("clock") double js_clock(void);
 FROM_JS("random") uint32_t js_random(void);
-
-typedef struct { const char *name; int32_t before; } ZFile;
-extern const ZFile zs_files[] __attribute__((visibility("hidden")));
-
-_Thread_local ZArena *z_top; // there is one thread, so a plain variable
-
-// The exception goes through the functions that are running, and the one that
-// was called from outside is then closed: see `zs_close`.
-_Noreturn __attribute__((cold)) void zs_fail(int32_t line, int32_t col, const char *msg) {
-  const ZFile *file = zs_files;
-  while (file[1].name && line > file[1].before) file++;
-  js_fail(msg, file->name, line - file->before, col);
-}
 
 static uint64_t any_number(void) { return (uint64_t)js_random() << 32 | js_random(); }
 
@@ -99,6 +88,32 @@ static char *stack_limit(void) { return NULL; }
 
 #include "core.c"
 
+// ---- failure ---------------------------------------------------------------
+
+// The exception goes through the functions that are running, and the one that
+// was called from outside is then closed: see `zs_close`.
+_Noreturn static void leave(const ZFailure *f) {
+  const ZFile *file = file_of(f->line);
+  js_fail(f->message.ptr, (size_t)f->message.len, file->name, f->line - file->before, f->col);
+}
+_Noreturn static void jump(ZGuard *g) {
+  (void)g; // it is the last one, and JavaScript comes back to it
+  js_jump();
+}
+
+int32_t zs_try(ZBody *body, void *env, ZArena *arena, ZFailure *to, int32_t shown) {
+  enum { FULL = -2 }; // the stack, which only the engine sees
+  ZGuard guard = {.top = z_top, .caught = caught, .to = to, .arena = arena, .shown = shown, .outer = z_guard};
+  z_guard = &guard;
+  int32_t end = js_attempt(body, env);
+  z_guard = guard.outer;
+  if (end != FULL) return end;
+  close_to(guard.top);
+  const char *text = "too many nested calls: a function calls itself too deeply, or without end";
+  if (to) *to = (ZFailure){{text, (int64_t)length(text)}, 0, 0, 0};
+  return FAILED;
+}
+
 void zs_parallel(ZTurns *run, void **env, int64_t from, int64_t to, int32_t inclusive) {
   if (inclusive ? to < from : to <= from) return;
   run_turns(run, env, from, 0, (uint64_t)to - (uint64_t)from + (uint64_t)inclusive);
@@ -108,16 +123,19 @@ double zs_clock(void) { return js_clock(); }
 // ---- calls from JS ---------------------------------------------------------
 
 // A call from outside, which can happen during another one.
-typedef struct { int64_t result[2]; ZArena arena; } ZCall;
+typedef struct { int64_t result[2]; ZArena arena; ZGuard *guard; } ZCall;
 
 ZCall *zs_open(void) {
   ZCall *c = zs_memory(sizeof *c);
   zs_arena_open(&c->arena);
+  c->guard = z_guard; // a failure of this call goes to who made it
+  z_guard = NULL;
   return c;
 }
 // What the call made ends here. After an exception, so do its other arenas.
 void zs_close(ZCall *c) {
-  while (z_top != &c->arena) zs_arena_close(z_top);
+  close_to(&c->arena);
+  z_guard = c->guard;
   zs_arena_close(&c->arena);
   free(c);
   flush();

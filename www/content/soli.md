@@ -64,7 +64,7 @@ To pass a lot of binary data, use a string or `Bytes`: neither is converted elem
 
 ## When the function fails
 
-An index out of bounds, a division by zero, an overflow or a `panic` becomes an error that Soli can catch. The arrays keep the values they had before the call. A `Floats` keeps what the function wrote before it failed.
+An index out of bounds, a division by zero, an overflow or a `throw` becomes an error that Soli can catch. The arrays keep the values they had before the call. A `Floats` keeps what the function wrote before it failed.
 
 ```soli
 try
@@ -82,11 +82,11 @@ A function that reads what a visitor sent, such as a parser, cannot read or writ
 
 - Size. Zeus has no memory limit, so refuse a length that is too large before you allocate for it.
 - Time. Nothing interrupts a call that takes too long.
-- Depth. A recursion that goes too deep crashes the whole server, not only the request. Count the depth and stop with `panic`.
+- Depth. A recursion that goes too deep crashes the whole server, not only the request. Count the depth and stop with `throw`.
 
 ```zeus stops
 def depth(text: String, at: Int, level: Int) -> Int
-  panic("nested too deep") if level > 100
+  throw "nested too deep" if level > 100
   return level if at == text.bytesize or text.byte(at) != 91
 
   depth(text, at + 1, level + 1)

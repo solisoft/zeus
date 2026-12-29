@@ -319,6 +319,10 @@ impl Walk<'_> {
                     self.block(body);
                 }
                 TStmt::Arena(b) => self.block(b),
+                TStmt::Try(t) => {
+                    self.block(&t.body);
+                    self.block(t.after());
+                }
                 TStmt::Return(None) | TStmt::Break | TStmt::Next => {}
             }
         }

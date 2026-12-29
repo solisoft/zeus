@@ -9,6 +9,7 @@ use crate::ir::*;
 use crate::source::Sources;
 
 mod absent;
+mod attempt;
 mod blocks;
 mod choose;
 mod generics;
@@ -723,6 +724,10 @@ impl Checker<'_> {
                 let body = self.block(body);
                 self.level -= 1;
                 out.push(TStmt::Arena(body));
+            }
+            StmtKind::Try { .. } => {
+                let t = self.attempt(s);
+                out.push(t);
             }
             StmtKind::Return(e) => {
                 if !self.ret_ok {
@@ -1999,6 +2004,12 @@ fn end_with(stmts: &mut [Stmt], make: &dyn Fn(Expr) -> StmtKind) {
         }
         StmtKind::Match { arms, .. } => arms.iter_mut().for_each(|a| end_with(&mut a.body, make)),
         StmtKind::Arena(b) | StmtKind::Group(b) => end_with(b, make),
+        StmtKind::Try { body, catch, .. } => {
+            end_with(body, make);
+            if let Some((_, b)) = catch {
+                end_with(b, make);
+            }
+        }
         _ => {}
     }
 }
@@ -2029,6 +2040,10 @@ fn always(b: &[TStmt], end: &dyn Fn(&TStmt) -> bool) -> bool {
         TStmt::Expr(e) => matches!(e.kind, TKind::Builtin(Builtin::Panic, _)),
         TStmt::If { then, els, .. } => always(then, end) && always(els, end),
         TStmt::Arena(b) => always(b, end),
+        TStmt::Try(t) => match &t.then {
+            After::Catch(_, b) => always(&t.body, end) && always(b, end),
+            After::Finally(b) => always(&t.body, end) || always(b, end),
+        },
         TStmt::While { cond, breaks, .. } => matches!(cond.kind, TKind::Bool(true)) && !breaks,
         _ => false,
     })

@@ -31,7 +31,7 @@ pub struct Token {
 const KEYWORDS: &[&str] = &[
     "def", "end", "return", "if", "elsif", "else", "unless", "while", "for", "in", "break", "next", "let", "const",
     "struct", "arena", "import", "export", "extern", "true", "false", "nil", "and", "or", "not", "do", "self", "enum",
-    "match", "case", "when",
+    "match", "case", "when", "try", "catch", "finally", "rescue", "throw",
 ];
 
 // Longest first, so that `...` is not read as `..` and `.`.
@@ -46,7 +46,7 @@ const OPS: &[&str] = &[
 /// the condition of what it follows.
 pub fn opens(word: &str, before: Option<&Tok>) -> bool {
     match word {
-        "while" | "for" | "arena" | "do" | "match" | "case" => true,
+        "while" | "for" | "arena" | "do" | "match" | "case" | "try" => true,
         "begin" => before == Some(&Tok::Op("=>")),
         "if" | "unless" => !matches!(
             before,

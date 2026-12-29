@@ -23,6 +23,7 @@ const HEADER: &str = "%str = type { ptr, i64 }
 %arr = type { ptr, i64, i64, ptr }
 %arena = type { ptr, ptr, ptr, ptr, ptr }
 %fn = type { ptr, ptr }
+%failure = type { %str, i32, i32, i32 }
 %hash = type { ptr, i64, i64, ptr, ptr, i64, i64, i64 }
 
 declare void @zs_arena_open(ptr) nounwind
@@ -59,6 +60,8 @@ declare nonnull ptr @zs_hash_add_str(ptr, ptr, i64, i1 zeroext) nounwind
 declare void @zs_hash_delete(ptr, ptr) nounwind
 declare void @llvm.memcpy.p0.p0.i64(ptr nocapture writeonly, ptr nocapture readonly, i64, i1)
 declare zeroext i1 @zs_overlap(ptr, ptr, i64) nounwind memory(read)
+declare i32 @zs_try(ptr, ptr, ptr, ptr, i32) nounwind
+declare void @zs_fail_again(ptr) cold noreturn nounwind
 declare void @zs_parallel(ptr, ptr, i64, i64, i32) nounwind
 declare noalias nonnull ptr @zs_sort(ptr, ptr, i64, ptr, i32) nounwind
 declare noalias nonnull ptr @zs_hash_list(ptr, ptr, i64, i64, i64) nounwind
@@ -120,6 +123,41 @@ const UNIT: usize = 5000;
 const SMALL: usize = 100;
 /// The same for a function that takes a block, which is always worth it.
 const WITH_BLOCK: usize = 1000;
+
+/// How the body of a `try` ends, unless it goes on after it.
+const RETURNS: usize = 1;
+const BREAKS: usize = 2;
+const NEXT: usize = 3;
+/// The runtime says it: see `zs_try`.
+const FAILED: i32 = -1;
+
+/// The body of a `try` is a function, and cannot leave the one around: it says
+/// what to do.
+struct Exit {
+    /// Where the value to return goes.
+    slot: Option<String>,
+    /// The answers that it can give.
+    used: [bool; 4],
+}
+
+/// What a body that becomes a function of its own is.
+#[derive(Clone, Copy, PartialEq)]
+enum Inner {
+    Block,
+    /// The turns of a parallel loop.
+    Turns,
+    Try,
+}
+
+/// A body that became a function.
+struct Inside {
+    name: String,
+    /// The list of what it uses.
+    env: String,
+    /// For a `try`: where the value to return is, and how it can end.
+    back: Option<String>,
+    used: [bool; 4],
+}
 
 /// One function as text, with its blocks and the constants it uses.
 struct Piece {
@@ -209,6 +247,8 @@ struct Gen<'a> {
     /// The indexes and the numbers that a loop checked before its first turn.
     sure: HashSet<*const TExpr>,
     ret: Ty,
+    /// In the body of a `try`.
+    exit: Option<Exit>,
     /// The blocks of the function, each as a function.
     blocks: String,
 }
@@ -234,6 +274,7 @@ impl<'a> Gen<'a> {
             loops: Vec::new(),
             sure: HashSet::new(),
             ret: Ty::Void,
+            exit: None,
             blocks: String::new(),
         }
     }
@@ -547,57 +588,95 @@ impl<'a> Gen<'a> {
     /// that function, and the one of a list with the arena of the block and
     /// the variables it uses.
     fn block_value(&mut self, b: &Block, span: Span) -> String {
-        let (name, env) = self.inner(b, span, false);
+        let Inside { name, env, .. } =
+            self.inner(&b.body, &b.params, &b.ret, &|v| b.own.contains(&v), span, Inner::Block);
         self.tmp(&format!("insertvalue %fn {{ ptr {name}, ptr undef }}, ptr {env}, 1"))
     }
 
-    /// Writes the function of a block, and the list of what it uses. The one of
-    /// a parallel loop is called by the runtime, with an arena of its own, and
-    /// copies the variables: no turn changes them.
-    fn inner(&mut self, b: &Block, span: Span, parallel: bool) -> (String, String) {
-        let mut used = BTreeSet::new();
-        walk(&b.body, &mut |n| match n {
-            Node::Sets(v, _) | Node::Expr(&TExpr { kind: TKind::Var(v), .. }) => {
+    /// Writes a body as a function, and the list of what it uses. The one of a
+    /// parallel loop is called by the runtime, with an arena of its own, and
+    /// copies the variables: no turn changes them. The one of a `try` is given
+    /// the values that it does not change, so that the function around can keep
+    /// them in registers.
+    fn inner(
+        &mut self,
+        b: &[TStmt],
+        params: &[usize],
+        ret: &Ty,
+        mine: &dyn Fn(usize) -> bool,
+        span: Span,
+        what: Inner,
+    ) -> Inside {
+        let (mut used, mut set) = (BTreeSet::new(), BTreeSet::new());
+        walk(b, &mut |n| match n {
+            Node::Sets(v, _) => {
+                used.insert(v);
+                set.insert(v);
+            }
+            Node::Expr(&TExpr { kind: TKind::Var(v), .. }) => {
                 used.insert(v);
             }
             _ => {}
         });
-        used.extend(&b.params);
-        let (own, taken): (Vec<usize>, Vec<usize>) = used.into_iter().partition(|v| b.own.contains(v));
+        used.extend(params);
+        let (own, taken): (Vec<usize>, Vec<usize>) = used.into_iter().partition(|v| mine(*v));
+        let given = |v: &usize| what == Inner::Try && !set.contains(v);
 
-        let list = format!("[{} x ptr]", taken.len() + 1);
+        let mut held = vec![("ptr".to_string(), self.arena())];
+        for &v in &taken {
+            let slot = self.vars[v].clone();
+            held.push(if given(&v) {
+                let t = self.mem(&self.var_types[v].clone());
+                let value = self.tmp(&format!("load {t}, ptr {slot}"));
+                (t, value)
+            } else {
+                ("ptr".into(), slot)
+            });
+        }
+        // Where the value of a `return` goes: in the function, not in a `try` around.
+        let back = (what == Inner::Try && self.ret != Ty::Void).then(|| match &self.exit {
+            Some(Exit { slot: Some(slot), .. }) => slot.clone(),
+            _ => {
+                let t = self.mem(&self.ret);
+                self.slot(&t)
+            }
+        });
+        held.extend(back.iter().map(|slot| ("ptr".to_string(), slot.clone())));
+        let types: Vec<&str> = held.iter().map(|(t, _)| t.as_str()).collect();
+        let list = format!("{{ {} }}", types.join(", "));
         let env = self.slot(&list);
-        let mut held = vec![self.arena()];
-        held.extend(taken.iter().map(|&v| self.vars[v].clone()));
-        for (i, p) in held.iter().enumerate() {
-            let at = self.tmp(&format!("getelementptr {list}, ptr {env}, i64 0, i64 {i}"));
-            self.line(&format!("store ptr {p}, ptr {at}"));
+        for (i, (t, p)) in held.iter().enumerate() {
+            let at = self.tmp(&format!("getelementptr {list}, ptr {env}, i32 0, i32 {i}"));
+            self.line(&format!("store {t} {p}, ptr {at}"));
         }
 
         // The function around waits while the block is written.
         let f = &self.m.fns[self.id];
         let (body, slots) = (std::mem::take(&mut self.body), std::mem::take(&mut self.slots));
         let (arenas, loops) = (std::mem::take(&mut self.arenas), std::mem::take(&mut self.loops));
-        let (vars, ret) = (self.vars.clone(), std::mem::replace(&mut self.ret, b.ret.clone()));
+        let (vars, outer_ret, exit) = (self.vars.clone(), self.ret.clone(), self.exit.take());
+        if what != Inner::Try {
+            self.ret = ret.clone();
+        }
         let (here, outer) = (self.here.take(), self.debug.as_mut().map(|d| d.block(f, span, self.src)));
-        let mut attrs = if parallel { "nounwind" } else { "nounwind alwaysinline" }.to_string();
+        let mut attrs = if what == Inner::Block { "nounwind alwaysinline" } else { "nounwind" }.to_string();
         if let Some((node, _)) = &outer {
             attrs = format!("nounwind uwtable \"frame-pointer\"=\"all\" !dbg !{node}");
         }
         self.mark(span.start);
-        if !parallel {
-            let first = self.tmp(&format!("getelementptr {list}, ptr %env, i64 0, i64 0"));
+        if what != Inner::Turns {
+            let first = self.tmp(&format!("getelementptr {list}, ptr %env, i32 0, i32 0"));
             self.line(&format!("%arena = load ptr, ptr {first}"));
         }
         for (i, &v) in taken.iter().enumerate() {
-            let at = self.tmp(&format!("getelementptr {list}, ptr %env, i64 0, i64 {}", i + 1));
-            let p = self.tmp(&format!("load ptr, ptr {at}"));
-            if parallel {
-                let t = self.var_types[v].clone();
-                let value = self.load(&t, &p, "");
-                let slot = self.mem(&t);
-                self.vars[v] = self.slot(&slot);
-                self.store(&t, &value, &self.vars[v].clone(), "");
+            let at = self.tmp(&format!("getelementptr {list}, ptr %env, i32 0, i32 {}", i + 1));
+            let copied = if given(&v) { Some(at.clone()) } else { None };
+            let p = if copied.is_some() { String::new() } else { self.tmp(&format!("load ptr, ptr {at}")) };
+            if let Some(from) = copied.or((what == Inner::Turns).then(|| p.clone())) {
+                let t = self.mem(&self.var_types[v].clone());
+                let value = self.tmp(&format!("load {t}, ptr {from}"));
+                self.vars[v] = self.slot(&t);
+                self.line(&format!("store {t} {value}, ptr {}", self.vars[v]));
                 self.show(v, span);
                 continue;
             }
@@ -613,33 +692,162 @@ impl<'a> Gen<'a> {
             let t = self.mem(&self.var_types[v].clone());
             self.vars[v] = self.slot(&t);
         }
-        let mut params = String::new();
-        for (i, &v) in b.params.iter().enumerate() {
+        if what == Inner::Try {
+            let slot = back.as_ref().map(|_| {
+                let at = self.tmp(&format!("getelementptr {list}, ptr %env, i32 0, i32 {}", taken.len() + 1));
+                self.tmp(&format!("load ptr, ptr {at}"))
+            });
+            self.exit = Some(Exit { slot, used: [false; 4] });
+        }
+        let mut taking = String::new();
+        for (i, &v) in params.iter().enumerate() {
             let (t, slot) = (self.var_types[v].clone(), self.vars[v].clone());
-            let _ = write!(params, ", {} %a{i}", self.reg(&t));
+            let _ = write!(taking, ", {} %a{i}", self.reg(&t));
             self.store(&t, &format!("%a{i}"), &slot, "");
             self.show(v, span);
         }
-        self.block(&b.body);
+        self.block(b);
         if !self.done {
-            self.line(if b.ret == Ty::Void { "ret void" } else { "unreachable" });
+            self.line(match what {
+                Inner::Try => "ret i32 0",
+                _ if *ret == Ty::Void => "ret void",
+                _ => "unreachable",
+            });
         }
         self.next += 1;
         let name = format!("@\"z.{}.b{}\"", f.symbol, self.next);
+        let gives = match what {
+            Inner::Block => format!("fastcc {}", self.reg(ret)),
+            Inner::Turns => "void".into(),
+            Inner::Try => "i32".into(),
+        };
         let code = format!(
-            "\ndefine internal {} {name}(ptr %env{}{params}) {attrs} {{\nentry:\n{}{}}}\n",
-            if parallel { "void".into() } else { format!("fastcc {}", self.reg(&b.ret)) },
-            if parallel { ", ptr %arena" } else { "" },
+            "\ndefine internal {gives} {name}(ptr %env{}{taking}) {attrs} {{\nentry:\n{}{}}}\n",
+            if what == Inner::Turns { ", ptr %arena" } else { "" },
             self.slots,
             self.body
         );
         self.blocks.push_str(&code);
         (self.body, self.slots, self.arenas, self.loops) = (body, slots, arenas, loops);
-        (self.vars, self.ret, self.here, self.done) = (vars, ret, here, false);
+        (self.vars, self.ret, self.here, self.done) = (vars, outer_ret, here, false);
+        let used = std::mem::replace(&mut self.exit, exit).map_or([false; 4], |e| e.used);
         if let (Some(d), Some((_, outer))) = (&mut self.debug, outer) {
             d.back(outer);
         }
-        (name, env)
+        Inside { name, env, back, used }
+    }
+
+    // ---- try ----------------------------------------------------------------
+
+    /// Leaves the function, or the body of a `try`, with one of its answers.
+    fn give_back(&mut self, value: Option<String>) {
+        if let Some(Exit { slot, .. }) = &self.exit {
+            if let (Some(v), Some(slot)) = (value, slot.clone()) {
+                let t = self.ret.clone();
+                self.store(&t, &v, &slot, "");
+            }
+            return self.answer(RETURNS);
+        }
+        self.close_arenas(0);
+        let line = match value {
+            Some(v) => format!("ret {} {v}", self.reg(&self.ret)),
+            None => "ret void".into(),
+        };
+        self.line(&line);
+        self.done = true;
+    }
+    fn answer(&mut self, what: usize) {
+        self.close_arenas(0);
+        self.line(&format!("ret i32 {what}"));
+        self.done = true;
+        if let Some(e) = &mut self.exit {
+            e.used[what] = true;
+        }
+    }
+    /// `break`, or `next`.
+    fn leave_loop(&mut self, stop: bool) {
+        match self.loops.last() {
+            Some(l) => {
+                let to = if stop { l.stop.clone() } else { l.next.clone() };
+                self.close_arenas(l.arenas);
+                self.jump(&to);
+            }
+            None => self.answer(if stop { BREAKS } else { NEXT }),
+        }
+    }
+
+    fn attempt(&mut self, t: &Try) {
+        let own = |v: usize| t.own.contains(&v);
+        let body = self.inner(&t.body, &[], &Ty::Void, &own, t.span, Inner::Try);
+        let failure = match &t.then {
+            After::Catch(None, _) => "null".to_string(),
+            _ => self.slot("%failure"),
+        };
+        let shown = matches!(t.then, After::Catch(..)) as i32;
+        let arena = self.arena();
+        let end = self.tmp(&format!(
+            "call i32 @zs_try(ptr {}, ptr {}, ptr {arena}, ptr {failure}, i32 {shown})",
+            body.name, body.env
+        ));
+        let after = self.label("after");
+        match &t.then {
+            After::Catch(error, handler) => {
+                let (caught, went) = (self.label("caught"), self.label("went"));
+                let failed = self.tmp(&format!("icmp eq i32 {end}, {FAILED}"));
+                self.branch(&failed, &caught, &went);
+                self.open(&caught);
+                if let Some(v) = *error {
+                    let message = self.tmp(&format!("load %str, ptr {failure}"));
+                    self.show(v, t.span);
+                    self.line(&format!("store %str {message}, ptr {}", self.vars[v]));
+                }
+                self.block(handler);
+                self.jump(&after);
+                self.open(&went);
+                self.go_on(&end, &body, None, &after);
+            }
+            After::Finally(last) => {
+                self.block(last);
+                if !self.done {
+                    self.go_on(&end, &body, Some(&failure), &after);
+                }
+            }
+        }
+        self.open(&after);
+    }
+
+    /// After the body of a `try`: what it answered.
+    fn go_on(&mut self, end: &str, body: &Inside, failure: Option<&str>, after: &str) {
+        let mut ways = String::new();
+        let mut labels = Vec::new();
+        for what in [RETURNS, BREAKS, NEXT].into_iter().filter(|w| body.used[*w]) {
+            let l = self.label("way");
+            let _ = write!(ways, "i32 {what}, label %{l} ");
+            labels.push((what, l));
+        }
+        let again = failure.map(|f| (self.label("again"), f));
+        if let Some((l, _)) = &again {
+            let _ = write!(ways, "i32 {FAILED}, label %{l} ");
+        }
+        self.line(&format!("switch i32 {end}, label %{after} [ {ways}]"));
+        for (what, l) in labels {
+            self.open(&l);
+            match what {
+                // The value is already where the `try` around looks for it.
+                RETURNS if self.exit.is_some() => self.answer(RETURNS),
+                RETURNS => {
+                    let value = body.back.as_ref().map(|slot| self.load(&self.ret.clone(), slot, ""));
+                    self.give_back(value);
+                }
+                _ => self.leave_loop(what == BREAKS),
+            }
+        }
+        if let Some((l, failure)) = again {
+            self.open(&l);
+            self.line(&format!("call void @zs_fail_again(ptr {failure})"));
+            self.line("unreachable");
+        }
+        self.done = true;
     }
 
     /// A recursion that never ends stops here, and not on a memory fault.
@@ -729,7 +937,11 @@ impl<'a> Gen<'a> {
         use Builtin as B;
         let mut found = false;
         walk(b, &mut |n| {
-            let Node::Expr(e) = n else { return };
+            let e = match n {
+                Node::Try(t) => return found |= !matches!(t.then, After::Catch(None, _)),
+                Node::Expr(e) => e,
+                _ => return,
+            };
             found |= match &e.kind {
                 TKind::Concat(_) | TKind::Array(_) | TKind::ArrayFill(..) | TKind::ArrayRoom(_) => true,
                 TKind::Hash(_) | TKind::CallBlock(..) => true,
@@ -890,7 +1102,9 @@ impl<'a> Gen<'a> {
                     // What a turn allocates is freed with it.
                     *body = vec![TStmt::Arena(std::mem::take(body))];
                 }
-                let (name, env) = self.inner(&turns, p.span, true);
+                let own = |v: usize| turns.own.contains(&v);
+                let Inside { name, env, .. } =
+                    self.inner(&turns.body, &turns.params, &turns.ret, &own, p.span, Inner::Turns);
                 let last = p.inclusive as i32;
                 self.line(&format!("call void @zs_parallel(ptr {name}, ptr {env}, i64 {a}, i64 {b}, i32 {last})"));
             }
@@ -983,20 +1197,10 @@ impl<'a> Gen<'a> {
             }
             TStmt::Return(e) => {
                 let v = e.as_ref().map(|e| self.expr(e));
-                self.close_arenas(0);
-                let line = match v {
-                    Some(v) => format!("ret {} {v}", self.reg(&self.ret)),
-                    None => "ret void".into(),
-                };
-                self.line(&line);
-                self.done = true;
+                self.give_back(v);
             }
-            TStmt::Break | TStmt::Next => {
-                let Some(l) = self.loops.last() else { return };
-                let to = if matches!(s, TStmt::Break) { l.stop.clone() } else { l.next.clone() };
-                self.close_arenas(l.arenas);
-                self.jump(&to);
-            }
+            TStmt::Break | TStmt::Next => self.leave_loop(matches!(s, TStmt::Break)),
+            TStmt::Try(t) => self.attempt(t),
         }
     }
 
@@ -1048,7 +1252,7 @@ impl<'a> Gen<'a> {
             match n {
                 Node::Sets(v, _) => *sets.entry(v).or_default() += 1,
                 Node::Store(..) => {}
-                Node::Parallel(_) => simple = false,
+                Node::Parallel(_) | Node::Try(_) => simple = false,
                 Node::Expr(e) => match &e.kind {
                     TKind::Builtin(B::Pop, _) | TKind::Block(_) | TKind::CallBlock(..) | TKind::Do(..) => {
                         simple = false
@@ -1884,6 +2088,7 @@ fn start(s: &TStmt) -> Option<Span> {
         | TStmt::ForHash { hash: e, .. }
         | TStmt::Return(Some(e)) => e.span,
         TStmt::Parallel(p) => p.span,
+        TStmt::Try(t) => t.span,
         TStmt::Arena(b) => return b.iter().find_map(start),
         TStmt::Return(None) | TStmt::Break | TStmt::Next => return None,
     })
@@ -1946,6 +2151,7 @@ fn exits(b: &[TStmt]) -> bool {
         TStmt::Return(_) | TStmt::Break | TStmt::Next => true,
         TStmt::If { then, els, .. } => exits(then) || exits(els),
         TStmt::Arena(b) => exits(b),
+        TStmt::Try(t) => exits(&t.body) || exits(t.after()),
         _ => false,
     })
 }
@@ -1963,6 +2169,7 @@ fn has_loop(b: &[TStmt]) -> bool {
         TStmt::While { .. } | TStmt::ForRange { .. } | TStmt::ForEach { .. } | TStmt::ForHash { .. } => true,
         TStmt::If { then, els, .. } => has_loop(then) || has_loop(els),
         TStmt::Arena(b) => has_loop(b),
+        TStmt::Try(t) => has_loop(&t.body) || has_loop(t.after()),
         _ => false,
     })
 }

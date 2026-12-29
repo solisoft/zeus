@@ -37,8 +37,8 @@ async function $load() {
 const $wasm = (
   await WebAssembly.instantiate(await $load(), {
     js: {
-      fail(message, file, line, column) {
-        throw new $Error($name(message), $name(file), line, column);
+      fail(message, size, file, line, column) {
+        throw new $Error($decode($bytes().subarray(message, message + size)), $name(file), line, column);
       },
       print(at, size) {
         $line += $printed.decode($bytes().subarray(at, at + size), { stream: true });

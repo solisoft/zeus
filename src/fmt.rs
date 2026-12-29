@@ -155,7 +155,7 @@ impl Layout<'_> {
         let fresh = self.lines.last().is_none_or(|l| l.code.is_empty());
         if fresh {
             let closing = |t: &&Token| matches!(t.tok, Tok::Op(")" | "]" | "}"));
-            let ends = matches!(word, "end" | "else" | "elsif" | "when");
+            let ends = matches!(word, "end" | "else" | "elsif" | "when" | "catch" | "finally");
             let closed = if ends { 1 } else { tokens.iter().take_while(closing).count() };
             let brace = op == "}" && matches!(self.open.last(), Some((Kind::Brace, _)));
             let indent = match self.open.len().checked_sub(closed).and_then(|i| self.open.get(i)) {
@@ -241,7 +241,7 @@ impl Layout<'_> {
                 line.opens = true;
                 self.open.push((Kind::Body, here));
             }
-            "else" | "elsif" | "when" => line.opens = true,
+            "else" | "elsif" | "when" | "catch" | "finally" => line.opens = true,
             "end" => {
                 let def = matches!(self.open.pop(), Some((Kind::Def, _)));
                 line.last = def && matches!(self.open.last(), None | Some((Kind::Def, _)));

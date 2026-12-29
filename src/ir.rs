@@ -160,6 +160,32 @@ pub struct Parallel {
     pub span: Span,
 }
 
+/// A `try` with a `catch`, or with a `finally`. One with both is two of them.
+#[derive(Debug, Clone)]
+pub struct Try {
+    pub body: Vec<TStmt>,
+    /// The variables that only the body uses.
+    pub own: Vec<usize>,
+    pub then: After,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub enum After {
+    /// After an error, whose message goes in the variable.
+    Catch(Option<usize>, Vec<TStmt>),
+    /// In any case, before what the body wanted to do: go on, leave, or fail.
+    Finally(Vec<TStmt>),
+}
+
+impl Try {
+    pub fn after(&self) -> &[TStmt] {
+        match &self.then {
+            After::Catch(_, b) | After::Finally(b) => b,
+        }
+    }
+}
+
 /// A block given to a function. Its body uses the variables around it.
 #[derive(Debug, Clone)]
 pub struct Block {
@@ -221,6 +247,7 @@ pub enum TStmt {
         body: Vec<TStmt>,
     },
     Arena(Vec<TStmt>),
+    Try(Box<Try>),
     Return(Option<TExpr>),
     Break,
     Next,
@@ -362,6 +389,7 @@ pub enum Node<'a> {
     /// An element that a statement writes: the array and the index.
     Store(&'a TExpr, &'a TExpr),
     Parallel(&'a Parallel),
+    Try(&'a Try),
 }
 
 /// Goes through statements and everything inside them.
@@ -410,6 +438,14 @@ pub fn walk<'a>(b: &'a [TStmt], see: &mut dyn FnMut(Node<'a>)) {
                 walk(body, see);
             }
             TStmt::Arena(body) => walk(body, see),
+            TStmt::Try(t) => {
+                see(Node::Try(t));
+                walk(&t.body, see);
+                if let After::Catch(Some(v), _) = t.then {
+                    see(Node::Sets(v, t.span));
+                }
+                walk(t.after(), see);
+            }
             TStmt::Return(None) | TStmt::Break | TStmt::Next => {}
         }
     }

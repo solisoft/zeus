@@ -55,7 +55,7 @@ A call by itself takes about 3 µs. Make one call over an array instead of one f
 
 ## When the function fails
 
-An index out of bounds, a division by zero, an overflow or a `panic` raises `zeus.Error`. What the function had already written in the arrays stays.
+An index out of bounds, a division by zero, an overflow or a `throw` raises `zeus.Error`. What the function had already written in the arrays stays.
 
 ```python
 import zeus

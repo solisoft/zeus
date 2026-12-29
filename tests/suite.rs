@@ -473,7 +473,7 @@ fn runs_in_webassembly() {
         });
     }
 
-    for name in ["cores", "names", "results", "singles", "writes"] {
+    for name in ["cores", "errors", "names", "results", "singles", "writes"] {
         build(&format!("tests/lib/{name}.zs"), &tmp.file(&format!("{name}.js")), "").unwrap();
     }
     std::fs::copy(root("tests/wasm/calls.mjs"), tmp.file("calls.mjs")).unwrap();
@@ -514,6 +514,7 @@ fn is_called_from_python() {
         "examples/diff",
         "tests/lib/writes",
         "tests/lib/deep",
+        "tests/lib/errors",
         "tests/lib/singles",
         "tests/lib/results",
         "tests/lib/cores",

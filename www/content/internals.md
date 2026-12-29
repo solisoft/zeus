@@ -114,6 +114,10 @@ A hash keeps its pairs in one block, in the order they were added, and a separat
 
 A failed check calls a function that prints the message and exits. In a library, each exported function first sets a return point with `setjmp`. A failure closes the arenas opened since, then jumps back, and the call returns 1.
 
+A `try` does the same. Its body becomes a function, like a block, which the runtime calls after it has set a return point. The function around gives it the values that it only reads, and the address of the variables that it changes: these are always in memory, so what they held at the time of the error is not lost. A `return` or a `break` in the body cannot leave the function around by itself. The body answers with a number, and the code after the `try` does what it says.
+
+In WebAssembly there is no `setjmp`, so the runtime asks JavaScript to call the body in a `try` of its own. This is why it costs more there.
+
 ## Tests
 
 ```bash

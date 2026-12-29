@@ -52,6 +52,18 @@ int main(void) {
     good();
     assert(live <= 1);
   }
+  // A function that catches the error goes on, and answers.
+  for (long n = 1, all = 1; all; n++) {
+    int64_t lost = -1;
+    calls = 0, fail_at = n;
+    int bad = oom_careful(5, &lost);
+    all = calls >= n;
+    fail_at = -1;
+    if (bad) assert(n <= 2 && strstr(oom_error(), "out of memory")); // before the loop
+    else assert(lost == all);
+    assert(live <= 1);
+    good();
+  }
   // The copy of an array for the caller is the last allocation.
   long fails = 0;
   for (int bad = 1; bad; ) {

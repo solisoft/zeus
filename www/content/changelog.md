@@ -2,6 +2,19 @@
 
 What each version brings, the newest first.
 
+## 0.5, in progress
+
+Not released yet.
+
+**Language**
+
+- `try`, `catch`, `finally`, `throw` and `x = f() rescue 0`, written as in Soli. A program goes on after an error, even an index out of bounds or a recursion without end. [Errors](/docs/language#errors) shows them.
+
+**To know when you upgrade**
+
+- `try`, `catch`, `finally`, `rescue` and `throw` are reserved words.
+- An error that nothing catches shows its whole text. It used to stop at 400 bytes.
+
 ## 0.4, in progress
 
 Not released yet.

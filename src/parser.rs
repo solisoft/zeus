@@ -366,6 +366,11 @@ impl Parser {
                 let body = self.body(start)?;
                 return self.finish(StmtKind::Arena(body), start);
             }
+            Tok::Kw("try") => {
+                self.i += 1;
+                let kind = self.attempt(start)?;
+                return self.finish(kind, start);
+            }
             Tok::Ident(n) if n == "parallel" && self.t[self.i + 1].tok == Tok::Kw("for") => {
                 self.i += 1;
                 let mut s = self.open_stmt()?;
@@ -412,6 +417,13 @@ impl Parser {
                 let bare = matches!(self.peek(), Tok::Newline | Tok::Eof | Tok::Kw("if" | "unless"));
                 StmtKind::Return(if bare { None } else { Some(self.expr()?) })
             }
+            Tok::Kw("throw") => {
+                self.i += 1;
+                let name_span = self.prev();
+                let args = vec![self.expr()?];
+                let call = ExprKind::Call { name: "panic".into(), name_span, args };
+                StmtKind::Expr(Expr { kind: call, span: start.to(self.prev()) })
+            }
             Tok::Kw("break") => {
                 self.i += 1;
                 StmtKind::Break
@@ -419,6 +431,10 @@ impl Parser {
             Tok::Kw("next") => {
                 self.i += 1;
                 StmtKind::Next
+            }
+            Tok::Ident(n) if n == "raise" && matches!(self.t[self.i + 1].tok, Tok::Str(_) | Tok::Ident(_)) => {
+                let d = Diag::new("E0101", start, "an error is thrown: there is no `raise`");
+                return Err(d.help("write `throw \"…\"`, with the text of the error").fix(start, "throw", true));
             }
             _ => self.simple()?,
         };
@@ -454,6 +470,41 @@ impl Parser {
         };
         self.i += 1;
         Ok(StmtKind::If { cond, then, els })
+    }
+
+    /// The rest of a `try`.
+    fn attempt(&mut self, start: Span) -> Res<StmtKind> {
+        self.end_of_stmt()?;
+        let body = self.block(&["catch", "finally", "end", "rescue"], start)?;
+        if self.peek() == &Tok::Kw("rescue") {
+            let msg = "what runs after an error starts with `catch`";
+            let d = Diag::new("E0101", self.span(), msg).fix(self.span(), "catch", true);
+            return Err(d.help("`rescue` is for one line: `x = f() rescue 0`"));
+        }
+        let mut catch = None;
+        if self.eat_kw("catch") {
+            let brackets = self.eat_op("(");
+            let name = match self.peek() {
+                Tok::Newline => None,
+                _ => Some(self.ident("a variable name, for the message of the error")?.0),
+            };
+            if brackets {
+                self.op(")")?;
+            }
+            self.end_of_stmt()?;
+            catch = Some((name, self.block(&["finally", "end"], start)?));
+        }
+        let mut finally = None;
+        if self.eat_kw("finally") {
+            self.end_of_stmt()?;
+            finally = Some(self.block(&["end"], start)?);
+        }
+        if catch.is_none() && finally.is_none() {
+            return Err(Diag::new("E0101", start, "this `try` has no `catch`, and no `finally`")
+                .help("say what to do after an error: `catch e`"));
+        }
+        self.i += 1;
+        Ok(StmtKind::Try { body, catch, finally })
     }
 
     // ---- match and case -----------------------------------------------------
@@ -734,6 +785,14 @@ impl Parser {
             let span = e.span.to(other.span);
             e = Expr { kind: ExprKind::OrElse(Box::new(e), Box::new(other)), span };
         }
+        if self.eat_kw("rescue") {
+            self.newlines();
+            let other = self.expr()?;
+            let span = e.span.to(other.span);
+            let [body, other] = [e, other].map(|e| vec![Stmt { span: e.span, kind: StmtKind::Expr(e) }]);
+            let kind = StmtKind::Try { body, catch: Some((None, other)), finally: None };
+            e = Expr { kind: ExprKind::Choice(Box::new(Stmt { kind, span })), span };
+        }
         Ok(e)
     }
 
@@ -860,7 +919,7 @@ impl Parser {
                 return Ok(Expr { kind: string(parts, start)?, span: start });
             }
             Tok::Kw("self") => ExprKind::Name("self".into()),
-            Tok::Kw("if" | "unless" | "match" | "case") => {
+            Tok::Kw("if" | "unless" | "match" | "case" | "try") => {
                 let s = self.open_stmt()?;
                 let span = s.span;
                 return Ok(Expr { kind: ExprKind::Choice(Box::new(s)), span });
@@ -969,7 +1028,8 @@ fn string(parts: Vec<StrPart>, span: Span) -> Res<ExprKind> {
     Ok(ExprKind::Interp(out))
 }
 
-/// `each` with its block is a loop, and any other expression a statement.
+/// `each` with its block is a loop, `save(x) rescue nil` a `try`, and any other
+/// expression a statement.
 fn each(e: Expr) -> StmtKind {
     let looks = |name: &str, args: &[Arg]| {
         matches!(name, "each" | "each_with_index")
@@ -984,6 +1044,7 @@ fn each(e: Expr) -> StmtKind {
                 _ => unreachable!("`looks` found a block"),
             }
         }
+        ExprKind::Choice(s) if matches!(s.kind, StmtKind::Try { .. }) => s.kind,
         kind => StmtKind::Expr(Expr { kind, span: e.span }),
     }
 }

@@ -18,7 +18,7 @@ impl Checker<'_> {
         body: &[Stmt],
         span: Span,
     ) -> Parallel {
-        if let Some((word, at)) = body.iter().find_map(|s| leaves(s, true)) {
+        if let Some((word, at)) = body.iter().find_map(|s| leaves(s, &["break"])) {
             let msg = format!("`{word}` cannot leave a parallel loop: other turns are running");
             self.err(Diag::new("E0206", at, msg).help("use `for` alone, or `next` to end this turn"));
         }
@@ -192,17 +192,19 @@ impl Checker<'_> {
     }
 }
 
-/// The first statement that would leave the loop around `s`.
-fn leaves(s: &Stmt, here: bool) -> Option<(&'static str, Span)> {
+/// The first statement in `s` that would leave the function, or the loop around
+/// with one of these `words`.
+pub fn leaves(s: &Stmt, words: &[&str]) -> Option<(&'static str, Span)> {
     let inside = matches!(s.kind, StmtKind::While { .. } | StmtKind::ForRange { .. } | StmtKind::ForEach { .. });
     match &s.kind {
         StmtKind::Return(_) => Some(("return", s.span)),
-        StmtKind::Break if here => Some(("break", s.span)),
+        StmtKind::Break if words.contains(&"break") => Some(("break", s.span)),
+        StmtKind::Next if words.contains(&"next") => Some(("next", s.span)),
         StmtKind::Each { .. } => None,
         _ => s
             .choices()
             .into_iter()
-            .find_map(|s| leaves(s, here))
-            .or_else(|| s.bodies().into_iter().flatten().find_map(|s| leaves(s, here && !inside))),
+            .find_map(|s| leaves(s, words))
+            .or_else(|| s.bodies().into_iter().flatten().find_map(|s| leaves(s, if inside { &[] } else { words }))),
     }
 }

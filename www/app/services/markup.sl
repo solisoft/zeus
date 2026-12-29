@@ -39,6 +39,9 @@ const RUBY_WORDS = [
   "while",
   "try",
   "catch",
+  "finally",
+  "rescue",
+  "throw",
   "nil",
   "null"
 ]

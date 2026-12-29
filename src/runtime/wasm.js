@@ -14,6 +14,9 @@ const $bytes = () => new Uint8Array($wasm.memory.buffer);
 const $name = (at) => $decode($bytes().subarray(at, $bytes().indexOf(0, at)));
 const $round = (x) => (Math.abs(x % 1) < 0.5 ? Math.trunc(x) : Math.trunc(x) + Math.sign(x));
 
+// try:
+const $caught = {}; // what goes through the functions, up to a `try`
+// end of try
 const $printed = new TextDecoder("utf-8", { ignoreBOM: true });
 let $line = "";
 const zeus = {
@@ -22,6 +25,7 @@ const zeus = {
   print(text) {
     console.log(text);
   },
+  // run:
   /** Runs what is outside the functions. */
   run() {
     const $c = $wasm.open(), $s = $wasm.stack.value;
@@ -49,9 +53,25 @@ async function $load() {
 const $wasm = (
   await WebAssembly.instantiate(await $load(), {
     js: {
-      fail(message, file, line, column) {
-        throw new $Error($name(message), $name(file), line, column);
+      fail(message, size, file, line, column) {
+        throw new $Error($decode($bytes().subarray(message, message + size)), $name(file), line, column);
       },
+      // try:
+      jump() {
+        throw $caught;
+      },
+      attempt(body, env) {
+        const stack = $wasm.stack.value;
+        try {
+          return $wasm.table.get(body)(env);
+        } catch (error) {
+          const why = $failed(error, stack);
+          if (error === $caught) return -1;
+          if (why !== error) return -2;
+          throw error;
+        }
+      },
+      // end of try
       print(at, size) {
         $line += $printed.decode($bytes().subarray(at, at + size), { stream: true });
         const end = $line.lastIndexOf("\n");

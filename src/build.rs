@@ -183,7 +183,7 @@ pub fn compile_wasm(m: &Module, src: &Sources, out: &Path, opts: &Options) -> Re
     let linked = wasm::link(&object, opts.debug)
         .map_err(|e| format!("cannot make a module of what clang wrote. This is a bug in Zeus.\n{e}"))?;
     let name = out.file_stem().unwrap_or_default().to_string_lossy();
-    let js = wasm::module(m, src, &name, &linked.wanted)?;
+    let js = wasm::module(m, src, &name, &linked)?;
     let beside = out.with_extension("wasm");
     std::fs::write(&beside, linked.module).map_err(|e| format!("cannot write {}: {e}", beside.display()))?;
     write(out, &js)
@@ -379,7 +379,7 @@ fn wrappers(m: &Module, src: &Sources, name: &str) -> Vec<String> {
         o.push_str(&format!("{prototype};\n"));
         files[index / FUNCTIONS].push_str(&format!(
             "\nvoid zx_{0}(ZArena *{types}, void *);\nZS_API {prototype} {{\n  ZGuard z_g, *volatile z_outer = z_guard;\n  \
-             z_g.top = z_top;\n  if (setjmp(z_g.jump)) {{\n    z_guard = z_outer;\n    return 1;\n  }}\n  \
+             z_g.top = z_top;\n  z_g.caught = 0;\n  if (ZS_SET(z_g.jump)) {{\n    z_guard = z_outer;\n    return 1;\n  }}\n  \
              z_guard = &z_g;\n  ZArena z_a;\n  zs_arena_open(&z_a);\n{setup}  zx_{0}(&z_a{args}, {out});\n{after}  \
              zs_arena_close(&z_a);\n  z_guard = z_outer;\n  return 0;\n}}\n",
             f.name,

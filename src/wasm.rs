@@ -187,6 +187,8 @@ pub struct Linked {
     pub module: Vec<u8>,
     /// The functions of C that it calls.
     pub wanted: Vec<String>,
+    /// It has a `try`.
+    pub tries: bool,
 }
 
 /// The module in an object. `names` keeps those of the functions, which a
@@ -218,7 +220,7 @@ pub fn link(object: &[u8], names: bool) -> Result<Linked, String> {
 
     // Only functions are still imported.
     let mut imports: Vec<u8> = Vec::new();
-    let mut wanted = Vec::new();
+    let (mut wanted, mut tries) = (Vec::new(), false);
     let mut count = 0;
     let old = std::mem::take(&mut sections[2]);
     let mut r = Reader::new(&old);
@@ -230,8 +232,9 @@ pub fn link(object: &[u8], names: bool) -> Result<Linked, String> {
                 r.number();
                 imports.extend(&old[from..r.at]);
                 count += 1;
-                if module == b"env" {
-                    wanted.push(String::from_utf8_lossy(name).into_owned());
+                match module {
+                    b"env" => wanted.push(String::from_utf8_lossy(name).into_owned()),
+                    _ => tries |= name == b"attempt",
                 }
             }
             1 => {
@@ -285,6 +288,9 @@ pub fn link(object: &[u8], names: bool) -> Result<Linked, String> {
 
     // The names are in a table of the `linking` section.
     let mut exports: Vec<(&[u8], u8, u32)> = vec![(b"memory", 2, 0), (b"stack", 3, 0)];
+    if tries {
+        exports.push((b"table", 1, 0)); // JavaScript calls the body
+    }
     let mut all: Vec<(u32, &[u8])> = Vec::new();
     let mut r = Reader::new(linking);
     r.number();
@@ -351,7 +357,7 @@ pub fn link(object: &[u8], names: bool) -> Result<Linked, String> {
         module.push(0);
         list(&mut module, &body);
     }
-    Ok(Linked { module, wanted })
+    Ok(Linked { module, wanted, tries })
 }
 
 /// WebAssembly has no product with more than 64 bits, and LLVM calls a function
@@ -463,8 +469,24 @@ fn js_type(t: &Ty, result: bool, writes: bool) -> String {
     }
 }
 
+/// The text without the parts that are not wanted. One goes from the line
+/// `// NAME:` to the line `// end of NAME`.
+fn parts(text: &str, wanted: &[(&str, bool)]) -> String {
+    let (mut out, mut keep) = (String::new(), true);
+    for line in text.lines() {
+        let mark = line.trim_start().strip_prefix("// ").unwrap_or_default();
+        match wanted.iter().find(|(n, _)| mark.strip_suffix(':') == Some(n)) {
+            Some((_, yes)) => keep = *yes,
+            None if wanted.iter().any(|(n, _)| mark.strip_prefix("end of ") == Some(n)) => keep = true,
+            None if keep => out.extend([line, "\n"]),
+            None => {}
+        }
+    }
+    out
+}
+
 /// The JavaScript module, next to `NAME.wasm`.
-pub fn module(m: &Module, src: &Sources, name: &str, wanted: &[String]) -> Result<String, String> {
+pub fn module(m: &Module, src: &Sources, name: &str, Linked { wanted, tries, .. }: &Linked) -> Result<String, String> {
     let math: Vec<String> = wanted
         .iter()
         .map(|w| match MATH.iter().find(|(c, _)| w.strip_prefix(c).is_some_and(|end| end.is_empty() || end == "f")) {
@@ -475,16 +497,11 @@ pub fn module(m: &Module, src: &Sources, name: &str, wanted: &[String]) -> Resul
             )),
         })
         .collect::<Result<_, _>>()?;
-    let mut o = include_str!("runtime/wasm.js")
+    let runs = m.fns.last().is_some_and(|f| !f.body.is_empty());
+    let mut o = parts(include_str!("runtime/wasm.js"), &[("run", runs), ("try", *tries)])
         .replace("PROGRAM", src.route(0, 0).trim_start_matches("./"))
         .replace("NAME", name)
         .replace("/* MATH */", &math.join(", "));
-    if m.fns.last().is_none_or(|f| f.body.is_empty()) {
-        // Nothing outside the functions.
-        let (from, to) = (o.find("  /** Runs").expect("it is there"), o.find("  // end of run").expect("it is there"));
-        o.replace_range(from..to, "");
-    }
-    o = o.replace("  // end of run\n", "");
     let written = crate::writes::written(m);
     for (f, writes) in m.fns.iter().zip(written).filter(|(f, _)| f.kind == FnKind::Export) {
         if f.name == "default" {

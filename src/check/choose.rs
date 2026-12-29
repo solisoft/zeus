@@ -536,9 +536,13 @@ impl Checker<'_> {
             let word = match s.kind {
                 StmtKind::Match { .. } => "match",
                 StmtKind::Group(_) => "case",
+                StmtKind::Try { .. } => "try",
                 _ => "if",
             };
-            let help = "every way must end with one: an `if` or a `case` needs an `else`";
+            let help = match word {
+                "try" => "its lines end with one, and so do those of its `catch`: a `finally` gives none",
+                _ => "every way must end with one: an `if` or a `case` needs an `else`",
+            };
             self.err(Diag::new("E0205", span, format!("this `{word}` can end without a value")).help(help));
         }
         self.bad(span)
@@ -546,6 +550,6 @@ impl Checker<'_> {
 }
 
 /// Do these statements always go somewhere else than to the next one?
-fn leaves(b: &[TStmt]) -> bool {
+pub fn leaves(b: &[TStmt]) -> bool {
     always(b, &|s| matches!(s, TStmt::Return(_) | TStmt::Break | TStmt::Next))
 }

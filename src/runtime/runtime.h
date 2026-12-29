@@ -1,6 +1,9 @@
 // What the runtime shares with the C that Zeus writes around a library.
 #ifndef __wasm__
 #include <setjmp.h>
+// They leave the signals alone, which `setjmp` does not on every system.
+#define ZS_SET(jump) _setjmp(jump)
+#define ZS_JUMP(jump) _longjmp(jump, 1)
 #endif
 #include <stddef.h>
 #include <stdint.h>
@@ -33,17 +36,35 @@ typedef struct {
 
 extern _Thread_local ZArena *z_top;
 
+// What went wrong. The program chose the text if it is `thrown`: it is then
+// shown as it is, and otherwise with its place.
+typedef struct { ZStr message; int32_t line, col, thrown; } ZFailure;
+
+// A library call and a `try` set a guard, and a failure goes back to it:
+// everything that was allocated since is in arenas, so closing them leaves
+// nothing behind.
+typedef struct ZGuard {
+  ZArena *top;
+  // Only a `try` has the rest: the function that takes the failure, and where
+  // its text goes, if it is wanted.
+  void (*caught)(struct ZGuard *, ZFailure);
+  ZFailure *to;
+  ZArena *arena;
+  int32_t shown;
+  struct ZGuard *outer;
 #ifndef __wasm__
-// A library call sets a guard, and a failure jumps back to it: everything the
-// call allocated is in arenas, so closing them leaves nothing behind.
-typedef struct { jmp_buf jump; ZArena *top; } ZGuard;
+  jmp_buf jump;
+#endif
+} ZGuard;
 
 extern _Thread_local ZGuard *z_guard;
+#ifndef __wasm__
 extern _Thread_local char z_error[512];
 #endif
 
 _Noreturn void zs_fail(int32_t line, int32_t col, const char *msg);
 void *zs_memory(size_t size);
+void *zs_alloc(ZArena *a, int64_t bytes);
 void zs_arena_open(ZArena *a);
 void zs_arena_close(ZArena *a);
 

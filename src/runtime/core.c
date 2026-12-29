@@ -38,6 +38,28 @@ static char *fmt_int(char *end, int64_t v) {
 
 // ---- failure ---------------------------------------------------------------
 
+// The files of the program, and how many lines come before each: a line number
+// counts from the first line of the first file. A null name ends the table.
+typedef struct { const char *name; int32_t before; } ZFile;
+extern const ZFile zs_files[] __attribute__((visibility("hidden")));
+
+static const ZFile *file_of(int32_t line) {
+  const ZFile *file = zs_files;
+  while (file[1].name && line > file[1].before) file++;
+  return file;
+}
+
+_Thread_local ZArena *z_top;
+_Thread_local ZGuard *z_guard;
+
+_Noreturn static void leave(const ZFailure *f); // when no `try` is around
+_Noreturn static void jump(ZGuard *g);          // back to a `try`
+
+static size_t length(const char *text) {
+  size_t n = 0;
+  while (text[n]) n++;
+  return n;
+}
 // A message in pieces, cut at the end of its room.
 typedef struct { char text[400]; size_t len; } ZMessage;
 static void say(ZMessage *m, const char *s, size_t len) {
@@ -52,6 +74,51 @@ static void say_int(ZMessage *m, int64_t v) {
   say(m, p, (size_t)(b + 24 - p));
 }
 #define SAY(m, text) say(m, text, sizeof text - 1)
+
+// Closed before the jump and not after it: they are on the stack we leave.
+static void close_to(ZArena *top) {
+  while (z_top != top) zs_arena_close(z_top);
+}
+
+// A program without a `try` does not have this.
+__attribute__((cold)) static void caught(ZGuard *g, ZFailure f) {
+  ZFailure *to = g->to;
+  if (to) {
+    // Without memory for the text there is a new failure, which comes here and
+    // finds this one.
+    g->to = NULL;
+    *to = (ZFailure){{"out of memory", 13}, f.line, f.col, 0};
+    ZMessage place = {.len = 0};
+    if (g->shown && !f.thrown && f.line) {
+      const ZFile *file = file_of(f.line);
+      SAY(&place, " at "), say(&place, file->name, length(file->name));
+      SAY(&place, ":"), say_int(&place, f.line - file->before), SAY(&place, ":"), say_int(&place, f.col);
+    }
+    char *text = zs_alloc(g->arena, f.message.len + (int64_t)place.len);
+    memcpy(text, f.message.ptr, (size_t)f.message.len);
+    memcpy(text + f.message.len, place.text, place.len);
+    f.message = (ZStr){text, f.message.len + (int64_t)place.len};
+    *to = f;
+  }
+  close_to(g->top);
+  jump(g);
+}
+_Noreturn __attribute__((cold)) static void fail(ZFailure f) {
+  if (z_guard && z_guard->caught) z_guard->caught(z_guard, f);
+  leave(&f);
+}
+_Noreturn __attribute__((cold)) void zs_fail(int32_t line, int32_t col, const char *msg) {
+  fail((ZFailure){{msg, (int64_t)length(msg)}, line, col, 0});
+}
+_Noreturn __attribute__((cold)) void zs_fail_user(const ZStr *s, int32_t line, int32_t col) {
+  fail((ZFailure){*s, line, col, 1});
+}
+// After a `finally`.
+_Noreturn __attribute__((cold)) void zs_fail_again(const ZFailure *f) { fail(*f); }
+
+// Runs the body of a `try`, and answers how it ended.
+typedef int32_t ZBody(void *env);
+enum { FAILED = -1 };
 
 _Noreturn __attribute__((cold)) void zs_fail_index(int64_t i, int64_t len, int32_t line, int32_t col) {
   ZMessage m = {.len = 0};
@@ -81,11 +148,6 @@ _Noreturn __attribute__((cold)) void zs_fail_key_str(const ZStr *key, int32_t li
 }
 _Noreturn __attribute__((cold)) void zs_fail_walk(int32_t line, int32_t col) {
   zs_fail(line, col, "a key was added to the hash during a loop over it");
-}
-_Noreturn __attribute__((cold)) void zs_fail_user(const ZStr *s, int32_t line, int32_t col) {
-  ZMessage m = {.len = 0};
-  say(&m, s->ptr, (size_t)s->len);
-  zs_fail(line, col, m.text);
 }
 
 // ---- arenas ----------------------------------------------------------------
@@ -428,8 +490,10 @@ __attribute__((noinline, cold)) static void hash_grow(ZHash *h, int64_t size) {
   if (h->live > h->cap / 4 * 3 || !h->cap) {
     int64_t slots = h->cap ? (h->mask + 1) * 2 : 16;
     if (slots > (int64_t)1 << 32) zs_fail(0, 0, "this hash is too large");
-    h->index = zs_alloc(h->arena, slots * 8);
+    // Both first: without memory, the hash stays as it was.
+    uint64_t *index = zs_alloc(h->arena, slots * 8);
     h->entries = zs_alloc(h->arena, slots / 8 * 5 * size);
+    h->index = index;
     h->mask = slots - 1;
     h->cap = slots / 8 * 5;
   }

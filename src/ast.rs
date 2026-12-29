@@ -213,6 +213,12 @@ pub enum StmtKind {
         body: Vec<Stmt>,
     },
     Arena(Vec<Stmt>),
+    Try {
+        body: Vec<Stmt>,
+        /// What runs after an error, and the name of its message.
+        catch: Option<(Option<String>, Vec<Stmt>)>,
+        finally: Option<Vec<Stmt>>,
+    },
     Return(Option<Expr>),
     /// The value of a block: its last expression, once the checker has found it.
     Give(Expr),
@@ -331,7 +337,7 @@ impl Stmt {
                 [on].into_iter().chain(arms.iter().filter_map(|a| a.guard.as_ref())).collect()
             }
             StmtKind::Return(None) | StmtKind::Break | StmtKind::Next => Vec::new(),
-            StmtKind::Arena(_) | StmtKind::Group(_) => Vec::new(),
+            StmtKind::Arena(_) | StmtKind::Group(_) | StmtKind::Try { .. } => Vec::new(),
         }
     }
 
@@ -345,11 +351,15 @@ impl Stmt {
             | StmtKind::Each { body, .. }
             | StmtKind::Arena(body)
             | StmtKind::Group(body) => vec![body],
+            StmtKind::Try { body, catch, finally } => {
+                let catch = catch.iter().map(|(_, b)| b);
+                [body].into_iter().chain(catch).chain(finally).map(Vec::as_slice).collect()
+            }
             _ => Vec::new(),
         }
     }
 
-    /// The `if` and the `match` that give a value in it.
+    /// The `if`, the `match` and the `try` that give a value in it.
     pub fn choices(&self) -> Vec<&Stmt> {
         let mut out = Vec::new();
         let mut next = self.exprs();

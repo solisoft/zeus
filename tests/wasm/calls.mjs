@@ -1,6 +1,7 @@
 // Calls functions of the modules beside this copy, with every type.
 import assert from "node:assert/strict";
 import * as cores from "./cores.js";
+import * as errors from "./errors.js";
 import * as names from "./names.js";
 import zeus, * as results from "./results.js";
 import * as singles from "./singles.js";
@@ -70,6 +71,31 @@ assert.equal(names.down(1000), 1000);
 assert.equal(names.texts(9), 56);
 assert.throws(() => names.room(1e12), /out of memory|too large/);
 assert.equal(names.room(3e6), 3e6);
+
+// What the function catches does not come here. An error of this side does, and
+// a call from here has its own errors.
+assert.equal(errors.count_over([1, 5, 9, 9], 5), 2);
+assert.throws(() => errors.count_over([9, 9, 9, 9], 5), /^ZeusError: 4 are over 5 at .*errors\.zs:15:3$/);
+assert.equal(errors.depth(5), "5");
+for (let i = 0; i < 300; i++) assert.match(errors.depth(1e9), /^too many nested calls: .*, and then 3$/);
+assert.equal(errors.room(1e12), -1);
+assert.equal(errors.room(5), 5);
+const long = "é".repeat(5000); // so it is printed at once, and not after the call
+let inside = 0;
+errors.default.print = () => {
+  if (inside++) return;
+  assert.throws(() => errors.count_over([9, 9, 9, 9], 5), /4 are over 5/);
+  assert.equal(errors.says("inside"), "said");
+};
+assert.equal(errors.says(long + "\n"), "said");
+assert.equal(inside, 3); // the text, the one inside, and the end of the first line
+errors.default.print = () => {
+  throw new RangeError("not mine");
+};
+assert.throws(() => errors.says(long + "\n"), { constructor: RangeError, message: "not mine" });
+errors.default.print = () => {};
+assert.throws(() => errors.count_over([9, 9, 9, 9], 5), /4 are over 5/);
+assert.equal(errors.says(""), "silent");
 
 // What is printed, from a call or outside, and a call during another one.
 const lines = [];

@@ -169,6 +169,23 @@ class Difference(unittest.TestCase):
         finally:
             threading.stack_size(former)
 
+    def test_an_error_that_the_function_catches_stays_there(self):
+        errors = library("errors")
+
+        def all_of_them():
+            self.assertEqual(errors.count_over([1, 5, 9, 9], 5), 2)
+            with self.assertRaisesRegex(zeus.Error, r"4 are over 5 at .*errors\.zs:15:3"):
+                errors.count_over([9, 9, 9, 9], 5)
+            self.assertEqual(errors.depth(5), "5")
+            self.assertRegex(errors.depth(10**9), r"^too many nested calls: .* at .*errors\.zs:20:1, and then 3$")
+            self.assertEqual(errors.room(10**14), -1)
+            self.assertEqual(errors.room(5), 5)
+
+        all_of_them()
+        with ThreadPoolExecutor(4) as pool:
+            for done in [pool.submit(all_of_them) for _ in range(8)]:
+                done.result()
+
     def test_a_loop_on_several_cores(self):
         cores = library("cores")
 

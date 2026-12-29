@@ -91,7 +91,7 @@ context.putImageData(image, 0, 0);
 
 ## When the function fails
 
-An index out of bounds, a division by zero, an overflow or a `panic` throws a `zeus.Error`, with the place in the source. `zeus` is the default export of the module.
+An index out of bounds, a division by zero, an overflow or a `throw` gives a `zeus.Error`, with the place in the source. `zeus` is the default export of the module.
 
 ```javascript
 import zeus, { mean } from "./stats.js";

@@ -352,7 +352,7 @@ Add an `else`, or a last line with the value. It is the same for `x = if …` an
 
 ### E0206: `break`, `next` or `return` in the wrong place
 
-`break` and `next` belong in a loop, `return` in a function. A turn of a parallel loop has only `next`. A `return` in a block is refused, because in Soli it leaves only the block: use `for`. A block that gives a value, such as the one of `map`, has no `next` or `break` either: use `if` and `else`.
+`break` and `next` belong in a loop, `return` in a function. A turn of a parallel loop has only `next`. A [`finally`](/docs/language#errors) has none of them, because leaving it would lose the error that brought there. A `return` in a block is refused, because in Soli it leaves only the block: use `for`. A block that gives a value, such as the one of `map`, has no `next` or `break` either: use `if` and `else`.
 
 ```zeus E0206
 break
@@ -394,7 +394,7 @@ A call has this error when the function, or one that it calls, [puts something n
 
 ## Errors of a running program
 
-A running program checks what the compiler cannot know. It stops with a message, the place in the source, and exit code 1. In a library, the call returns the same message instead.
+A running program checks what the compiler cannot know. Unless a [`try`](/docs/language#errors) catches the error, it stops with a message, the place in the source, and exit code 1. In a library, the call returns the same message instead.
 
 ```zeus stops
 xs = [1, 2]
@@ -421,5 +421,5 @@ error: index 5 is out of bounds (length 2)
 | `this array is too large` | `Array.new` with an impossible size |
 | `too many nested calls: …` | a function that calls itself without end, or too deeply for the stack |
 | `assertion failed` | `assert` |
-| your own text | `panic` |
+| your own text | `throw`, or `panic` |
 | `out of memory` | the system has none left |

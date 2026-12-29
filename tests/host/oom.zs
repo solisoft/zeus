@@ -7,6 +7,26 @@ export def squares(n: Int) -> Int[]
   out
 end
 
+# Goes on without what it could not make, and says how many times.
+export def careful(rounds: Int) -> Int
+  lost = 0
+  let kept: String[] = []
+  for i in 0...rounds
+    try
+      arena
+        big = Array.new(20000, i)
+        kept.push_copy("round #{i}: #{big.sum}")
+      end
+      kept.push("after")
+    catch e
+      lost += 1
+      assert(e == "out of memory")
+      assert(kept.length <= 2 * i + 1)
+    end
+  end
+  lost
+end
+
 export def work(rounds: Int, seen: Int[]) -> String
   let names: String[] = []
   total = 0
