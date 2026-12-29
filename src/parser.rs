@@ -130,7 +130,19 @@ impl Parser {
     }
     fn end_of_stmt(&mut self) -> Res<()> {
         let last = self.peek() == &Tok::Eof || self.braces > 0 && self.peek() == &Tok::Op("}");
-        if self.eat(&Tok::Newline) || last { Ok(()) } else { self.unexpected("the end of the line") }
+        if self.eat(&Tok::Newline) || last {
+            return Ok(());
+        }
+        // `each_line { |l| … }`
+        let block = matches!(self.peek(), Tok::Op("{") | Tok::Kw("do"));
+        if block && let Tok::Ident(name) = &self.t[self.i.saturating_sub(1)].tok {
+            let msg = "a function keeps its parentheses before a block";
+            let at = Span { start: self.prev().end, end: self.prev().end };
+            return Err(Diag::new("E0101", self.prev(), msg)
+                .help(format!("write `{name}() {{ … }}`"))
+                .fix(at, "()", false));
+        }
+        self.unexpected("the end of the line")
     }
 
     fn ty(&mut self) -> Res<TypeExpr> {

@@ -13,6 +13,17 @@ pub enum Kind {
     Array,
     /// An array whose items can be anything: the function is also told their size.
     Items,
+    /// A result only: a text or nil, which has no address.
+    Perhaps,
+    Nothing,
+}
+
+/// What a function does with the files, the input and the environment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum System {
+    Leaves,
+    Reads,
+    Changes,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -28,10 +39,11 @@ pub struct Native {
     pub shares: bool,
     /// It can fail, and is given its place in the program.
     pub fails: bool,
+    pub system: System,
 }
 
 const fn native(name: &'static str, params: &'static [Kind], ret: Kind) -> Native {
-    Native { name, params, ret, makes: false, shares: false, fails: false }
+    Native { name, params, ret, makes: false, shares: false, fails: false, system: System::Leaves }
 }
 impl Native {
     const fn makes(self) -> Native {
@@ -43,30 +55,41 @@ impl Native {
     const fn fails(self) -> Native {
         Native { fails: true, ..self }
     }
+    const fn reads(self) -> Native {
+        Native { system: System::Reads, ..self }
+    }
+    const fn changes(self) -> Native {
+        Native { system: System::Changes, ..self }
+    }
+    /// It writes its result where it is told to.
+    pub fn gives_text(&self) -> bool {
+        matches!(self.ret, Str | Perhaps)
+    }
 
     /// What the generator writes once for each.
     pub fn declaration(&self) -> String {
         let mut params = Vec::new();
-        if self.ret == Str {
+        if self.gives_text() {
             params.push("ptr");
         }
         if self.makes {
             params.push("ptr");
         }
         params.extend(self.params.iter().map(|k| k.reg()));
-        if self.params[0] == Items {
+        if self.params.first() == Some(&Items) {
             params.push("i64");
         }
         if self.fails {
             params.extend(["i32", "i32"]);
         }
         let ret = match self.ret {
-            Str => "void",
+            Str | Perhaps | Nothing => "void",
             Bool => "zeroext i1",
             Array | Items => "noalias nonnull ptr",
             k => k.reg(),
         };
-        let reads = if self.makes || self.fails || self.ret == Str { "" } else { " memory(read)" };
+        let pure = !self.makes && !self.fails && !self.gives_text() && self.system == System::Leaves;
+        let reads = if pure { " memory(read)" } else { "" };
         format!("declare {ret} @zs_{}({}) nounwind{reads}\n", self.name, params.join(", "))
     }
 }
@@ -114,6 +137,32 @@ pub static TEXT: &[Method] = &[
     Method(&["ord"], 0, native("str_ord", &[Str], Int).fails()),
 ];
 
+pub static FILE: &[Method] = &[
+    Method(&["read"], 1, native("file_read", &[Str], Str).makes().fails().reads()),
+    Method(&["lines"], 1, native("file_read", &[Str], Str).makes().fails().reads()),
+    Method(&["write"], 2, native("file_write", &[Str, Str], Nothing).fails().changes()),
+    Method(&["append"], 2, native("file_append", &[Str, Str], Nothing).fails().changes()),
+    Method(&["exists"], 1, native("file_exists", &[Str], Bool).reads()),
+    Method(&["is_file"], 1, native("file_is_file", &[Str], Bool).reads()),
+    Method(&["is_dir"], 1, native("file_is_dir", &[Str], Bool).reads()),
+    Method(&["size"], 1, native("file_size", &[Str], Int).fails().reads()),
+    Method(&["glob"], 1, native("file_glob", &[Str], Array).makes().fails().reads()),
+    Method(&["delete"], 1, native("file_delete", &[Str], Nothing).fails().changes()),
+    Method(&["rename"], 2, native("file_rename", &[Str, Str], Nothing).fails().changes()),
+    Method(&["copy"], 2, native("file_copy", &[Str, Str], Nothing).fails().changes()),
+];
+/// `File.write` and `File.append` with a `Byte[]`.
+pub static WRITE_BYTES: Native = native("file_write_bytes", &[Str, Array], Nothing).fails().changes();
+pub static APPEND_BYTES: Native = native("file_append_bytes", &[Str, Array], Nothing).fails().changes();
+pub static SYSTEM: &[Method] = &[Method(&["argv"], 0, native("argv", &[], Array).makes().reads())];
+/// What is called as a function.
+pub static CALLS: &[Method] = &[
+    Method(&["input"], 0, native("input", &[Str], Perhaps).makes().changes()),
+    Method(&["getenv"], 1, native("getenv", &[Str], Perhaps).makes().reads()),
+    Method(&["hasenv"], 1, native("hasenv", &[Str], Bool).reads()),
+    Method(&["mkdir_p"], 1, native("mkdir_p", &[Str], Nothing).fails().changes()),
+];
+
 pub static REPEAT: Native = native("str_repeat", &[Str, Int], Str).makes().fails();
 pub static READ_INT: Native = native("str_int", &[Str], Int).fails();
 pub static READ_FLOAT: Native = native("str_float", &[Str], Float).fails();
@@ -130,7 +179,23 @@ pub static REVERSE: Native = native("array_reverse", &[Items], Items).makes().sh
 pub static ADD: Native = native("array_add", &[Items, Items], Items).makes().shares();
 
 pub fn all() -> impl Iterator<Item = &'static Native> {
-    let others =
-        [&REPEAT, &READ_INT, &READ_FLOAT, &CHR, &TO_BASE, &ROUND_TO, &JOIN, &TAKE, &DROP, &SLICE, &REVERSE, &ADD];
-    TEXT.iter().map(|m| &m.2).chain(others)
+    let others = [
+        &REPEAT,
+        &READ_INT,
+        &READ_FLOAT,
+        &CHR,
+        &TO_BASE,
+        &ROUND_TO,
+        &JOIN,
+        &TAKE,
+        &DROP,
+        &SLICE,
+        &REVERSE,
+        &ADD,
+        &WRITE_BYTES,
+        &APPEND_BYTES,
+    ];
+    let methods = [TEXT, FILE, SYSTEM, CALLS].into_iter().flatten().map(|m| &m.2);
+    // `File.lines` is `File.read`, then `lines`.
+    methods.filter(|n| !std::ptr::eq(*n, &FILE[1].2)).chain(others)
 }

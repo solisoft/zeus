@@ -3,7 +3,7 @@
 ```help
 zeus — a compiled sibling of Soli for low-level work
 
-  zeus run FILE.zs                 compile and run
+  zeus run FILE.zs [ARGUMENTS]     compile and run
   zeus build FILE.zs [-o OUT]      compile to an executable
   zeus build FILE.zs --lib         compile to a shared library, with its C
                                    header and a JSON manifest beside it
@@ -25,6 +25,13 @@ Options of run and build:
 ```
 
 Every command exits with 0 when all went well and 1 otherwise. `zeus run` exits with the program's own code.
+
+What follows the file of `zeus run` is for the program, which finds it in [`System.argv`](/docs/language#files-input-and-arguments). The options of `zeus` go before, and `--` ends them:
+
+```bash
+zeus run count.zs prices.csv --all     # the program gets prices.csv and --all
+zeus run -O0 count.zs -- -g            # and here -g
+```
 
 ## Check
 
@@ -130,7 +137,7 @@ end
 
 A method is named with its struct, as in `zeus context file.zs Counter.up`, and a line tells which fields it changes. The structs come with the first line of each of their methods.
 
-The effects are `prints`, `allocates` and `calls C`, counted through the functions it calls. A function that receives a block also `runs its block`: what the block does counts for the function that wrote it.
+The effects are `prints`, `allocates`, `calls C`, `reads the system` (files, environment, arguments) and `changes the system` (files, input, `exit`), counted through the functions it calls. A function that receives a block also `runs its block`: what the block does counts for the function that wrote it.
 
 ## Options that change the program
 

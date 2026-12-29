@@ -78,6 +78,7 @@ declare void @zs_fail_empty(i32, i32) cold noreturn nounwind
 declare void @zs_fail_deep(i32, i32) cold noreturn nounwind
 declare void @zs_fail_assert(i32, i32) cold noreturn nounwind
 declare void @zs_fail_user(ptr, i32, i32) cold noreturn nounwind
+declare void @zs_exit(i64, i32, i32) cold noreturn nounwind
 declare {i64, i1} @llvm.sadd.with.overflow.i64(i64, i64)
 declare {i64, i1} @llvm.ssub.with.overflow.i64(i64, i64)
 declare {i64, i1} @llvm.smul.with.overflow.i64(i64, i64)
@@ -1802,8 +1803,8 @@ impl<'a> Gen<'a> {
     }
 
     /// Calls a function of the runtime with values as they are.
-    fn native(&mut self, n: &Native, args: &[TExpr], v: &[String], at: &str) -> String {
-        let out = (n.ret == Kind::Str).then(|| self.slot("%str"));
+    fn native(&mut self, n: &Native, args: &[TExpr], v: &[String], at: &str, ty: &Ty) -> String {
+        let out = n.gives_text().then(|| self.slot("%str"));
         let mut list: Vec<String> = out.iter().map(|p| format!("ptr {p}")).collect();
         if n.makes {
             list.push(format!("ptr {}", self.arena()));
@@ -1816,7 +1817,7 @@ impl<'a> Gen<'a> {
             };
             list.push(format!("{} {v}", k.reg()));
         }
-        if let (Kind::Items, Ty::Array(t)) = (n.params[0], &args[0].ty) {
+        if let (Some(Kind::Items), Some(Ty::Array(t))) = (n.params.first(), args.first().map(|a| &a.ty)) {
             list.push(format!("i64 {}", self.size(t)));
         }
         if n.fails {
@@ -1826,7 +1827,17 @@ impl<'a> Gen<'a> {
         match out {
             Some(p) => {
                 self.line(&call("void"));
-                self.tmp(&format!("load %str, ptr {p}"))
+                let s = self.tmp(&format!("load %str, ptr {p}"));
+                if n.ret == Kind::Str {
+                    return s;
+                }
+                let p = self.tmp(&format!("extractvalue %str {s}, 0"));
+                let there = self.tmp(&format!("icmp ne ptr {p}, null"));
+                self.insert("undef".into(), ty, vec![(0, Ty::Bool, there), (1, Ty::Str, s)])
+            }
+            None if n.ret == Kind::Nothing => {
+                self.line(&call("void"));
+                String::new()
             }
             None => self.tmp(&call(if n.ret == Kind::Bool { "zeroext i1" } else { n.ret.reg() })),
         }
@@ -1947,6 +1958,12 @@ impl<'a> Gen<'a> {
             B::Panic => {
                 let p = self.spill(&v[0]);
                 self.line(&format!("call void @zs_fail_user(ptr {p}, {at})"));
+                self.line("unreachable");
+                self.done = true;
+                String::new()
+            }
+            B::Exit => {
+                self.line(&format!("call void @zs_exit(i64 {}, {at})", v[0]));
                 self.line("unreachable");
                 self.done = true;
                 String::new()
@@ -2149,7 +2166,7 @@ impl<'a> Gen<'a> {
             }
             B::ByteToInt => self.tmp(&format!("zext i8 {} to i64", v[0])),
             B::IntToByte => self.tmp(&format!("trunc i64 {} to i8", v[0])),
-            B::Native(n) => self.native(n, args, &v, &at),
+            B::Native(n) => self.native(n, args, &v, &at, &e.ty),
         }
     }
 

@@ -23,7 +23,7 @@ use source::{Edited, Sources};
 
 const USAGE: &str = "zeus — a compiled sibling of Soli for low-level work
 
-  zeus run FILE.zs                 compile and run
+  zeus run FILE.zs [ARGUMENTS]     compile and run
   zeus build FILE.zs [-o OUT]      compile to an executable
   zeus build FILE.zs --lib         compile to a shared library, with its C
                                    header and a JSON manifest beside it
@@ -108,8 +108,24 @@ fn fmt(files: &[&str], check: bool) -> Result<ExitCode, String> {
     Ok(if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }
 
+/// What follows the file of `zeus run` is for the program, from the first word
+/// that is not an option of `zeus`. After `--`, everything is.
+fn arguments(args: &mut Vec<String>) -> Vec<String> {
+    const OPTIONS: [&str; 5] = ["--wrap", "--native", "-g", "-O0", "--emit-ir"];
+    let words = |a: &String| !a.starts_with('-');
+    let Some(run) = args.iter().position(words).filter(|i| args[*i] == "run") else { return Vec::new() };
+    let Some(file) = args[run + 1..].iter().position(words).map(|i| run + 1 + i) else { return Vec::new() };
+    let options = args[file + 1..].iter().take_while(|a| OPTIONS.contains(&a.as_str())).count();
+    let mut rest = args.split_off(file + 1 + options);
+    if rest.first().is_some_and(|a| a == "--") {
+        rest.remove(0);
+    }
+    rest
+}
+
 fn run() -> Result<ExitCode, String> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let given = arguments(&mut args);
     let mut flag = |name: &str| {
         let at = args.iter().position(|a| a == name);
         at.map(|i| args.remove(i)).is_some()
@@ -198,7 +214,8 @@ fn run() -> Result<ExitCode, String> {
             let dir = build::Scratch::new()?;
             let exe = dir.0.join("program");
             build::compile(&module, &src, path, &exe, &build::Options { lib: false, ..opts })?;
-            let status = std::process::Command::new(&exe).status().map_err(|e| format!("cannot run it: {e}"))?;
+            let status =
+                std::process::Command::new(&exe).args(&given).status().map_err(|e| format!("cannot run it: {e}"))?;
             return Ok(match status.code() {
                 Some(c) => ExitCode::from(c as u8),
                 None => {

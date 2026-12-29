@@ -45,6 +45,8 @@ pub fn context(m: &Module, src: &Sources, name: &str, json: bool) -> Option<Stri
         e.prints |= v.effects.prints;
         e.allocates |= v.effects.allocates;
         e.calls_c |= v.effects.calls_c;
+        e.reads_system |= v.effects.reads_system;
+        e.changes_system |= v.effects.changes_system;
     }
     let signature = |f: &Func| {
         if f.generic { text(f.head).split_whitespace().collect::<Vec<_>>().join(" ") } else { m.signature(f) }
@@ -94,12 +96,15 @@ pub fn context(m: &Module, src: &Sources, name: &str, json: bool) -> Option<Stri
             list(&structs)
         ));
     }
-    let effects: Vec<&str> =
-        [(e.prints, "prints"), (e.allocates, "allocates"), (e.calls_c, "calls C"), (e.runs_block, "runs its block")]
-            .iter()
-            .filter(|(b, _)| *b)
-            .map(|(_, n)| *n)
-            .collect();
+    let all = [
+        (e.prints, "prints"),
+        (e.allocates, "allocates"),
+        (e.calls_c, "calls C"),
+        (e.reads_system, "reads the system"),
+        (e.changes_system, "changes the system"),
+        (e.runs_block, "runs its block"),
+    ];
+    let effects: Vec<&str> = all.iter().filter(|(b, _)| *b).map(|(_, n)| *n).collect();
     let or_none = |v: Vec<String>, sep: &str| if v.is_empty() { "nothing".to_string() } else { v.join(sep) };
     let mut o = String::new();
     if place(&i) > 0 {

@@ -7,6 +7,7 @@
 //! - `fmt/`: programs without layout, and their `.out` with it.
 //! - `run/`: programs that only Zeus runs. The `.out` file is the answer.
 //!   What they import is in `parts/`.
+//! - `system/`: programs that use files, the input and the arguments.
 //! - `soli/`: programs that mean the same in Soli and in Zeus. The `.out` file
 //!   is the answer, and Soli is asked too when it is installed.
 
@@ -175,6 +176,50 @@ fn agrees_with_soli() {
     });
 }
 
+/// Runs a program in a folder of its own, with files to make there.
+fn in_folder(program: &mut Command, folder: &Path, input: &str) -> Output {
+    std::fs::create_dir_all(folder).unwrap();
+    std::fs::write(folder.join("input"), input).unwrap();
+    let input = std::fs::File::open(folder.join("input")).unwrap();
+    program.current_dir(folder).env("ZEUS_TEST", "a b").env_remove("ZEUS_NOPE").stdin(input);
+    program.output().unwrap()
+}
+
+#[test]
+fn uses_the_system() {
+    let tmp = Temp::new("system");
+    let given = ["x", "y z", "--wrap"];
+    let input = "Ada\n\n1\n2\r\n3";
+    let want = read(root("tests/system/both.out"));
+    for (i, extra) in ["", "-O0", "-g"].iter().enumerate() {
+        let exe = tmp.file("both");
+        let args = ["build", "tests/system/both.zs", "-o", &exe, extra];
+        let out = zeus(&args[..if extra.is_empty() { 4 } else { 5 }]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        let out = in_folder(Command::new(&exe).args(given), &tmp.0.join(i.to_string()), input);
+        assert_eq!(text(&out.stdout) + &text(&out.stderr), want, "{extra}");
+    }
+    // What follows the file is for the program, and so is all that follows `--`.
+    let file = root("tests/system/both.zs").display().to_string();
+    for (folder, args) in [("run", &["run", "-O0", &file][..]), ("dashes", &["run", &file, "-O0", "--"])] {
+        let out = in_folder(compiler().args(args).args(given), &tmp.0.join(folder), input);
+        assert_eq!(text(&out.stdout) + &text(&out.stderr), want, "{args:?}");
+    }
+    if Command::new("soli").arg("--version").output().is_ok() {
+        let copy = tmp.file("both.sl");
+        std::fs::copy(&file, &copy).unwrap();
+        let out = in_folder(Command::new("soli").arg(&copy).args(given), &tmp.0.join("soli"), input);
+        assert_eq!(text(&out.stdout) + &text(&out.stderr), want, "soli");
+    }
+
+    let exe = tmp.file("only");
+    let out = zeus(&["build", "tests/system/only.zs", "-o", &exe]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let out = in_folder(&mut Command::new(&exe), &tmp.0.join("alone"), "a\n\nb\nc\nd\n");
+    assert_eq!(text(&out.stdout) + &text(&out.stderr), read(root("tests/system/only.out")));
+    assert_eq!(out.status.code(), Some(7));
+}
+
 #[test]
 fn runs_the_examples() {
     for name in ["tour", "torture"] {
@@ -289,7 +334,8 @@ fn lays_out_programs() {
     assert_eq!(read(&broken), "if  1\n");
 
     // Every program here has that layout.
-    let folders = ["examples", "bench", "tests/fail", "tests/host", "tests/lib", "tests/run", "tests/soli"];
+    let folders =
+        ["examples", "bench", "tests/fail", "tests/host", "tests/lib", "tests/run", "tests/soli", "tests/system"];
     let mut files = Vec::new();
     for folder in folders.iter().chain(&["tests/run/parts", "tests/run/parts/deep", "tests/soli/parts"]) {
         let all = std::fs::read_dir(root(folder)).unwrap().map(|e| e.unwrap().path().display().to_string());
@@ -501,6 +547,15 @@ fn runs_in_webassembly() {
     let c = tmp.file("c.zs");
     std::fs::write(&c, "extern def getpid -> Int\nprint(getpid())\n").unwrap();
     assert!(build(&c, &tmp.file("c.js"), "").unwrap_err().contains("`getpid` is a function of C"));
+
+    // A page has no files. What it cannot reach may use them.
+    let own = "export def words(s: String) -> Int\n  s.split.length\nend\n";
+    let reads = "\ndef load(path: String) -> Int\n  words(File.read(path))\nend\n";
+    std::fs::write(&c, format!("{own}{reads}")).unwrap();
+    build(&c, &tmp.file("c.js"), "").unwrap();
+    std::fs::write(&c, format!("{own}{reads}\nprint(load(\"a\"))\n")).unwrap();
+    let out = build(&c, &tmp.file("c.js"), "").unwrap_err();
+    assert!(out.contains("c.zs:6:9: WebAssembly has no files"), "{out}");
 }
 
 #[test]
@@ -518,6 +573,7 @@ fn is_called_from_python() {
         "tests/lib/singles",
         "tests/lib/results",
         "tests/lib/cores",
+        "tests/lib/system",
     ] {
         let so = tmp.lib(file.rsplit('/').next().unwrap());
         let out = zeus(&["build", &format!("{file}.zs"), "--lib", "-o", &so]);

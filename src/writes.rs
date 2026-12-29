@@ -9,8 +9,10 @@
 
 use std::collections::BTreeSet;
 
+use crate::ast::FnKind;
 use crate::diag::{Diag, Span};
 use crate::ir::*;
+use crate::natives::System;
 
 /// For each function, whether it may write each of its parameters.
 pub fn written(m: &Module) -> Vec<Vec<bool>> {
@@ -26,6 +28,32 @@ pub fn written(m: &Module) -> Vec<Vec<bool>> {
             return out;
         }
     }
+}
+
+/// Where a program first uses the files, the input, the environment or its
+/// arguments, or ends itself. A page has none of them.
+pub fn uses_system(m: &Module) -> Option<Span> {
+    let mut first: Option<Span> = None;
+    // Only what the page can call, and the program itself, which comes last.
+    let main = m.fns.len() - 1;
+    let mut used: Vec<usize> = (0..=main).filter(|&i| i == main || m.fns[i].kind == FnKind::Export).collect();
+    let mut seen: BTreeSet<usize> = used.iter().copied().collect();
+    while let Some(i) = used.pop() {
+        let f = &m.fns[i];
+        used.extend(f.calls.iter().filter(|&&g| seen.insert(g)));
+        walk(&f.body, &mut |n| {
+            let Node::Expr(e) = n else { return };
+            let uses = match &e.kind {
+                TKind::Builtin(Builtin::Exit, _) => true,
+                TKind::Builtin(Builtin::Native(n), _) => n.system != System::Leaves,
+                _ => false,
+            };
+            if uses && first.is_none_or(|s| e.span.start < s.start) {
+                first = Some(e.span);
+            }
+        });
+    }
+    first
 }
 
 /// The errors of the parallel loops that write more than their own elements, or
@@ -86,14 +114,20 @@ fn race(m: &Module, f: &Func, p: &Parallel, known: &[Vec<bool>], out: &mut Vec<D
     }
     walk(&p.turns.body, &mut |n| {
         let Node::Expr(e) = n else { return };
-        let prints = match &e.kind {
-            TKind::Builtin(Builtin::Print, _) => true,
-            TKind::Call(g, _) => m.fns[*g].effects.prints,
-            _ => false,
+        let (prints, changes) = match &e.kind {
+            TKind::Builtin(Builtin::Print, _) => (true, false),
+            TKind::Builtin(Builtin::Exit, _) => (false, true),
+            TKind::Builtin(Builtin::Native(n), _) => (false, n.system == System::Changes),
+            TKind::Call(g, _) => (m.fns[*g].effects.prints, m.fns[*g].effects.changes_system),
+            _ => (false, false),
         };
         if prints {
             let msg = "a turn of a parallel loop cannot print: the lines would come in any order";
             let help = "keep the values in an array, and print them after the loop";
+            out.push(Diag::new("E0214", e.span, msg).help(help));
+        } else if changes {
+            let msg = "a turn of a parallel loop cannot change files, read the input or end the program";
+            let help = "the turns would do it in any order: do it after the loop, or before";
             out.push(Diag::new("E0214", e.span, msg).help(help));
         }
     });

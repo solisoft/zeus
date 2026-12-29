@@ -4,7 +4,7 @@ use super::{Checker, nearest};
 use crate::ast::*;
 use crate::diag::{Diag, Span};
 use crate::ir::*;
-use crate::natives::{self, Kind, Method, Native};
+use crate::natives::{self, Kind, Method, Native, System};
 
 /// The methods of an array found here.
 const ARRAY: &[&str] = &[
@@ -88,6 +88,23 @@ const ELSEWHERE: &[(&str, &str)] = &[
     ("fold", "reduce"),
 ];
 
+/// The same for `File`.
+const FILES: &[(&str, &str)] = &[
+    ("exists?", "exists"),
+    ("exist?", "exists"),
+    ("file?", "is_file"),
+    ("directory?", "is_dir"),
+    ("readlines", "lines"),
+    ("read_lines", "lines"),
+    ("read_text", "read"),
+    ("write_text", "write"),
+    ("open", "read"),
+    ("remove", "delete"),
+    ("unlink", "delete"),
+    ("move", "rename"),
+    ("list", "glob"),
+];
+
 /// All the methods of a type that has no fields, for a message.
 pub fn known(t: &Ty) -> Vec<&'static str> {
     let own: &[&str] = match t {
@@ -119,7 +136,7 @@ pub fn known(t: &Ty) -> Vec<&'static str> {
 /// The method that is meant by a name that none has.
 pub fn meant(name: &str, all: &[&'static str]) -> Option<String> {
     let there = |n: &&str| all.contains(n);
-    let usual = ELSEWHERE.iter().find(|(n, _)| *n == name).map(|(_, m)| *m).filter(there);
+    let usual = ELSEWHERE.iter().chain(FILES).filter(|(_, m)| there(m)).find(|(n, _)| *n == name).map(|(_, m)| *m);
     usual.map(str::to_string).or_else(|| nearest(name, all.iter().map(|s| s.to_string())))
 }
 
@@ -128,6 +145,8 @@ impl Checker<'_> {
     /// except for a text at the end.
     fn native(&mut self, n: &'static Native, args: Vec<TExpr>, span: Span) -> TExpr {
         self.effects.allocates |= n.makes;
+        self.effects.reads_system |= n.system == System::Reads;
+        self.effects.changes_system |= n.system == System::Changes;
         let ty = match n.ret {
             Kind::Int => Ty::Int,
             Kind::Float => Ty::Float,
@@ -135,6 +154,8 @@ impl Checker<'_> {
             Kind::Str => Ty::Str,
             Kind::Array => Ty::Array(Box::new(Ty::Str)),
             Kind::Items => args[0].ty.clone(),
+            Kind::Perhaps => Ty::opt(Ty::Str),
+            Kind::Nothing => Ty::Void,
         };
         let mut reg = if n.makes { self.fresh() } else { Region::NONE };
         if n.shares {
@@ -467,6 +488,56 @@ impl Checker<'_> {
             }
             _ => Err(r),
         }
+    }
+
+    /// `File.read(path)`, `System.argv`.
+    pub fn system(&mut self, of: &str, (name, at): (&str, Span), args: &[Arg], span: Span) -> TExpr {
+        let table = if of == "File" { natives::FILE } else { natives::SYSTEM };
+        let Some(m) = table.iter().find(|m| m.0.contains(&name)) else {
+            args.iter().for_each(|a| drop(self.expr(&a.value, None)));
+            let all: Vec<&'static str> = table.iter().map(|m| m.0[0]).collect();
+            let mut d = Diag::new("E0204", at, format!("`{of}` has no method `{name}`"));
+            d = d.help(format!("it has {}", all.join(", ")));
+            if let Some(n) = meant(name, &all) {
+                d = d.fix(at, n, false);
+            }
+            self.err(d);
+            return self.bad(span);
+        };
+        if let Some(Arg { name: Some((_, s)), .. }) = args.iter().find(|a| a.name.is_some()) {
+            self.err(Diag::new("E0101", *s, "only `Struct.new` and `with` take named arguments"));
+        }
+        let values = args.iter().map(|a| self.value(&a.value, None)).collect();
+        let done = self.system_native(m, name, values, span);
+        if name == "lines" && done.ty == Ty::Str {
+            let lines = natives::TEXT.iter().find(|m| m.0 == ["lines"]);
+            return lines.map_or(done.clone(), |m| self.native(&m.2, vec![done], span));
+        }
+        done
+    }
+
+    pub fn system_call(&mut self, name: &str, args: Vec<TExpr>, span: Span) -> TExpr {
+        match natives::CALLS.iter().find(|m| m.0.contains(&name)) {
+            Some(m) => self.system_native(m, name, args, span),
+            None => self.bad(span),
+        }
+    }
+
+    fn system_native(&mut self, m: &'static Method, name: &str, args: Vec<TExpr>, span: Span) -> TExpr {
+        let most = m.2.params.len();
+        if args.len() < m.1 || args.len() > most {
+            return self.wrong_count(name, m.1, most, args.len(), span);
+        }
+        let bytes = Ty::Array(Box::new(Ty::Byte));
+        let native = match (name, args.get(1)) {
+            ("write", Some(v)) if v.ty == bytes => &natives::WRITE_BYTES,
+            ("append", Some(v)) if v.ty == bytes => &natives::APPEND_BYTES,
+            _ => &m.2,
+        };
+        let kinds = native.params.iter();
+        let args = args.into_iter().zip(kinds).map(|(a, k)| if *k == Kind::Str { self.coerce(a, &Ty::Str) } else { a });
+        let args = args.collect();
+        self.native(native, args, span)
     }
 
     /// `text * 3` and `xs + ys`.

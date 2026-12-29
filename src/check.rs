@@ -18,7 +18,10 @@ mod library;
 mod methods;
 mod parallel;
 
-const BUILTINS: &[&str] = &["fn", "print", "len", "swap", "clock", "assert", "panic", "int", "float"];
+const BUILTINS: &[&str] = &[
+    "fn", "print", "len", "swap", "clock", "assert", "panic", "int", "float", "exit", "input", "getenv", "hasenv",
+    "mkdir_p",
+];
 const TYPES: &[&str] = &["Int", "Float", "Float32", "Bool", "Byte", "String", "Array", "Hash"];
 
 pub fn check(src: &Sources, prog: &Program) -> Result<Module, Vec<Diag>> {
@@ -84,6 +87,8 @@ fn spread_effects(fns: &mut [Func]) {
                 e.prints |= o.prints;
                 e.allocates |= o.allocates;
                 e.calls_c |= o.calls_c;
+                e.reads_system |= o.reads_system;
+                e.changes_system |= o.changes_system;
                 e.shortens |= o.shortens;
             }
             changed |= e != fns[i].effects;
@@ -1210,7 +1215,8 @@ impl Checker<'_> {
         }
         let consts = self.consts.keys().filter(|c| self.constant(c, span).is_some()).cloned();
         let near = nearest(n, self.scopes.iter().flat_map(|s| s.keys().cloned()).chain(consts));
-        if near.is_none() && self.sigs.iter().any(|s| s.name == n && self.sees(span, s.name_span, s.private)) {
+        let called = |s: &Sig| s.name == n && self.sees(span, s.name_span, s.private);
+        if BUILTINS.contains(&n) || near.is_none() && self.sigs.iter().any(called) {
             self.err(Diag::new("E0201", span, format!("`{n}` is a function")).help(format!("call it: `{n}(…)`")));
             return;
         }
@@ -1646,6 +1652,16 @@ impl Checker<'_> {
                 out.push(self.want_bool(c));
                 (Builtin::Assert, Ty::Void)
             }
+            "exit" => {
+                if !self.count("`exit`", 1, out.len(), span) {
+                    return self.bad(span);
+                }
+                self.effects.changes_system = true;
+                let code = out.remove(0);
+                out.push(self.coerce(code, &Ty::Int));
+                (Builtin::Exit, Ty::Void)
+            }
+            "input" | "getenv" | "hasenv" | "mkdir_p" => return self.system_call(name, out, span),
             "int" | "float" => {
                 if !self.count(&format!("`{name}`"), 1, out.len(), span) {
                     return self.bad(span);
@@ -1873,8 +1889,11 @@ impl Checker<'_> {
             return self.bad(span);
         }
         let known = self.struct_named(ty, ty_span);
+        if known.is_none() && matches!(ty, "File" | "System") {
+            return self.system(ty, (method, method_span), args, span);
+        }
         if known.is_none() && ty != "Array" {
-            self.no_type(ty, &["Array"], ty_span);
+            self.no_type(ty, &["Array", "File", "System"], ty_span);
             return self.bad(span);
         }
         if let Some(s) = known.filter(|s| self.is_enum(&Ty::Struct(*s)).is_some()) {
@@ -2016,7 +2035,7 @@ fn end_with(stmts: &mut [Stmt], make: &dyn Fn(Expr) -> StmtKind) {
 }
 
 fn diverges(e: &Expr) -> bool {
-    matches!(&e.kind, ExprKind::Call { name, .. } if name == "panic")
+    matches!(&e.kind, ExprKind::Call { name, .. } if name == "panic" || name == "exit")
 }
 
 fn returns(b: &[TStmt]) -> bool {

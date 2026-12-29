@@ -150,6 +150,14 @@ pub fn compile_wasm(m: &Module, src: &Sources, out: &Path, opts: &Options) -> Re
     if std::fs::read_to_string(out).is_ok_and(|old| !old.starts_with(FIRST)) {
         return Err(format!("{} exists and is not from zeus: choose another name with `-o`", out.display()));
     }
+    if let Some(at) = writes::uses_system(m) {
+        let (file, line, col) = src.at(at.start);
+        return Err(format!(
+            "{}:{line}:{col}: WebAssembly has no files, no input, no environment and no arguments. Let JavaScript \
+             give what the program needs to one of its functions",
+            file.path
+        ));
+    }
     let dir = Scratch::new()?;
     let file = |name: &str| dir.0.join(name);
     let clang_with = |args: &[&str], from: &str, to: &str| {
@@ -451,7 +459,14 @@ fn c_string(s: &str) -> String {
 }
 
 pub fn effects_json(e: Effects) -> String {
-    let all = [(e.prints, "prints"), (e.allocates, "allocates"), (e.calls_c, "calls_c"), (e.runs_block, "runs_block")];
+    let all = [
+        (e.prints, "prints"),
+        (e.allocates, "allocates"),
+        (e.calls_c, "calls_c"),
+        (e.reads_system, "reads_system"),
+        (e.changes_system, "changes_system"),
+        (e.runs_block, "runs_block"),
+    ];
     let on: Vec<String> = all.iter().filter(|(b, _)| *b).map(|(_, n)| json_str(n)).collect();
     format!("[{}]", on.join(","))
 }

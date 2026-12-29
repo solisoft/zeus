@@ -3,6 +3,7 @@
 
 import random
 import sys
+import tempfile
 import threading
 import unittest
 from array import array
@@ -219,6 +220,19 @@ class Difference(unittest.TestCase):
                 shift(a, b)
         shift(view[:5], view[5:])
         self.assertEqual(list(xs), [0, 1, 2, 3, 4, 5, 0, 1, 2, 3])
+
+    def test_files(self):
+        system = library("system")
+        with tempfile.TemporaryDirectory() as folder:
+            path = str(Path(folder) / "a.txt")
+            system.save(path, "three words here")
+            self.assertEqual(Path(path).read_text(), "three words here")
+            self.assertEqual(system.words(path), 3)
+        with self.assertRaisesRegex(zeus.Error, r"cannot read '.*a\.txt': No such file or directory at .*:2:3"):
+            system.words(path)
+        with self.assertRaisesRegex(zeus.Error, "a library cannot end the program that uses it"):
+            system.stop()
+        self.assertEqual(system.arguments(), 0)
 
 
 if __name__ == "__main__":

@@ -11,6 +11,8 @@ Not released yet.
 - `try`, `catch`, `finally`, `throw` and `x = f() rescue 0`, written as in Soli. A program goes on after an error, even an index out of bounds or a recursion without end. [Errors](/docs/language#errors) shows them.
 - The functions of texts, with the names and the answers of Soli: `split`, `lines`, `chars`, `substring`, `trim`, `index_of`, `count`, `includes?`, `starts_with?`, `ends_with?`, `replace`, `upcase`, `downcase`, `capitalize`, `lpad`, `rpad`, `reverse`, `to_i`, `to_f`, `ord` and others, `text * 3`, and `for c in text`. [Strings](/docs/language#cutting-and-searching) has them all.
 - `int(text)` and `float(text)` read a number or fail.
+- Files, the input, the arguments and the environment, with the names of Soli: `File.read`, `File.lines`, `File.write`, `File.append`, `File.exists`, `File.glob` and others, `mkdir_p`, `input`, `System.argv`, `getenv`, `hasenv`. `exit(code)` ends a program. [Files, input and arguments](/docs/language#files-input-and-arguments) shows them.
+- `zeus run file.zs a b` gives `a` and `b` to the program.
 - For arrays: `first`, `last`, `min`, `max`, `includes?`, `index_of`, `count`, `take`, `drop`, `slice`, `reverse`, `join`, `empty?`, `clear` and `xs + ys`. For numbers: `clamp`, `round(2)`, `chr` and `to_s(16)`.
 
 **Speed**
@@ -25,7 +27,7 @@ Not released yet.
 
 **To know when you upgrade**
 
-- `int` and `float` are functions of the language, so a program cannot have its own.
+- `int`, `float`, `exit`, `input`, `getenv`, `hasenv` and `mkdir_p` are functions of the language, so a program cannot have its own.
 - `try`, `catch`, `finally`, `rescue` and `throw` are reserved words.
 - An error that nothing catches shows its whole text. It used to stop at 400 bytes.
 

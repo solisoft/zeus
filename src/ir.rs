@@ -70,6 +70,8 @@ pub enum Builtin {
     Clock,
     Assert,
     Panic,
+    /// Ends the program.
+    Exit,
     ArrayLen,
     Push,
     PushCopy,
@@ -260,6 +262,10 @@ pub struct Effects {
     pub prints: bool,
     pub allocates: bool,
     pub calls_c: bool,
+    /// It reads files or the environment.
+    pub reads_system: bool,
+    /// It changes files, reads the input or ends the program.
+    pub changes_system: bool,
     /// It takes elements out of an array.
     pub shortens: bool,
     /// It runs a block that it is given, whose own effects count for the caller.

@@ -774,6 +774,53 @@ From the tightest to the loosest: `* / %`, `+ -`, `<< >>`, `&`, `| ^`, compariso
 
 Integer division drops the remainder. An integer that no longer fits in 64 bits, or is divided by zero, stops the program. A `Float` never does: it becomes `inf` or `nan`. A shift uses the low 6 bits of its count.
 
+## Files, input and arguments
+
+```zeus run
+File.write("prices.csv", "pear,3\napple,12\nfig\n")
+total = 0
+for line in File.lines("prices.csv")
+  fields = line.split(",")
+  if fields.length == 2
+    total += int(fields[1])
+  end
+end
+print(total, File.exists("prices.csv"))
+
+path = System.argv.first ?? "nothing.csv"
+try
+  print(File.read(path).length)
+catch e
+  print(e)
+end
+```
+
+```output
+15 true
+cannot read 'nothing.csv': No such file or directory at main.zs:13:9
+```
+
+| Expression | Does |
+|---|---|
+| `File.read(path)` | gives all of a file, as one text |
+| `File.lines(path)` | gives its lines, as a `String[]` |
+| `File.write(path, s)`, `File.append(path, s)` | writes a text or a `Byte[]`: in place of what was there, or after it |
+| `File.exists(path)`, `File.is_file(path)`, `File.is_dir(path)` | a `Bool`, and never fails |
+| `File.size(path)` | the number of bytes |
+| `File.glob("*.csv")` | the names that match, in order, as a `String[]` |
+| `File.copy(path, to)`, `File.rename(path, to)`, `File.delete(path)` | what they say |
+| `mkdir_p(path)` | makes a folder, and those above it when they are missing |
+| `input()`, `input("Name? ")` | one line of the input, or `nil` when there is no more |
+| `System.argv` | the arguments of the program, as a `String[]` |
+| `getenv(name)`, `hasenv(name)` | a variable of the environment, or `nil`; whether it is there |
+| `exit(code)` | ends the program at once, and leaves `finally` out |
+
+What cannot be done is an [error](#errors) that says why. `File.read("/dev/stdin")` reads all the input that `input` has not read.
+
+A file is any bytes: `File.read(path).bytes` gives them, and a text that is not UTF-8 stays as it is. Reading 32 MB of numbers, one on each line, and adding them takes 55 ms.
+
+These need a system around the program, so [WebAssembly](/docs/browser) has none of them. A library can read and write files; its `System.argv` is empty and `exit` is an error there.
+
 ## Several cores
 
 `parallel for` runs the turns of a loop on all the cores of the machine:
@@ -807,7 +854,7 @@ The result is the one of the same loop without `parallel`. To make sure of it, t
 
 - A turn can write `xs[i]`, its own element, or a field of it. It cannot write another element, change a variable from outside, or `push` to an array from outside.
 - It can read everything else. Of an array that the loop writes, it can only read `xs[i]` and `xs.length`.
-- It cannot `print`, nor leave the loop with `break` or `return`. `next` ends the turn.
+- It can read files. It cannot write them, read the input, `print` or `exit`, nor leave the loop with `break` or `return`. `next` ends the turn.
 - The functions it calls follow the same rules.
 
 [E0214](/docs/errors#e0214) shows what to write instead. Two variables may hold the same array, and only the running program knows: the loop checks it before its first turn.
@@ -856,7 +903,8 @@ A program that uses only what the two languages share prints the same thing in b
 - A value that may be `nil` has a type that says so, and the compiler asks for a test. In Soli, using `nil` stops the program.
 - A variable keeps its type, and one made in a block ends with it.
 - The fields of a struct can be assigned, and a struct can have methods. In Soli, only classes have them.
-- `Array.new(n, value)`, `swap`, `push_copy` and `parallel for` exist only in Zeus.
+- `File.glob` sorts the names and gives them as they were asked, without `./`. `File.read` accepts any bytes. `File.write` and the others that change a file give no value.
+- `Array.new(n, value)`, `exit`, `swap`, `push_copy` and `parallel for` exist only in Zeus.
 - `h[k]` is an error when the key is missing. `h.get(k)` gives `nil`, as in Soli. `delete` gives no value.
 - A file uses only the names of the files it imports. In Soli every imported name is visible everywhere.
 - An error is a text, and there is one `catch` for all of them. In Soli it can be an object, and a `catch` can choose its class.
