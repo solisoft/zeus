@@ -30,7 +30,8 @@ pub struct Token {
 
 const KEYWORDS: &[&str] = &[
     "def", "end", "return", "if", "elsif", "else", "unless", "while", "for", "in", "break", "next", "let", "const",
-    "struct", "arena", "import", "export", "extern", "true", "false", "nil", "and", "or", "not", "do", "self",
+    "struct", "arena", "import", "export", "extern", "true", "false", "nil", "and", "or", "not", "do", "self", "enum",
+    "match", "case", "when",
 ];
 
 // Longest first, so that `...` is not read as `..` and `.`.
@@ -39,6 +40,28 @@ const OPS: &[&str] = &[
     "%=", "<<", ">>", "+", "-", "*", "/", "%", "<", ">", "=", "!", "&", "|", "^", "(", ")", "[", "]", "{", "}", ",",
     ":", ".", "?",
 ];
+
+/// Does this word start something that has its own `end`? `before` is what
+/// comes before it on its line. An `if` after a value, or after `return`, is
+/// the condition of what it follows.
+pub fn opens(word: &str, before: Option<&Tok>) -> bool {
+    match word {
+        "while" | "for" | "arena" | "do" | "match" | "case" => true,
+        "begin" => before == Some(&Tok::Op("=>")),
+        "if" | "unless" => !matches!(
+            before,
+            Some(
+                Tok::Ident(_)
+                    | Tok::Int(_)
+                    | Tok::Float(_)
+                    | Tok::Str(_)
+                    | Tok::Op(")" | "]" | "}")
+                    | Tok::Kw("true" | "false" | "nil" | "self" | "return" | "break" | "next" | "end")
+            )
+        ),
+        _ => false,
+    }
+}
 
 /// The tokens of a part of a text.
 pub fn lex(src: &str, part: std::ops::Range<usize>) -> Result<Vec<Token>, Diag> {
@@ -106,11 +129,11 @@ impl Lexer<'_> {
                     }
                     let word = &self.src[start..self.i];
                     let after_dot = matches!(self.out.last(), Some(Token { tok: Tok::Op("."), .. }));
+                    if !after_dot && !self.names_a_value() {
+                        self.ends(word);
+                    }
                     match KEYWORDS.iter().find(|k| **k == word) {
-                        Some(k) if !after_dot => {
-                            self.ends(k);
-                            self.push(Tok::Kw(k), start);
-                        }
+                        Some(k) if !after_dot => self.push(Tok::Kw(k), start),
                         _ => self.push(Tok::Ident(word.to_string()), start),
                     }
                 }
@@ -152,21 +175,20 @@ impl Lexer<'_> {
         next == Some(&b'|') || matches!(self.out.last(), Some(Token { tok: Tok::Op(")"), .. }))
     }
 
-    /// Follows the blocks written `do … end` inside brackets.
+    /// `end: 5` gives a value to the field `end`.
+    fn names_a_value(&self) -> bool {
+        self.b[self.i..self.end].iter().find(|c| **c != b' ') == Some(&b':')
+    }
+
+    /// Follows what ends with `end` inside brackets.
     fn ends(&mut self, word: &str) {
-        let first = match self.out.last().map(|t| &t.tok) {
-            None | Some(Tok::Newline | Tok::Op("|" | "||" | "{") | Tok::Kw("do" | "else" | "arena")) => true,
-            Some(Tok::Ident(n)) => n == "parallel",
-            Some(_) => false,
-        };
         let inside = self.depth == 0 && self.outer.last().is_some_and(|o| !o.brace);
         match word {
-            "do" if self.depth > 0 => {
-                self.outer.push(Outer { depth: self.depth, brace: false, open: 0 });
-                self.depth = 0;
-            }
-            "if" | "unless" | "while" | "for" | "arena" | "do" if inside && (first || word == "do") => {
-                if let Some(o) = self.outer.last_mut() {
+            _ if (self.depth > 0 || inside) && opens(word, self.out.last().map(|t| &t.tok)) => {
+                if self.depth > 0 {
+                    self.outer.push(Outer { depth: self.depth, brace: false, open: 0 });
+                    self.depth = 0;
+                } else if let Some(o) = self.outer.last_mut() {
                     o.open += 1;
                 }
             }

@@ -30,7 +30,7 @@ impl Checker<'_> {
         let there = self.plain(TKind::Bool(true), Ty::Bool, span);
         self.mk(TKind::Struct(vec![(0, there), (1, e)]), ty, reg, span)
     }
-    fn is_there(&self, e: &TExpr, span: Span) -> TExpr {
+    pub fn is_there(&self, e: &TExpr, span: Span) -> TExpr {
         self.plain(TKind::Field(Box::new(e.clone()), 0), Ty::Bool, span)
     }
     pub fn inner(&self, e: TExpr) -> TExpr {
@@ -156,7 +156,7 @@ impl Checker<'_> {
         let cond = self.is_there(&first, span);
         let value = if matches!(ty, Ty::Opt(_)) { first } else { self.inner(first) };
         let reg = value.reg.join(second.reg);
-        let var = self.new_var("", ty, reg, false);
+        let var = self.new_var("", ty, reg, SetBy::Loop);
         let set = |value| vec![TStmt::Set { var, path: Vec::new(), value }];
         out.push(TStmt::If { cond, then: set(value), els: set(second) });
         let result = self.read(var, span);

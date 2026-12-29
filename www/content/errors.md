@@ -305,6 +305,35 @@ print((age ?? 17) + 1)
 
 A test is forgotten when a loop or a block can assign the variable again. The same code reports `nil` given where a type does not accept it, and a test on a value that is never `nil`.
 
+### E0216: a `match` that forgets a case
+
+A [`match`](/docs/language#enums) says what to do with each value. This one would do nothing with `Light.Orange`.
+
+```zeus E0216
+enum Light
+  Red
+  Green
+  Orange
+end
+
+light = Light.Red
+match light
+  Light.Red => print("stop"),
+  Light.Green => print("go"),
+end
+```
+
+```error
+error[E0216]: this `match` forgets `Light.Orange`
+ --> main.zs:8:1
+  |
+8 | match light
+  | ^^^^^^^^^^^
+  = help: add an arm, `Light.Orange => …`, or `_ => …` for all the others
+```
+
+The names of the variants are better than `_`: when the enum gets a new one, the compiler shows each `match` that has to change. The same code reports an arm that never runs because the ones above it take all its values.
+
 ## Flow
 
 ### E0205: a function or a block that can end without a result
@@ -319,7 +348,7 @@ def sign(n: Int) -> Int
 end
 ```
 
-Add an `else`, or a last line with the value.
+Add an `else`, or a last line with the value. It is the same for `x = if …` and `x = case …`.
 
 ### E0206: `break`, `next` or `return` in the wrong place
 

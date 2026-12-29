@@ -8,6 +8,9 @@ Not released yet.
 
 **Language**
 
+- `enum` and `match`, written as in Soli. A variant can hold values, an enum can have methods, and the compiler refuses a `match` that forgets a case. [Enums](/docs/language#enums) shows them.
+- `case … when`, with several values or ranges in a `when`. An `if`, a `case` or a `match` can give a value: `x = if …`.
+- `==` compares two structs, field by field.
 - A function can fill an array of strings, or of structs that hold strings, that it is given. It used to be refused, except with `push_copy`. The calls are checked instead: [Memory](/docs/memory#an-array-cannot-hold-something-that-dies-before-it) explains it.
 - Methods in structs: `def area -> Float` inside a `struct`, with `@x` for a field and `p.area` to call it. A method that assigns `@x` changes the value in place. [Methods](/docs/language#methods) has the rules.
 
@@ -18,7 +21,7 @@ Not released yet.
 
 **To know when you upgrade**
 
-- `self` is a reserved word.
+- `self`, `enum`, `match`, `case` and `when` are reserved words. They can still name a field or a method.
 
 ## 0.3, in progress
 

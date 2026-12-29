@@ -811,7 +811,7 @@ impl<'a> Gen<'a> {
                     self.open(&end);
                 }
             }
-            TStmt::While { cond, body } => {
+            TStmt::While { cond, body, .. } => {
                 let (test, run, stop) = (self.label("while"), self.label("do"), self.label("end"));
                 self.jump(&test);
                 self.open(&test);
@@ -1158,12 +1158,18 @@ impl<'a> Gen<'a> {
         let value = match &e.kind {
             TKind::Bool(v) => u8::from(*v).to_string(),
             TKind::Struct(fields) => {
-                let mut fields: Vec<_> = fields.iter().collect();
-                fields.sort_by_key(|f| f.0);
-                let mut vals: Vec<String> = fields.iter().map(|(_, f)| self.in_table(f)).collect();
-                if let (Ty::Opt(t), 1) = (&e.ty, vals.len()) {
-                    vals.push(format!("{} zeroinitializer", self.mem(t)));
-                }
+                let m = self.m;
+                let types: Vec<&Ty> = match &e.ty {
+                    Ty::Opt(t) => vec![&Ty::Bool, t],
+                    Ty::Struct(s) => m.structs[*s].fields.iter().map(|(_, t)| t).collect(),
+                    _ => Vec::new(),
+                };
+                // Nil has no value, and a variant of an enum has only its own.
+                let value = |(i, t): (usize, &&Ty)| match fields.iter().find(|(j, _)| *j == i) {
+                    Some((_, f)) => self.in_table(f),
+                    None => format!("{} zeroinitializer", self.mem(t)),
+                };
+                let vals: Vec<String> = types.iter().enumerate().map(value).collect();
                 format!("{{ {} }}", vals.join(", "))
             }
             _ => self.eval(e),

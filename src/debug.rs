@@ -232,6 +232,27 @@ impl Debug {
                     &format!("!DIDerivedType(tag: DW_TAG_pointer_type, baseType: !{header}, size: 64)"),
                 )
             }
+            Ty::Struct(s) if !m.structs[*s].variants.is_empty() => {
+                let decl = &m.structs[*s];
+                let mut list = Vec::new();
+                for (k, v) in decl.variants.iter().enumerate() {
+                    let one = self.new_id();
+                    let text = format!("!DIEnumerator(name: {}, value: {k}, isUnsigned: true)", json_str(&v.name));
+                    list.push(format!("!{}", self.shared_node(one, &text)));
+                }
+                let byte = self.ty(m, &Ty::Byte);
+                let kind = self.new_id();
+                let (list, title) = (list.join(", "), json_str(&format!("{name}.variant")));
+                self.shared_node(
+                    kind,
+                    &format!(
+                        "!DICompositeType(tag: DW_TAG_enumeration_type, name: {title}, baseType: !{byte}, size: 8, \
+                         elements: !{{{list}}})"
+                    ),
+                );
+                self.fields_of(m, id, &name, &decl.fields, Some(kind));
+                id
+            }
             Ty::Struct(s) => {
                 self.fields(m, id, &name, &m.structs[*s].fields);
                 id
@@ -245,10 +266,16 @@ impl Debug {
     }
 
     fn fields(&mut self, m: &Module, id: usize, name: &str, fields: &[(String, Ty)]) {
+        self.fields_of(m, id, name, fields, None);
+    }
+
+    /// `kind` is the type of the first one, for an enum.
+    fn fields_of(&mut self, m: &Module, id: usize, name: &str, fields: &[(String, Ty)], mut kind: Option<usize>) {
         let (places, size, _) = layout(m, fields);
         let mut members = Vec::new();
         for ((name, t), (at, size)) in fields.iter().zip(places) {
-            members.push((name.clone(), self.ty(m, t), size, at));
+            let ty = kind.take().unwrap_or_else(|| self.ty(m, t));
+            members.push((name.clone(), ty, size, at));
         }
         self.composite(id, name, size, &members);
     }

@@ -23,9 +23,9 @@ impl Checker<'_> {
             self.err(Diag::new("E0206", at, msg).help("use `for` alone, or `next` to end this turn"));
         }
         let first = self.vars.len();
-        let ends = [0, 1].map(|_| self.new_var("", Ty::Int, Region::NONE, false));
+        let ends = [0, 1].map(|_| self.new_var("", Ty::Int, Region::NONE, SetBy::Loop));
         self.scopes.push(HashMap::new());
-        let var = self.bind(name, Ty::Int, Region::NONE, false);
+        let var = self.bind(name, Ty::Int, Region::NONE, SetBy::Loop);
         self.level += 1;
         let outer = self.turn.replace(self.level);
         let body = self.body(body);
@@ -160,13 +160,13 @@ impl Checker<'_> {
         let mut body = Vec::new();
         match e.ty.clone() {
             Ty::Array(t) => {
-                let var = self.new_var("", *t, e.reg, false);
+                let var = self.new_var("", *t, e.reg, SetBy::Loop);
                 let ok = self.search(self.read(var, span), w, msg, path, &mut body);
                 out.push(TStmt::ForEach { var, index: None, arr: e, body });
                 ok
             }
             Ty::Hash(k, t) => {
-                let (key, value) = (self.new_var("", *k, e.reg, false), self.new_var("", *t, e.reg, false));
+                let (key, value) = (self.new_var("", *k, e.reg, SetBy::Loop), self.new_var("", *t, e.reg, SetBy::Loop));
                 let ok = self.search(self.read(value, span), w, msg, path, &mut body);
                 out.push(TStmt::ForHash { key, value: Some(value), hash: e, body });
                 ok
@@ -194,15 +194,15 @@ impl Checker<'_> {
 
 /// The first statement that would leave the loop around `s`.
 fn leaves(s: &Stmt, here: bool) -> Option<(&'static str, Span)> {
-    let first = |b: &[Stmt], here| b.iter().find_map(|s| leaves(s, here));
+    let inside = matches!(s.kind, StmtKind::While { .. } | StmtKind::ForRange { .. } | StmtKind::ForEach { .. });
     match &s.kind {
         StmtKind::Return(_) => Some(("return", s.span)),
         StmtKind::Break if here => Some(("break", s.span)),
-        StmtKind::If { then, els, .. } => first(then, here).or_else(|| first(els, here)),
-        StmtKind::Arena(body) => first(body, here),
-        StmtKind::While { body, .. } | StmtKind::ForRange { body, .. } | StmtKind::ForEach { body, .. } => {
-            first(body, false)
-        }
-        _ => None,
+        StmtKind::Each { .. } => None,
+        _ => s
+            .choices()
+            .into_iter()
+            .find_map(|s| leaves(s, here))
+            .or_else(|| s.bodies().into_iter().flatten().find_map(|s| leaves(s, here && !inside))),
     }
 }

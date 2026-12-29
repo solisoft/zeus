@@ -10,6 +10,7 @@ use crate::source::Sources;
 
 mod absent;
 mod blocks;
+mod choose;
 mod generics;
 mod keeps;
 mod methods;
@@ -33,7 +34,7 @@ pub fn check(src: &Sources, prog: &Program) -> Result<Module, Vec<Diag>> {
         vars: Vec::new(),
         scopes: Vec::new(),
         level: 1,
-        loops: 0,
+        loops: Vec::new(),
         ret: Ty::Void,
         ret_ok: false,
         pack: None,
@@ -147,7 +148,8 @@ struct Checker<'a> {
     vars: Vec<Var>,
     scopes: Vec<HashMap<String, usize>>,
     level: usize,
-    loops: usize,
+    /// The loops around, and whether a `break` leaves them.
+    loops: Vec<bool>,
     ret: Ty,
     ret_ok: bool,
     pack: Option<methods::Packed>,
@@ -218,12 +220,12 @@ impl Checker<'_> {
     fn lookup(&self, name: &str) -> Option<usize> {
         self.scopes.iter().rev().find_map(|s| s.get(name).copied())
     }
-    fn new_var(&mut self, name: &str, ty: Ty, reg: Region, assignable: bool) -> usize {
-        self.vars.push(Var { name: name.to_string(), ty, reg, assignable });
+    fn new_var(&mut self, name: &str, ty: Ty, reg: Region, set_by: SetBy) -> usize {
+        self.vars.push(Var { name: name.to_string(), ty, reg, set_by });
         self.vars.len() - 1
     }
-    fn bind(&mut self, name: &str, ty: Ty, reg: Region, assignable: bool) -> usize {
-        let v = self.new_var(name, ty, reg, assignable);
+    fn bind(&mut self, name: &str, ty: Ty, reg: Region, set_by: SetBy) -> usize {
+        let v = self.new_var(name, ty, reg, set_by);
         if let Some(s) = self.scopes.last_mut() {
             s.insert(name.to_string(), v);
         }
@@ -278,11 +280,18 @@ impl Checker<'_> {
             } else if let Some(first) = self.structs.iter().find(|o| o.name == s.name).map(|o| o.span) {
                 self.twice(format!("the type `{}` already exists", s.name), s.name_span, first);
             } else if !s.name.starts_with(|c: char| c.is_ascii_uppercase()) {
-                self.err(Diag::new("E0207", s.name_span, "a struct name starts with a capital letter"));
+                let what = if s.variants.is_some() { "an enum" } else { "a struct" };
+                let msg = format!("the name of {what} starts with a capital letter");
+                self.err(Diag::new("E0207", s.name_span, msg));
             }
-            self.structs.push(Struct { name: s.name.clone(), fields: Vec::new(), span: s.span });
+            let (fields, variants) = (Vec::new(), Vec::new());
+            self.structs.push(Struct { name: s.name.clone(), fields, variants, span: s.span });
         }
         for (i, s) in prog.structs.iter().enumerate() {
+            if let Some(list) = &s.variants {
+                self.variants(i, s, list);
+                continue;
+            }
             let mut fields: Vec<(String, Ty)> = Vec::new();
             for f in &s.fields {
                 if fields.iter().any(|(n, _)| *n == f.name) {
@@ -294,10 +303,13 @@ impl Checker<'_> {
         }
         for (i, s) in prog.structs.iter().enumerate() {
             if self.contains(i, i, 0) {
-                self.structs[i].fields.clear();
+                let own = &mut self.structs[i];
+                own.fields.retain(|_| !own.variants.is_empty());
+                let all = own.variants.iter_mut().flat_map(|v| &mut v.fields).chain(own.fields.iter_mut().skip(1));
+                all.for_each(|(_, t)| *t = Ty::Error);
                 self.err(
                     Diag::new("E0209", s.name_span, format!("`{}` contains itself, so it has no size", s.name))
-                        .help(format!("keep an index into a `{}[]` instead", s.name)),
+                        .help(format!("hold a `{0}[]`, or keep an index into one", s.name)),
                 );
             }
         }
@@ -465,7 +477,7 @@ impl Checker<'_> {
         self.known.clear();
         self.scopes = vec![HashMap::new()];
         self.level = 1;
-        self.loops = 0;
+        self.loops.clear();
         self.ret = ret;
         self.ret_ok = ret_ok;
         self.calls.clear();
@@ -481,7 +493,8 @@ impl Checker<'_> {
             }
             let block = matches!(ty, Ty::Fn(..));
             self.effects.runs_block |= block;
-            self.bind(name, ty.clone(), Region { lo: 0, hi: 1 }, !block);
+            let set_by = if block { SetBy::Loop } else { SetBy::Program };
+            self.bind(name, ty.clone(), Region { lo: 0, hi: 1 }, set_by);
         }
         self.receive(i);
         self.keeps.here = Some(i);
@@ -571,9 +584,9 @@ impl Checker<'_> {
     /// The body of a loop. What it learns ends with it.
     fn body(&mut self, stmts: &[Stmt]) -> Vec<TStmt> {
         self.forget(stmts);
-        self.loops += 1;
+        self.loops.push(false);
         let b = self.knowing(BTreeSet::new(), |c| c.block(stmts));
-        self.loops -= 1;
+        self.loops.pop();
         b
     }
 
@@ -632,18 +645,23 @@ impl Checker<'_> {
                 let (then, els) = self.branches(&cond, then, els);
                 out.push(TStmt::If { cond, then, els });
             }
+            StmtKind::Match { on, arms } => self.matching(on, arms, s.span, out),
+            StmtKind::Group(body) => {
+                let body = self.block(body);
+                out.extend(body);
+            }
             StmtKind::While { cond, body } => {
                 // The condition is read again after each turn.
                 self.forget(std::slice::from_ref(s));
                 let cond = self.cond(cond);
                 let (yes, no) = self.facts(&cond);
-                self.loops += 1;
+                self.loops.push(false);
                 let body = self.knowing(yes, |c| c.block(body));
-                self.loops -= 1;
-                if !breaks(&body) {
+                let breaks = self.loops.pop() == Some(true);
+                if !breaks {
                     self.known.extend(no);
                 }
-                out.push(TStmt::While { cond, body });
+                out.push(TStmt::While { cond, body, breaks });
             }
             StmtKind::ForRange { parallel, var, from, to, inclusive, body } => {
                 let from = self.typed(from, &Ty::Int);
@@ -655,7 +673,7 @@ impl Checker<'_> {
                     return;
                 }
                 self.scopes.push(HashMap::new());
-                let var = self.bind(var, Ty::Int, Region::NONE, false);
+                let var = self.bind(var, Ty::Int, Region::NONE, SetBy::Loop);
                 let body = self.body(body);
                 self.scopes.pop();
                 out.push(TStmt::ForRange { var, from, to, inclusive: *inclusive, body });
@@ -743,10 +761,12 @@ impl Checker<'_> {
             StmtKind::Give(e) => self.give(e, out),
             StmtKind::Break | StmtKind::Next => {
                 let stop = matches!(s.kind, StmtKind::Break);
-                if self.loops == 0 {
+                if let Some(broken) = self.loops.last_mut() {
+                    *broken |= stop;
+                } else {
                     let word = if stop { "break" } else { "next" };
                     let mut d = Diag::new("E0206", s.span, format!("`{word}` is only for loops"));
-                    if self.give.is_some() {
+                    if matches!(self.give, Some(blocks::Give::Var { .. } | blocks::Give::Caller { .. })) {
                         d = d.help("this block gives a value each time it runs: use `if` and `else`, or a loop");
                     }
                     self.err(d);
@@ -767,7 +787,7 @@ impl Checker<'_> {
         let mut types = [first, second].into_iter();
         let mut bound = Vec::new();
         for name in vars {
-            bound.push(self.bind(name, types.next().unwrap_or(Ty::Error), over.reg, false));
+            bound.push(self.bind(name, types.next().unwrap_or(Ty::Error), over.reg, SetBy::Loop));
         }
         let first = bound.first().copied().unwrap_or(0);
         let body = self.body(body);
@@ -783,7 +803,7 @@ impl Checker<'_> {
         // It may later hold anything made at this depth, so `hi` is the depth
         // and not the lifetime of its first value.
         let reg = Region { lo: value.reg.lo, hi: self.level };
-        let var = self.bind(name, value.ty.clone(), reg, true);
+        let var = self.bind(name, value.ty.clone(), reg, SetBy::Program);
         self.now_holds(var, there);
         TStmt::Set { var, path: Vec::new(), value }
     }
@@ -802,8 +822,14 @@ impl Checker<'_> {
             return;
         }
         if matches!(&target.kind, ExprKind::Name(n) if n == "self") && self.lookup("self").is_some() {
+            let me = self.lookup("self").map(|v| self.vars[v].ty.clone());
+            let of_enum = me.is_some_and(|t| self.is_enum(&t).is_some());
             let d = Diag::new("E0207", target.span, "`self` cannot be replaced");
-            return self.err(d.help("assign its fields: `@x = …`"));
+            return self.err(d.help(if of_enum {
+                "return the new value, and assign it where you call the method: `x = x.next`"
+            } else {
+                "assign its fields: `@x = …`"
+            }));
         }
         let place = self.place(target);
         let (mut place, ty) = match place {
@@ -895,7 +921,12 @@ impl Checker<'_> {
                     }
                     return Place::Bad;
                 };
-                if !self.vars[v].assignable {
+                if self.vars[v].set_by == SetBy::Pattern {
+                    let d = Diag::new("E0207", e.span, format!("`{n}` is set by its pattern"));
+                    self.err(d.help("it is a copy of what the value holds: copy it to another variable"));
+                    return Place::Bad;
+                }
+                if self.vars[v].set_by == SetBy::Loop {
                     if matches!(self.vars[v].ty, Ty::Fn(..)) {
                         self.err(Diag::new("E0207", e.span, format!("`{n}` is a block, and cannot be assigned")));
                         return Place::Bad;
@@ -1186,6 +1217,10 @@ impl Checker<'_> {
             }
             return None;
         };
+        if self.is_enum(ty).is_some() {
+            self.no_enum_field(*s, name, span);
+            return None;
+        }
         let st = &self.structs[*s];
         if let Some(i) = st.fields.iter().position(|(n, _)| n == name) {
             return Some((i, st.fields[i].1.clone()));
@@ -1208,13 +1243,14 @@ impl Checker<'_> {
         let span = e.span;
         // Only these care whether nil is accepted.
         let want = match (&e.kind, want) {
-            (ExprKind::Nil | ExprKind::OrElse(..), _) => want,
+            (ExprKind::Nil | ExprKind::OrElse(..) | ExprKind::Choice(_), _) => want,
             (_, Some(Ty::Opt(t))) => Some(&**t),
             _ => want,
         };
         match &e.kind {
             ExprKind::Nil => self.nil_for(want, span),
             ExprKind::OrElse(a, b) => self.or_else(a, b, want, span),
+            ExprKind::Choice(s) => self.choice(s, want, span),
             ExprKind::Int(v) => self.plain(TKind::Int(*v), Ty::Int, span),
             ExprKind::Float(v) => self.plain(TKind::Float(*v), Ty::Float, span),
             ExprKind::Bool(v) => self.plain(TKind::Bool(*v), Ty::Bool, span),
@@ -1414,9 +1450,17 @@ impl Checker<'_> {
             }
             t => {
                 let msg = format!("{} has no text form", self.name(t));
-                self.err(Diag::new("E0202", span, msg).help("print its fields or its elements"));
+                let help = self.how_to_print(t);
+                self.err(Diag::new("E0202", span, msg).help(help));
                 self.bad(span)
             }
+        }
+    }
+
+    fn how_to_print(&self, t: &Ty) -> &'static str {
+        match self.is_enum(t) {
+            Some(_) => "`x.variant` is the name of its variant, and a `match` reads what it holds",
+            None => "print its fields or its elements",
         }
     }
 
@@ -1428,6 +1472,12 @@ impl Checker<'_> {
         if op == BinOp::Add && l.ty == Ty::Str && r.ty == Ty::Str {
             self.effects.allocates = true;
             return self.mk(TKind::Concat(vec![l, r]), Ty::Str, self.fresh(), span);
+        }
+        if let (Ty::Struct(s), true) = (&l.ty, l.ty == r.ty && matches!(op, BinOp::Eq | BinOp::Ne)) {
+            let Some(t) = self.no_equality(&l.ty) else { return self.same_fields(*s, op, l, r, span) };
+            let msg = format!("`{}` does not compare {}, which holds {}", op.text(), self.name(&l.ty), self.name(&t));
+            self.err(Diag::new("E0202", span, msg).help("write a method that compares what matters"));
+            return self.bad(span);
         }
         let widen = |c: &mut Self, e: TExpr| if e.ty == Ty::Byte { c.coerce(e, &Ty::Int) } else { e };
         let (mut l, mut r) = (widen(self, l), widen(self, r));
@@ -1522,7 +1572,8 @@ impl Checker<'_> {
                 for a in out.iter().filter(|a| open || !generics::unknown(&a.ty)) {
                     if !matches!(a.ty, Ty::Int | Ty::Float | Ty::Float32 | Ty::Bool | Ty::Byte | Ty::Str | Ty::Error) {
                         let msg = format!("{} cannot be printed", self.name(&a.ty));
-                        self.diags.push(Diag::new("E0202", a.span, msg).help("print its fields or its elements"));
+                        let help = self.how_to_print(&a.ty);
+                        self.diags.push(Diag::new("E0202", a.span, msg).help(help));
                     }
                 }
                 (Builtin::Print, Ty::Void)
@@ -1622,7 +1673,12 @@ impl Checker<'_> {
             return r;
         }
         if let Ty::Struct(s) = r.ty {
-            if name == "with" {
+            let of_enum = self.is_enum(&r.ty).is_some();
+            if of_enum && name == "variant" {
+                self.count("`variant`", 0, args.len(), span);
+                return self.variant_name(s, r, span);
+            }
+            if name == "with" && !of_enum {
                 let fields = self.fields(s, args, true, span);
                 let (ty, reg) = (r.ty.clone(), fields.iter().fold(r.reg, |g, (_, e)| g.join(e.reg)));
                 return self.mk(TKind::With(Box::new(r), fields), ty, reg, span);
@@ -1815,6 +1871,9 @@ impl Checker<'_> {
             self.no_type(ty, &["Array"], ty_span);
             return self.bad(span);
         }
+        if let Some(s) = known.filter(|s| self.is_enum(&Ty::Struct(*s)).is_some()) {
+            return self.variant(s, (method, method_span), args, span);
+        }
         if method != "new" {
             let mut d = Diag::new("E0204", method_span, format!("`{ty}` only has `new`"));
             if known.is_some_and(|s| self.method_of(&Ty::Struct(s), method).is_some()) {
@@ -1857,11 +1916,33 @@ impl Checker<'_> {
 
     /// The arguments of `new` (all fields) or `with` (some, by name).
     fn fields(&mut self, s: usize, args: &[Arg], partial: bool, span: Span) -> Vec<(usize, TExpr)> {
-        let all = self.structs[s].fields.clone();
+        let (all, what) = (self.structs[s].fields.clone(), format!("`{}.new`", self.structs[s].name));
+        self.given(&all, &what, args, partial, span)
+    }
+
+    /// The values given for the fields `all` of `what`.
+    fn given(
+        &mut self,
+        all: &[(String, Ty)],
+        what: &str,
+        args: &[Arg],
+        partial: bool,
+        span: Span,
+    ) -> Vec<(usize, TExpr)> {
         let mut out: Vec<(usize, TExpr)> = Vec::new();
+        let mut unknown = false;
         for (pos, a) in args.iter().enumerate() {
             let slot = match &a.name {
-                Some((n, sp)) => self.field(&Ty::Struct(s), n, *sp).map(|(i, _)| i),
+                Some((n, sp)) => {
+                    let i = all.iter().position(|(f, _)| f == n);
+                    if i.is_none() {
+                        let near = nearest(n, all.iter().map(|(f, _)| f.clone()));
+                        let of = what.trim_end_matches(".new`").trim_matches('`');
+                        self.unknown("E0204", *sp, format!("{of} has no field `{n}`"), near);
+                        unknown = true;
+                    }
+                    i
+                }
                 None if partial => {
                     self.err(Diag::new("E0203", a.value.span, "`with` takes named fields: `p.with(x: 1.0)`"));
                     None
@@ -1878,7 +1959,7 @@ impl Checker<'_> {
             let e = self.typed(&a.value, &all[i].1);
             out.push((i, e));
         }
-        if !partial {
+        if !partial && !unknown {
             // A field that accepts nil can be left out.
             if args.len() <= all.len() {
                 for (i, (_, t)) in all.iter().enumerate() {
@@ -1892,9 +1973,9 @@ impl Checker<'_> {
                 .map(|i| format!("`{}`", all[i].0))
                 .collect();
             if args.len() > all.len() {
-                self.count(&format!("`{}.new`", self.structs[s].name.clone()), all.len(), args.len(), span);
+                self.count(what, all.len(), args.len(), span);
             } else if !missing.is_empty() {
-                let msg = format!("`{}.new` is missing {}", self.structs[s].name, missing.join(", "));
+                let msg = format!("{what} is missing {}", missing.join(", "));
                 self.err(Diag::new("E0203", span, msg));
             }
         }
@@ -1916,7 +1997,8 @@ fn end_with(stmts: &mut [Stmt], make: &dyn Fn(Expr) -> StmtKind) {
             end_with(then, make);
             end_with(els, make);
         }
-        StmtKind::Arena(b) => end_with(b, make),
+        StmtKind::Match { arms, .. } => arms.iter_mut().for_each(|a| end_with(&mut a.body, make)),
+        StmtKind::Arena(b) | StmtKind::Group(b) => end_with(b, make),
         _ => {}
     }
 }
@@ -1947,17 +2029,7 @@ fn always(b: &[TStmt], end: &dyn Fn(&TStmt) -> bool) -> bool {
         TStmt::Expr(e) => matches!(e.kind, TKind::Builtin(Builtin::Panic, _)),
         TStmt::If { then, els, .. } => always(then, end) && always(els, end),
         TStmt::Arena(b) => always(b, end),
-        TStmt::While { cond, body } => matches!(cond.kind, TKind::Bool(true)) && !breaks(body),
-        _ => false,
-    })
-}
-
-/// Does this loop body leave its loop with `break`?
-fn breaks(b: &[TStmt]) -> bool {
-    b.iter().any(|s| match s {
-        TStmt::Break => true,
-        TStmt::If { then, els, .. } => breaks(then) || breaks(els),
-        TStmt::Arena(b) => breaks(b),
+        TStmt::While { cond, breaks, .. } => matches!(cond.kind, TKind::Bool(true)) && !breaks,
         _ => false,
     })
 }

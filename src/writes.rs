@@ -290,7 +290,7 @@ impl Walk<'_> {
                     self.block(then);
                     self.block(els);
                 }
-                TStmt::While { cond, body } => {
+                TStmt::While { cond, body, .. } => {
                     self.expr(cond);
                     self.block(body);
                 }

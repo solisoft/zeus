@@ -196,6 +196,8 @@ pub enum TStmt {
     While {
         cond: TExpr,
         body: Vec<TStmt>,
+        /// A `break` leaves it.
+        breaks: bool,
     },
     ForRange {
         var: usize,
@@ -240,7 +242,15 @@ pub struct Var {
     pub name: String,
     pub ty: Ty,
     pub reg: Region,
-    pub assignable: bool,
+    pub set_by: SetBy,
+}
+
+/// Only the program can assign a variable: the others are set for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetBy {
+    Program,
+    Loop,
+    Pattern,
 }
 
 #[derive(Debug, Clone)]
@@ -281,7 +291,17 @@ pub struct Method {
 pub struct Struct {
     pub name: String,
     pub fields: Vec<(String, Ty)>,
+    /// It is an enum: its first field is the number of the variant.
+    pub variants: Vec<Variant>,
     pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct Variant {
+    pub name: String,
+    pub fields: Vec<(String, Ty)>,
+    /// The field of the struct where each one is.
+    pub slots: Vec<usize>,
 }
 
 #[derive(Debug, Default)]
@@ -369,7 +389,7 @@ pub fn walk<'a>(b: &'a [TStmt], see: &mut dyn FnMut(Node<'a>)) {
                 walk(then, see);
                 walk(els, see);
             }
-            TStmt::While { cond, body } => {
+            TStmt::While { cond, body, .. } => {
                 walk_expr(cond, see);
                 walk(body, see);
             }

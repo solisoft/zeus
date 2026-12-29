@@ -13,7 +13,7 @@ struct Line {
     column: usize,
     /// An empty line comes before.
     blank: bool,
-    /// Its first word goes with what is above: `end`, `else`, `elsif`.
+    /// Its first word goes with what is above: `end`, `else`, `when`…
     closes: bool,
     opens: bool,
     /// It starts, or it ends, a function, a method or a struct.
@@ -148,13 +148,14 @@ impl Layout<'_> {
         // A field can have the name of a keyword, `end: 5`, and a method too.
         let word = match tok {
             Tok::Kw(k) if *next != Tok::Op(":") && self.before != Some(Tok::Kw("def")) => *k,
+            Tok::Ident(n) if n == "begin" && *next == Tok::Newline => "begin",
             _ => "",
         };
         let op = if let Tok::Op(o) = tok { *o } else { "" };
         let fresh = self.lines.last().is_none_or(|l| l.code.is_empty());
         if fresh {
             let closing = |t: &&Token| matches!(t.tok, Tok::Op(")" | "]" | "}"));
-            let ends = matches!(word, "end" | "else" | "elsif");
+            let ends = matches!(word, "end" | "else" | "elsif" | "when");
             let closed = if ends { 1 } else { tokens.iter().take_while(closing).count() };
             let brace = op == "}" && matches!(self.open.last(), Some((Kind::Brace, _)));
             let indent = match self.open.len().checked_sub(closed).and_then(|i| self.open.get(i)) {
@@ -231,20 +232,16 @@ impl Layout<'_> {
         let line = &mut self.lines[here];
         line.opens |= body && *next == Tok::Newline;
         match word {
-            "def" | "struct" if starts => {
+            "def" | "struct" | "enum" if starts => {
                 line.first = outer;
                 line.opens = true;
                 self.open.push((Kind::Def, here));
             }
-            "if" | "unless" | "while" | "for" | "arena" if starts => {
+            _ if lexer::opens(word, self.before.as_ref()) => {
                 line.opens = true;
                 self.open.push((Kind::Body, here));
             }
-            "do" => {
-                line.opens = true;
-                self.open.push((Kind::Body, here));
-            }
-            "else" | "elsif" => line.opens = true,
+            "else" | "elsif" | "when" => line.opens = true,
             "end" => {
                 let def = matches!(self.open.pop(), Some((Kind::Def, _)));
                 line.last = def && matches!(self.open.last(), None | Some((Kind::Def, _)));

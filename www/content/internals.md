@@ -64,6 +64,12 @@ A `T?` is a struct of a byte, which says whether the value is there, and the val
 
 The checker keeps the set of variables that hold a value at each line. A condition adds some to each side of an `if`, and what is known on both sides stays known after it. The code of a loop, or of a block, starts without the variables that it assigns, because it may run again. 4,300 programs written at random, with tests, loops, blocks and assignments mixed, gave the same output in Soli, where using `nil` is an error.
 
+## How enums are compiled
+
+An enum is a struct: a byte with the number of the variant, then slots for the values. Two variants share a slot when it has the same type in both. So a slot is only ever read as what was written in it, at the cost of a little memory for enums whose variants hold many types.
+
+A `match` becomes an `if` with its `elsif`, which LLVM turns into a jump table. The last arm has no test, since the checker has proved that the arms cover every value. It does it by looking for a value that no arm takes, and an error shows the ones it finds. An arm that adds nothing to those above it is found in the same way.
+
 ## How lifetimes are checked
 
 Each value has a `Region`: two arena depths, where 0 is the program itself, 1 the caller's arena, and 2 and up the `arena` blocks around the code.

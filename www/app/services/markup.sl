@@ -7,12 +7,16 @@ const CODE_TOKENS = COMMENT_OR_TEXT + "|" + NUMBER + "|@?[A-Za-z_][A-Za-z0-9_]*|
 const RUBY_WORDS = [
   "and",
   "arena",
+  "begin",
   "break",
+  "case",
   "const",
   "def",
+  "do",
   "else",
   "elsif",
   "end",
+  "enum",
   "export",
   "extern",
   "false",
@@ -20,6 +24,7 @@ const RUBY_WORDS = [
   "if",
   "in",
   "let",
+  "match",
   "next",
   "not",
   "or",
@@ -27,8 +32,10 @@ const RUBY_WORDS = [
   "return",
   "self",
   "struct",
+  "then",
   "true",
   "unless",
+  "when",
   "while",
   "try",
   "catch",
@@ -46,7 +53,10 @@ const PYTHON_WORDS = [
   "try"
 ]
 const C_TYPES = ["char", "double", "int", "void"]
-const BLOCK_WORDS = ["arena", "def", "export", "for", "if", "parallel", "struct", "unless", "while"]
+# The lines of Zeus that have their own `end`, by their first word or by a later
+# one: `x = match n`, `=> begin`, `xs.each do |x|`.
+const BLOCK_START = "^(arena|case|def|enum|export|for|if|match|parallel|struct|unless|while)\\b"
+const BLOCK_INSIDE = "([=(,] |\\(|=> |return )(match|case|if)\\b|=> begin$|\\bdo( \\|[^|]*\\|)?$"
 
 class Markup
   # {title, html, blocks, sections}: `blocks` are the pieces of `html`, for a page
@@ -137,7 +147,7 @@ class Markup
     rows = []
     for line in lines
       word = lang == "zeus" ? line.trim.split(" ")[0].to_s : ""
-      open.push(word) if BLOCK_WORDS.includes?(word)
+      open.push(word) if lang == "zeus" && Markup.opens?(line.split(" #")[0].trim)
       depth += 1 if word == "arena"
       level = depth
       freed = word == "end" && open.pop == "arena"
@@ -148,6 +158,10 @@ class Markup
     title = {"output": "Output", "error": "Error"}[lang]
     caption = title.nil? ? "" : "<figcaption>#{title}</figcaption>"
     "<figure class=\"code #{lang}\">#{caption}<pre tabindex=\"0\"><code>#{rows.join("")}</code></pre></figure>"
+  end
+
+  static def opens?(line)
+    Regex.matches(BLOCK_START, line) || Regex.matches(BLOCK_INSIDE, line)
   end
 
   static def paint(lang, line)

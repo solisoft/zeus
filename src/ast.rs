@@ -120,6 +120,39 @@ pub enum ExprKind {
     Hash(Vec<(Expr, Expr)>),
     /// `{ |x| … }`, `do |x| … end` or `fn(x) …`, always an argument.
     Block(Vec<(String, Span)>, Vec<Stmt>),
+    /// `x = if …`, `x = match …`: the last expression of the way it takes.
+    Choice(Box<Stmt>),
+}
+
+/// What a value has to look like for an arm of a `match`.
+#[derive(Debug, Clone)]
+pub struct Pat {
+    pub kind: PatKind,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub enum PatKind {
+    /// `_`
+    Any,
+    /// A new variable, which takes the value.
+    Bind(String),
+    Nil,
+    /// A number, a text, `true` or `false`.
+    Value(Expr),
+    /// `Shape.Circle(r)`. Without parentheses it takes any value of the variant.
+    Variant {
+        owner: (String, Span),
+        name: (String, Span),
+        fields: Option<Vec<Pat>>,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct Arm {
+    pub pat: Pat,
+    pub guard: Option<Expr>,
+    pub body: Vec<Stmt>,
 }
 
 #[derive(Debug, Clone)]
@@ -147,6 +180,12 @@ pub enum StmtKind {
         then: Vec<Stmt>,
         els: Vec<Stmt>,
     },
+    Match {
+        on: Expr,
+        arms: Vec<Arm>,
+    },
+    /// Statements with their own variables: what a `case` stands for.
+    Group(Vec<Stmt>),
     While {
         cond: Expr,
         body: Vec<Stmt>,
@@ -219,7 +258,16 @@ pub struct StructDecl {
     pub name: String,
     pub name_span: Span,
     pub fields: Vec<Param>,
+    /// It is an enum, and these are its variants with their fields.
+    pub variants: Option<Vec<VariantDecl>>,
     pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct VariantDecl {
+    pub name: String,
+    pub name_span: Span,
+    pub fields: Vec<Param>,
 }
 
 #[derive(Debug, Clone)]
@@ -249,62 +297,89 @@ pub enum Part<'a> {
 /// Goes through statements and everything inside them.
 pub fn visit<'a>(body: &'a [Stmt], see: &mut dyn FnMut(Part<'a>)) {
     for s in body {
-        match &s.kind {
-            StmtKind::Let { value: e, .. } | StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Return(Some(e)) => {
-                visit_expr(e, see);
-            }
-            StmtKind::Assign { target, value, .. } => {
-                see(Part::Target(target));
-                visit_expr(target, see);
-                visit_expr(value, see);
-            }
-            StmtKind::If { cond, then, els } => {
-                visit_expr(cond, see);
-                visit(then, see);
-                visit(els, see);
-            }
-            StmtKind::While { cond: e, body }
-            | StmtKind::ForEach { iter: e, body, .. }
-            | StmtKind::Each { iter: e, body, .. } => {
-                visit_expr(e, see);
-                visit(body, see);
-            }
-            StmtKind::ForRange { from, to, body, .. } => {
-                visit_expr(from, see);
-                visit_expr(to, see);
-                visit(body, see);
-            }
-            StmtKind::Arena(body) => visit(body, see),
-            StmtKind::Return(None) | StmtKind::Break | StmtKind::Next => {}
+        if let StmtKind::Assign { target, .. } = &s.kind {
+            see(Part::Target(target));
         }
+        s.exprs().into_iter().for_each(|e| visit_expr(e, see));
+        s.bodies().into_iter().for_each(|b| visit(b, see));
     }
 }
 
 pub fn visit_expr<'a>(e: &'a Expr, see: &mut dyn FnMut(Part<'a>)) {
     see(Part::Expr(e));
     match &e.kind {
-        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Str(_) => {}
-        ExprKind::Nil | ExprKind::Name(_) => {}
-        ExprKind::Not(a) | ExprKind::Neg(a) => visit_expr(a, see),
-        ExprKind::Bin(_, a, b)
-        | ExprKind::And(a, b)
-        | ExprKind::Or(a, b)
-        | ExprKind::Index(a, b)
-        | ExprKind::OrElse(a, b) => {
-            visit_expr(a, see);
-            visit_expr(b, see);
-        }
-        ExprKind::Interp(items) | ExprKind::Array(items) | ExprKind::Call { args: items, .. } => {
-            items.iter().for_each(|e| visit_expr(e, see));
-        }
-        ExprKind::Hash(items) => items.iter().for_each(|(k, v)| {
-            visit_expr(k, see);
-            visit_expr(v, see);
-        }),
-        ExprKind::Method { recv, args, .. } => {
-            visit_expr(recv, see);
-            args.iter().for_each(|a| visit_expr(&a.value, see));
-        }
         ExprKind::Block(_, body) => visit(body, see),
+        ExprKind::Choice(s) => visit(std::slice::from_ref(s), see),
+        _ => e.parts().into_iter().for_each(|e| visit_expr(e, see)),
+    }
+}
+
+impl Stmt {
+    /// The expressions that belong to it, and not to a statement inside it.
+    fn exprs(&self) -> Vec<&Expr> {
+        match &self.kind {
+            StmtKind::Let { value: e, .. }
+            | StmtKind::Expr(e)
+            | StmtKind::Give(e)
+            | StmtKind::Return(Some(e))
+            | StmtKind::If { cond: e, .. }
+            | StmtKind::While { cond: e, .. }
+            | StmtKind::ForEach { iter: e, .. }
+            | StmtKind::Each { iter: e, .. } => vec![e],
+            StmtKind::Assign { target: a, value: b, .. } | StmtKind::ForRange { from: a, to: b, .. } => vec![a, b],
+            StmtKind::Match { on, arms } => {
+                [on].into_iter().chain(arms.iter().filter_map(|a| a.guard.as_ref())).collect()
+            }
+            StmtKind::Return(None) | StmtKind::Break | StmtKind::Next => Vec::new(),
+            StmtKind::Arena(_) | StmtKind::Group(_) => Vec::new(),
+        }
+    }
+
+    pub fn bodies(&self) -> Vec<&[Stmt]> {
+        match &self.kind {
+            StmtKind::If { then, els, .. } => vec![then, els],
+            StmtKind::Match { arms, .. } => arms.iter().map(|a| a.body.as_slice()).collect(),
+            StmtKind::While { body, .. }
+            | StmtKind::ForRange { body, .. }
+            | StmtKind::ForEach { body, .. }
+            | StmtKind::Each { body, .. }
+            | StmtKind::Arena(body)
+            | StmtKind::Group(body) => vec![body],
+            _ => Vec::new(),
+        }
+    }
+
+    /// The `if` and the `match` that give a value in it.
+    pub fn choices(&self) -> Vec<&Stmt> {
+        let mut out = Vec::new();
+        let mut next = self.exprs();
+        while let Some(e) = next.pop() {
+            match &e.kind {
+                ExprKind::Choice(s) => out.push(&**s),
+                _ => next.extend(e.parts()),
+            }
+        }
+        out
+    }
+}
+
+impl Expr {
+    /// The expressions just inside it. The statements of a block are not.
+    fn parts(&self) -> Vec<&Expr> {
+        match &self.kind {
+            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Str(_) => Vec::new(),
+            ExprKind::Nil | ExprKind::Name(_) | ExprKind::Block(..) | ExprKind::Choice(_) => Vec::new(),
+            ExprKind::Not(a) | ExprKind::Neg(a) => vec![a],
+            ExprKind::Bin(_, a, b)
+            | ExprKind::And(a, b)
+            | ExprKind::Or(a, b)
+            | ExprKind::Index(a, b)
+            | ExprKind::OrElse(a, b) => vec![a, b],
+            ExprKind::Interp(items) | ExprKind::Array(items) | ExprKind::Call { args: items, .. } => {
+                items.iter().collect()
+            }
+            ExprKind::Hash(items) => items.iter().flat_map(|(k, v)| [k, v]).collect(),
+            ExprKind::Method { recv, args, .. } => [&**recv].into_iter().chain(args.iter().map(|a| &a.value)).collect(),
+        }
     }
 }

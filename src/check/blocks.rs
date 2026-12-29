@@ -23,6 +23,8 @@ pub enum Give {
     /// Nobody knows the type `ret` before the first value when a generic
     /// function leaves it to its block.
     Caller { ret: Option<Ty>, level: usize, reg: Region },
+    /// The value of an `if` or of a `match`, which nothing changes after.
+    Choice { var: Option<usize>, want: Option<Ty> },
 }
 
 type Lines<'e> = (Vec<(String, Span)>, std::borrow::Cow<'e, [Stmt]>);
@@ -105,7 +107,7 @@ impl Checker<'_> {
 
     /// Names a value, so that it is computed once.
     pub fn hold(&mut self, e: TExpr, out: &mut Vec<TStmt>) -> TExpr {
-        let v = self.new_var("", e.ty.clone(), e.reg, false);
+        let v = self.new_var("", e.ty.clone(), e.reg, SetBy::Loop);
         let span = e.span;
         out.push(TStmt::Set { var: v, path: Vec::new(), value: e });
         self.read(v, span)
@@ -122,7 +124,7 @@ impl Checker<'_> {
         let arr = self.hold(arr, out);
         let len = self.length(arr.clone(), span);
         let len = self.hold(len, out);
-        let index = index.unwrap_or_else(|| self.new_var("", Ty::Int, Region::NONE, false));
+        let index = index.unwrap_or_else(|| self.new_var("", Ty::Int, Region::NONE, SetBy::Loop));
         self.stop_after(index, len, &mut body, span);
         out.push(TStmt::ForEach { var, index: Some(index), arr, body });
     }
@@ -138,10 +140,11 @@ impl Checker<'_> {
         let Some(mut to) = self.give.take() else { return };
         let level = match &to {
             Give::Var { level, .. } | Give::Caller { level, .. } => *level,
+            Give::Choice { .. } => self.level,
         };
         let want = match &to {
-            Give::Var { var: Some(v), .. } => Some(self.vars[*v].ty.clone()),
-            Give::Var { want, .. } => want.clone(),
+            Give::Var { var: Some(v), .. } | Give::Choice { var: Some(v), .. } => Some(self.vars[*v].ty.clone()),
+            Give::Var { want, .. } | Give::Choice { want, .. } => want.clone(),
             Give::Caller { ret, .. } => ret.clone(),
         };
         // A block inside this expression has its own.
@@ -153,10 +156,11 @@ impl Checker<'_> {
             let msg = "this value is freed when its `arena` ends, before the block gives it";
             self.err(Diag::new("E0301", e.span, msg).help("build what the block gives outside the `arena`"));
         }
+        let choice = matches!(to, Give::Choice { .. });
         out.push(match &mut to {
-            Give::Var { var, .. } => {
-                let reg = Region { lo: value.reg.lo, hi: level };
-                let v = *var.get_or_insert_with(|| self.new_var("", value.ty.clone(), reg, false));
+            Give::Var { var, .. } | Give::Choice { var, .. } => {
+                let reg = if choice { value.reg } else { Region { lo: value.reg.lo, hi: level } };
+                let v = *var.get_or_insert_with(|| self.new_var("", value.ty.clone(), reg, SetBy::Program));
                 self.vars[v].reg = self.vars[v].reg.join(reg);
                 TStmt::Set { var: v, path: Vec::new(), value }
             }
@@ -227,7 +231,7 @@ impl Checker<'_> {
         let len = self.length(src.clone(), src.span);
         let len = self.hold(len, &mut out);
         self.scopes.push(HashMap::new());
-        let index = self.new_var("", Ty::Int, Region::NONE, false);
+        let index = self.new_var("", Ty::Int, Region::NONE, SetBy::Loop);
         // What `reduce` has so far.
         let sum = folds.then(|| {
             let start = self.value(&args[1].value, hint);
@@ -236,11 +240,11 @@ impl Checker<'_> {
                 _ => start,
             };
             let reg = Region { lo: start.reg.lo, hi: self.level };
-            let var = self.bind(&params[0].0, start.ty.clone(), reg, true);
+            let var = self.bind(&params[0].0, start.ty.clone(), reg, SetBy::Program);
             out.push(TStmt::Set { var, path: Vec::new(), value: start });
             var
         });
-        let var = self.bind(&params[folds as usize].0, elem.clone(), src.reg, false);
+        let var = self.bind(&params[folds as usize].0, elem.clone(), src.reg, SetBy::Loop);
         let want = match (name, hint) {
             ("map", Some(Ty::Array(t))) => Some((**t).clone()),
             ("map" | "sort_by", _) => None,
@@ -310,7 +314,7 @@ impl Checker<'_> {
             }
             "find" => {
                 let nothing = self.nil(&elem, span);
-                let (each, var) = (var, self.new_var("", nothing.ty.clone(), item.reg, false));
+                let (each, var) = (var, self.new_var("", nothing.ty.clone(), item.reg, SetBy::Loop));
                 out.push(set(var, nothing));
                 let item = self.some(item);
                 run.push(TStmt::If { cond: gave, then: vec![set(var, item), TStmt::Break], els: Vec::new() });
@@ -379,7 +383,7 @@ impl Checker<'_> {
         let mut vars = Vec::new();
         for ((name, _), t) in params.iter().zip(takes) {
             let reg = self.mk(TKind::Error, t.clone(), reg, e.span).reg;
-            vars.push(self.bind(name, t.clone(), reg, true));
+            vars.push(self.bind(name, t.clone(), reg, SetBy::Program));
         }
         let mut body = body.to_vec();
         let silent = gives == Some(&Ty::Void);
@@ -420,15 +424,6 @@ fn resizes(b: &[TStmt]) -> bool {
 
 /// The first `return` of a statement, in the blocks inside it too.
 fn find_return(s: &Stmt) -> Option<Span> {
-    let first = |b: &[Stmt]| b.iter().find_map(find_return);
-    match &s.kind {
-        StmtKind::Return(_) => Some(s.span),
-        StmtKind::If { then, els, .. } => first(then).or_else(|| first(els)),
-        StmtKind::While { body, .. }
-        | StmtKind::ForRange { body, .. }
-        | StmtKind::ForEach { body, .. }
-        | StmtKind::Each { body, .. }
-        | StmtKind::Arena(body) => first(body),
-        _ => None,
-    }
+    let inside = || s.choices().into_iter().chain(s.bodies().into_iter().flatten()).find_map(find_return);
+    if matches!(s.kind, StmtKind::Return(_)) { Some(s.span) } else { inside() }
 }

@@ -124,6 +124,38 @@ three sky
 
 A condition is a `Bool`: write `n != 0` or `xs.length > 0`. The variable of a `for` cannot be assigned. `and`, `or`, `not` and `&&`, `||`, `!` mean the same thing, and stop as soon as the answer is known.
 
+`case` compares one value with several, or with ranges. An `if`, a `case` or a [`match`](#enums) can also give a value: the last expression of the way it takes.
+
+```zeus run
+def kind(c: Int) -> String
+  case c
+  when 48..57 then "digit"
+  when 9, 10, 32 then "space"
+  when 97...123
+    "letter"
+  else "other"
+  end
+end
+
+word = "a 7"
+print(kind(word.byte(0)), kind(word.byte(1)), kind(word.byte(2)))
+
+n = 12
+size = if n > 10
+  "large"
+else
+  "small"
+end
+print(size)
+```
+
+```output
+letter space digit
+large
+```
+
+Every way has to give a value of the same type, or to leave with `return`, `next`, `break` or `panic`. `case` alone, without a value after it, runs the first `when` whose condition is true.
+
 ## Several files
 
 ```zeus in shapes.zs
@@ -230,6 +262,66 @@ print(all[0].x, all[1].x)
 - `self` cannot be replaced: assign its fields.
 
 There is no inheritance and there are no hidden calls: `p.advance(2.0)` is a call to one function, which the compiler knows, and costs what the same lines written in the loop would. A method works on a copy of the fields, and those it changes are written back when it ends.
+
+## Enums
+
+An enum is a type whose values each have one of several shapes, its variants. A variant can hold values of its own. `match` finds which one it is, and names what it holds.
+
+```zeus run
+enum Shape
+  Circle(radius: Float)
+  Rect(width: Float, height: Float)
+  Empty
+
+  def area -> Float
+    match self
+      Shape.Circle(r) => 3.0 * r * r,
+      Shape.Rect(w, h) => w * h,
+      Shape.Empty => 0.0,
+    end
+  end
+end
+
+shapes = [Shape.Circle(2.0), Shape.Rect(width: 2.0, height: 3.0), Shape.Empty]
+for s in shapes
+  print(s.variant, s.area)
+end
+print(shapes[0] == Shape.Circle(2.0))
+
+age = {"ada": 36}.get("bob")
+print(match age
+  nil => "unknown",
+  0 => "newborn",
+  n if n < 18 => "minor",
+  n => "#{n} years old",
+end)
+```
+
+```output
+Circle 12
+Rect 6
+Empty 0
+true
+unknown
+```
+
+A `match` tries its arms in order and runs the first that fits. The compiler refuses one that forgets a case, and an arm that can never run: [E0216](/docs/errors#e0216). So when a variant is added to an enum, `zeus check` lists the places to complete.
+
+| Pattern | Takes |
+|---|---|
+| `Shape.Rect(w, h)` | this variant, and names what it holds. A pattern can stand for each value: `Shape.Rect(0.0, h)` |
+| `Shape.Rect` | this variant, whatever it holds |
+| `3`, `-1.5`, `"text"`, `true` | this value |
+| `nil` | `nil`. The arms after it have the value itself |
+| `n` | everything, with a name |
+| `_` | everything |
+
+- After a pattern, `if` adds a condition: `n if n < 18 => …`. An arm with one does not count for the cases that are covered.
+- An arm runs one statement, on its line or on the next one. For several, write `=> begin`, the lines, and `end`.
+- A name in a pattern is a new variable, a copy that cannot be assigned. It cannot be a name that exists already: to compare with a variable, write `n if n == x`.
+- `==` compares two values of an enum, or of a struct, with all that they hold. It is refused when they hold an array or a hash.
+- An enum cannot hold itself, since it would have no size, but it can hold an array of itself: `Node(parts: Tree[])`.
+- An enum is as large as its variants need when they share the space of the values that have the same type, plus one byte. Nothing is allocated, and a `match` costs what a `switch` costs in C.
 
 ## Arrays
 
@@ -622,8 +714,10 @@ A program that uses only what the two languages share prints the same thing in b
 - A `Float` divided by zero is `inf`, not an error.
 - A negative index is an error, except for a literal such as `xs[-1]`.
 - An integer that overflows stops the program.
-- `if` is a statement. Only the last expression of a function gives a value.
+- A `match` that forgets a case is refused, where Soli warns, and an `if` that gives a value needs an `else`. The arms can be separated by new lines alone, and can be a `return`, a `next` or a `break`.
+- A pattern is one of those [listed here](#enums): there are none for arrays, for hashes or for types.
+- A value of an enum is read with `match`, not with `s.radius`.
 
 ## Not in the language yet
 
-`enum` and `match`, structs for any type, threads that live longer than a loop, explicit vectors, GPU code. There are no classes: a struct has [methods](#methods), but no parent. The compiler runs on Linux and macOS, not on Windows.
+Structs for any type, threads that live longer than a loop, explicit vectors, GPU code. There are no classes: a struct has [methods](#methods), but no parent. The compiler runs on Linux and macOS, not on Windows.

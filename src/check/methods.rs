@@ -32,9 +32,12 @@ impl Checker<'_> {
     pub fn method_name(&mut self, f: &FnDecl, owner: &Ty) -> bool {
         let Ty::Struct(s) = owner else { return false };
         let s = &self.structs[*s];
-        let msg = if TAKEN.contains(&f.name.as_str()) {
+        let of_enum = !s.variants.is_empty();
+        let msg = if of_enum && matches!(f.name.as_str(), "variant" | "nil?") {
+            format!("every enum already has `{}`", f.name)
+        } else if TAKEN.contains(&f.name.as_str()) && !of_enum {
             format!("every struct already has `{}`", f.name)
-        } else if s.fields.iter().any(|(n, _)| *n == f.name) {
+        } else if !of_enum && s.fields.iter().any(|(n, _)| *n == f.name) {
             format!("`{}` is already a field of `{}`", f.name, s.name)
         } else {
             return true;
@@ -117,7 +120,7 @@ impl Checker<'_> {
             1 => fields.remove(0).1,
             _ => {
                 // No program can write a name with a dot.
-                self.structs.push(Struct { name: name.to_string(), fields, span });
+                self.structs.push(Struct { name: name.to_string(), fields, variants: Vec::new(), span });
                 Ty::Struct(self.structs.len() - 1)
             }
         }
@@ -127,7 +130,7 @@ impl Checker<'_> {
     pub fn receive(&mut self, f: usize) {
         self.pack = None;
         let Some(owner) = self.sigs[f].owner.clone() else { return };
-        let me = self.bind("self", owner, Region { lo: 0, hi: 1 }, true);
+        let me = self.bind("self", owner, Region { lo: 0, hi: 1 }, SetBy::Program);
         if !self.sigs[f].changes.is_empty() {
             let (changes, ty) = (self.sigs[f].changes.iter().copied().collect(), self.sigs[f].packed.clone());
             self.pack = Some(Packed { me, changes, ty });
