@@ -45,7 +45,7 @@ pub fn uses_system(m: &Module) -> Option<Span> {
             let Node::Expr(e) = n else { return };
             let uses = match &e.kind {
                 TKind::Builtin(Builtin::Exit, _) => true,
-                TKind::Builtin(Builtin::Native(n), _) => n.system != System::Leaves,
+                TKind::Builtin(Builtin::Native(n), _) => matches!(n.system, System::Reads | System::Changes),
                 _ => false,
             };
             if uses && first.is_none_or(|s| e.span.start < s.start) {

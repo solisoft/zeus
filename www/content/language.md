@@ -865,6 +865,28 @@ From the tightest to the loosest: `* / %`, `+ -`, `<< >>`, `&`, `| ^`, compariso
 
 Integer division drops the remainder. An integer that no longer fits in 64 bits, or is divided by zero, stops the program. A `Float` never does: it becomes `inf` or `nan`. A shift uses the low 6 bits of its count.
 
+### Mathematics
+
+```zeus run
+print(2.pow(10), 2.pow(0.5), 1.5.pow(2))
+print(Math.sin(Math.pi / 6.0), Math.exp(1), Math.log(2), Math.atan2(1.0, 1.0))
+print(7.odd?, 0.zero?, (-3).negative?, 2.5.between?(2, 3), 21.gcd(14), 4.lcm(6))
+print(Math.log(-1.0).nan?, Math.log(0.0).infinite?, Math.random < 1.0)
+```
+
+```output
+1024 1.4142135623730951 2.25
+0.49999999999999994 2.718281828459045 0.6931471805599453 0.7853981633974483
+true true true true 7 12
+true true true
+```
+
+- `Math` has `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `sinh`, `cosh`, `tanh`, `exp`, `log`, `log2`, `log10`, `cbrt`, `atan2` and `hypot`. They give a `Float`, or a `Float32` when they get one. `log` is the natural one.
+- `Math.pi` and `Math.e` are constants, and `const` can use them.
+- `Math.random` gives a `Float` from 0, included, to 1, excluded. Each run gives others, and so does each thread.
+- An `Int` to the power of an `Int` is an `Int`. A negative power stops the program: write `n.to_f.pow(-1)`. There is no operator `**`.
+- What a number does by itself is a method: `x.sqrt`, `x.abs`, `x.floor`, `x.pow(y)`. `Math.sqrt(x)` is an error, which [`zeus fix`](/docs/command-line#fix) corrects.
+
 ## Files, input and arguments
 
 ```zeus run

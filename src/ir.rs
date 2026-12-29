@@ -110,6 +110,10 @@ pub enum Builtin {
     /// Do two arrays share memory? They are the same one, or a host gave two
     /// parts of one.
     SameArray,
+    /// A function of C on floats, of 64 or of 32 bits: `sin`, `pow`.
+    Math(&'static &'static str),
+    /// A whole number to a whole power.
+    Power,
     Native(&'static Native),
 }
 

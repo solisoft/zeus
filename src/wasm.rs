@@ -40,7 +40,7 @@ const MATH: [(&str, &str); 30] = [
     ("log10", "Math.log10"),
     ("log1p", "Math.log1p"),
     ("log2", "Math.log2"),
-    ("pow", "Math.pow"),
+    ("pow", "(x, y) => (x === 1 || (x === -1 && Math.abs(y) === Infinity) ? 1 : x ** y)"),
     ("round", "$round"),
     ("sin", "Math.sin"),
     ("sinh", "Math.sinh"),

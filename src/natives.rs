@@ -22,6 +22,8 @@ pub enum Kind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum System {
     Leaves,
+    /// It gives another answer each time, wherever it runs.
+    Varies,
     Reads,
     Changes,
 }
@@ -169,6 +171,10 @@ pub static REPEAT: Native = native("str_repeat", &[Str, Int], Str).makes().fails
 pub static READ_INT: Native = native("str_int", &[Str], Int).fails();
 pub static READ_FLOAT: Native = native("str_float", &[Str], Float).fails();
 pub static CHR: Native = native("int_chr", &[Int], Str).makes().fails();
+pub static GCD: Native = native("gcd", &[Int, Int], Int).fails();
+pub static LCM: Native = native("lcm", &[Int, Int], Int).fails();
+pub static CBRT: Native = native("cbrt", &[Float], Float);
+pub static RANDOM: Native = Native { system: System::Varies, ..native("random", &[], Float) };
 pub static TO_BASE: Native = native("int_base", &[Int, Int], Str).makes().fails();
 /// The last one says that the number is a `Float32`.
 pub static ROUND_TO: Native = native("round_to", &[Float, Int, Bool], Float);
@@ -188,6 +194,10 @@ pub fn all() -> impl Iterator<Item = &'static Native> {
         &READ_INT,
         &READ_FLOAT,
         &CHR,
+        &CBRT,
+        &GCD,
+        &LCM,
+        &RANDOM,
         &TO_BASE,
         &ROUND_TO,
         &JOIN,

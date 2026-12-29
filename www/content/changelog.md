@@ -9,6 +9,7 @@ Not released yet.
 **Language**
 
 - A `parallel for` can add up: `total += x`, `total *= x`, `best = [best, x].min`. The answer does not depend on the number of cores. [Totals](/docs/language#totals) has the rules.
+- `Math.sin`, `Math.exp`, `Math.atan2`, `Math.pi`, `Math.random` and the others, `x.pow(y)`, and `even?`, `zero?`, `between?`, `nan?`, `gcd`… [Mathematics](/docs/language#mathematics) lists them.
 
 ## 0.5, in progress
 

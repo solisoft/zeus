@@ -18,6 +18,7 @@ mod generics;
 mod keeps;
 mod library;
 mod methods;
+mod numbers;
 mod parallel;
 mod show;
 mod structs;
@@ -1891,7 +1892,9 @@ impl Checker<'_> {
                 let near = library::meant(name, &all);
                 let msg = format!("{} has no method `{name}`", self.name(t));
                 let mut d = Diag::new("E0204", name_span, msg).help(format!("it has {}", all.join(", ")));
-                if let Some(n) = near {
+                if let Some(new) = self.in_maths(t, r.span, name, args.is_empty()) {
+                    d = d.fix(span, new, true);
+                } else if let Some(n) = near {
                     d = d.fix(name_span, n, false);
                 }
                 self.err(d);
@@ -1933,11 +1936,14 @@ impl Checker<'_> {
             return self.bad(span);
         }
         let known = self.struct_named(ty, ty_span);
+        if known.is_none() && ty == "Math" {
+            return self.maths((method, method_span), args, span);
+        }
         if known.is_none() && matches!(ty, "File" | "System") {
             return self.system(ty, (method, method_span), args, span);
         }
         if known.is_none() && ty != "Array" {
-            self.no_type(ty, &["Array", "File", "System"], ty_span);
+            self.no_type(ty, &["Array", "File", "Math", "System"], ty_span);
             return self.bad(span);
         }
         if let Some(s) = known {

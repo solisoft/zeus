@@ -1,6 +1,6 @@
 //! The methods of texts, and those of arrays and numbers that take no block.
 
-use super::{Checker, nearest};
+use super::{Checker, nearest, numbers};
 use crate::ast::*;
 use crate::diag::{Diag, Span};
 use crate::ir::*;
@@ -72,6 +72,17 @@ const ELSEWHERE: &[(&str, &str)] = &[
     ("each_char", "chars"),
     ("is_empty", "empty?"),
     ("isEmpty", "empty?"),
+    ("isEven", "even?"),
+    ("is_even", "even?"),
+    ("isOdd", "odd?"),
+    ("is_odd", "odd?"),
+    ("isNaN", "nan?"),
+    ("is_nan", "nan?"),
+    ("isFinite", "finite?"),
+    ("is_finite", "finite?"),
+    ("power", "pow"),
+    ("powi", "pow"),
+    ("powf", "pow"),
     ("to_int", "to_i"),
     ("to_float", "to_f"),
     ("to_string", "to_s"),
@@ -125,9 +136,17 @@ pub fn known(t: &Ty) -> Vec<&'static str> {
             all.dedup();
             return all;
         }
-        Ty::Float => &["to_i", "to_s", "to_f32", "floor", "ceil", "round", "clamp", "abs", "sqrt"],
-        Ty::Float32 => &["to_f", "to_i", "to_s", "floor", "ceil", "round", "clamp", "abs", "sqrt"],
-        Ty::Int => &["to_f", "to_f32", "to_s", "to_byte", "chr", "clamp", "abs", "sqrt"],
+        Ty::Float | Ty::Float32 => {
+            let to = if *t == Ty::Float { "to_f32" } else { "to_f" };
+            let mut all = vec!["to_i", "to_s", to, "floor", "ceil", "round", "clamp", "abs", "sqrt"];
+            all.extend(numbers::OF_FLOAT);
+            return all;
+        }
+        Ty::Int => {
+            let mut all = vec!["to_f", "to_f32", "to_s", "to_byte", "chr", "clamp", "abs", "sqrt"];
+            all.extend(numbers::OF_INT);
+            return all;
+        }
         _ => &["to_s"],
     };
     own.to_vec()
@@ -145,7 +164,7 @@ impl Checker<'_> {
     /// except for a text at the end.
     pub fn native(&mut self, n: &'static Native, args: Vec<TExpr>, span: Span) -> TExpr {
         self.effects.allocates |= n.makes;
-        self.effects.reads_system |= n.system == System::Reads;
+        self.effects.reads_system |= matches!(n.system, System::Reads | System::Varies);
         self.effects.changes_system |= n.system == System::Changes;
         let ty = match n.ret {
             Kind::Int => Ty::Int,
@@ -191,6 +210,7 @@ impl Checker<'_> {
             Ty::Int | Ty::Byte | Ty::Float | Ty::Float32 if NUMBER.contains(&name) => {
                 self.of_number(r, name, &given, span)
             }
+            Ty::Int | Ty::Byte | Ty::Float | Ty::Float32 => self.of_maths(r, name, &given, span),
             _ => Err(r),
         }
     }

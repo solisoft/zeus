@@ -583,7 +583,7 @@ fn runs_in_webassembly() {
         let js = fresh.join(format!("{name}.js"));
         build(&format!("examples/{name}.zs"), &js.to_string_lossy(), "").unwrap();
         let again = format!("run zeus build examples/{name}.zs --wasm -o www/public/js/zeus/{name}.js");
-        assert_eq!(read(js), read(kept.join(format!("{name}.js"))), "{again}");
+        assert!(read(js) == read(kept.join(format!("{name}.js"))), "{again}");
     }
     for folder in [kept, fresh] {
         let both = [folder, root("www/public/js/plain")].map(|f| f.to_string_lossy().into_owned());

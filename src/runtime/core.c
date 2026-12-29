@@ -146,6 +146,11 @@ _Noreturn __attribute__((cold)) void zs_fail_key_str(const ZStr *key, int32_t li
   SAY(&m, "\" is not in the hash");
   zs_fail(line, col, m.text);
 }
+_Noreturn __attribute__((cold)) static void fail_power(int64_t n, int32_t line, int32_t col) {
+  ZMessage m = {.len = 0};
+  SAY(&m, "an Int has no power "), say_int(&m, n), SAY(&m, ": start from a Float, as in `n.to_f.pow("), say_int(&m, n), SAY(&m, ")`");
+  zs_fail(line, col, m.text);
+}
 _Noreturn __attribute__((cold)) void zs_fail_walk(int32_t line, int32_t col) {
   zs_fail(line, col, "a key was added to the hash during a loop over it");
 }
@@ -659,3 +664,63 @@ void zs_print_char(int32_t c) {
   put(&b, 1);
 }
 
+// ---- mathematics -----------------------------------------------------------
+
+int64_t zs_power(int64_t x, int64_t n, _Bool checked, int32_t line, int32_t col) {
+  if (n < 0) fail_power(n, line, col);
+  int64_t out = 1;
+  _Bool over = 0;
+  for (;;) {
+    if (n & 1) over |= __builtin_mul_overflow(out, x, &out);
+    if (!(n >>= 1)) break;
+    over |= __builtin_mul_overflow(x, x, &x);
+  }
+  if (over && checked) zs_fail_overflow(line, col);
+  return out;
+}
+
+static uint64_t distance(int64_t x) { return x < 0 ? -(uint64_t)x : (uint64_t)x; }
+int64_t zs_gcd(int64_t a, int64_t b, int32_t line, int32_t col) {
+  uint64_t x = distance(a), y = distance(b);
+  while (y) {
+    uint64_t left = x % y;
+    x = y, y = left;
+  }
+  if (x > INT64_MAX) zs_fail_overflow(line, col);
+  return (int64_t)x;
+}
+int64_t zs_lcm(int64_t a, int64_t b, int32_t line, int32_t col) {
+  if (!a || !b) return 0;
+  uint64_t x = distance(a), y = distance(b), part = x, left = y;
+  while (left) {
+    uint64_t next = part % left;
+    part = left, left = next;
+  }
+  int64_t out;
+  if (__builtin_mul_overflow(x / part, y, &out)) zs_fail_overflow(line, col);
+  return out;
+}
+
+// Those of the C libraries can be wrong by one digit, even for the cube of a
+// whole number. This is the last step of FreeBSD's, which is right for them.
+double cbrt(double);
+double zs_cbrt(double x) {
+  double near = cbrt(x);
+  if (near == 0 || near - near != 0) return near;
+  uint64_t bits;
+  __builtin_memcpy(&bits, &near, 8);
+  bits = (bits + 0x80000000) & 0xffffffffc0000000; // its square has no rounding
+  __builtin_memcpy(&near, &bits, 8);
+  double other = x / (near * near);
+  return near + near * ((other - near) / (near + near + other));
+}
+
+// From 0, included, to 1, excluded. Each thread has its own sequence.
+double zs_random(void) {
+  static _Thread_local uint64_t state;
+  if (!state) state = any_number() | 1;
+  uint64_t x = state += K0 | 1; // splitmix64
+  x = (x ^ x >> 30) * 0xbf58476d1ce4e5b9;
+  x = (x ^ x >> 27) * 0x94d049bb133111eb;
+  return (double)((x ^ x >> 31) >> 11) * 0x1p-53;
+}

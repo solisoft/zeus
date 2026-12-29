@@ -91,6 +91,21 @@ declare double @llvm.fabs.f64(double)
 declare float @llvm.fabs.f32(float)
 declare double @llvm.sqrt.f64(double)
 declare float @llvm.sqrt.f32(float)
+declare double @llvm.sin.f64(double)
+declare double @llvm.cos.f64(double)
+declare double @llvm.exp.f64(double)
+declare double @llvm.log.f64(double)
+declare double @llvm.log2.f64(double)
+declare double @llvm.log10.f64(double)
+declare double @llvm.pow.f64(double, double)
+declare float @llvm.sin.f32(float)
+declare float @llvm.cos.f32(float)
+declare float @llvm.exp.f32(float)
+declare float @llvm.log.f32(float)
+declare float @llvm.log2.f32(float)
+declare float @llvm.log10.f32(float)
+declare float @llvm.pow.f32(float, float)
+declare i64 @zs_power(i64, i64, i1 zeroext, i32, i32) nounwind
 declare double @llvm.floor.f64(double)
 declare double @llvm.ceil.f64(double)
 declare double @llvm.round.f64(double)
@@ -98,6 +113,21 @@ declare float @llvm.floor.f32(float)
 declare float @llvm.ceil.f32(float)
 declare float @llvm.round.f32(float)
 ";
+
+/// The functions of `Math` that LLVM knows by itself.
+const KNOWN: [&str; 7] = ["sin", "cos", "exp", "log", "log2", "log10", "pow"];
+/// Those that it calls in the library of C, and the number of their arguments.
+const OF_C: [(&str, usize); 9] = [
+    ("tan", 1),
+    ("asin", 1),
+    ("acos", 1),
+    ("atan", 1),
+    ("sinh", 1),
+    ("cosh", 1),
+    ("tanh", 1),
+    ("atan2", 2),
+    ("hypot", 2),
+];
 
 // An array's header is never written by a write to its elements. Telling LLVM
 // so lets it keep the length and the data pointer in registers inside a loop.
@@ -312,6 +342,21 @@ impl<'a> Gen<'a> {
     fn unit(&self, pieces: &[Piece], ids: &[usize], first: bool, whole: bool) -> String {
         let mut out = String::from(HEADER);
         natives::all().for_each(|n| out.push_str(&n.declaration()));
+        // A program can declare them too, with `extern def`. Then its line is the one.
+        let declared = |n: &str| self.m.fns.iter().position(|f| f.kind == FnKind::Extern && f.name == n);
+        for (n, count) in OF_C {
+            for (n, t) in [(n.to_string(), "double"), (format!("{n}f"), "float")] {
+                match declared(&n) {
+                    Some(id) => out.push_str(&pieces[id].code),
+                    None => {
+                        let _ = writeln!(out, "declare {t} @{n}({}) nounwind", vec![t; count].join(", "));
+                    }
+                }
+            }
+        }
+        let of_c = |f: &Func| {
+            f.kind == FnKind::Extern && OF_C.iter().any(|(n, _)| f.name.strip_suffix('f').unwrap_or(&f.name) == *n)
+        };
         for (i, s) in self.m.structs.iter().enumerate().filter(|(_, s)| !s.open) {
             let fields: Vec<String> = s.fields.iter().map(|(_, t)| self.mem(t)).collect();
             let _ = writeln!(out, "{} = type {{ {} }}", self.struct_name(i), fields.join(", "));
@@ -335,7 +380,7 @@ impl<'a> Gen<'a> {
         ids.iter().for_each(|&id| seen[id] = true);
         let mut next: Vec<usize> = Vec::new();
         let mut globals = String::new();
-        for &id in ids.iter().filter(|&&id| !self.m.fns[id].generic) {
+        for &id in ids.iter().filter(|&&id| !self.m.fns[id].generic && !of_c(&self.m.fns[id])) {
             let p = &pieces[id];
             globals.push_str(&p.globals);
             let hidden = "define hidden fastcc";
@@ -348,6 +393,9 @@ impl<'a> Gen<'a> {
                 continue;
             }
             let (f, p) = (&self.m.fns[id], &pieces[id]);
+            if of_c(f) {
+                continue;
+            }
             if f.kind == FnKind::Extern {
                 out.push_str(&p.code);
             } else if p.lines <= (if takes_block(f) { WITH_BLOCK } else { SMALL }) && !f.recursive {
@@ -2126,6 +2174,37 @@ impl<'a> Gen<'a> {
                 self.tmp(&format!("call {t} @llvm.{f}.f{bits}({t} {})", v[0]))
             }
             B::Sqrt => unreachable!("the checker makes it a float"),
+            B::Math(f) => {
+                let (t, bits, end) = if args[0].ty == Ty::Float { ("double", 64, "") } else { ("float", 32, "f") };
+                let list = v.iter().map(|v| format!("{t} {v}")).collect::<Vec<_>>().join(", ");
+                if KNOWN.contains(f) {
+                    self.tmp(&format!("call {t} @llvm.{f}.f{bits}({list})"))
+                } else {
+                    self.tmp(&format!("call {t} @{f}{end}({list}) nounwind willreturn memory(none)"))
+                }
+            }
+            // `x.pow(2)` is a product, and so are the others that are written.
+            B::Power => match args[1].kind {
+                TKind::Int(n @ 1..=62) => {
+                    let (mut out, mut square): (Option<String>, String) = (None, v[0].clone());
+                    for bit in 0..=n.ilog2() {
+                        if bit > 0 {
+                            square = self.arith("mul", &square, &square, e.span);
+                        }
+                        if n >> bit & 1 == 1 {
+                            out = Some(match out {
+                                Some(o) => self.arith("mul", &o, &square, e.span),
+                                None => square.clone(),
+                            });
+                        }
+                    }
+                    out.unwrap_or_default()
+                }
+                _ => self.tmp(&format!(
+                    "call i64 @zs_power(i64 {}, i64 {}, i1 zeroext {}, {at})",
+                    v[0], v[1], self.opts.overflow
+                )),
+            },
             B::Abs => {
                 if self.opts.overflow {
                     let ok = self.tmp(&format!("icmp ne i64 {}, {}", v[0], i64::MIN));

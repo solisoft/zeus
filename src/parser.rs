@@ -871,6 +871,11 @@ impl Parser {
                 return Ok(left);
             }
             self.i += 1;
+            if op == Some(BinOp::Mul) && matches!(self.peek(), Tok::Op("*")) {
+                let at = self.t[self.i - 1].span.to(self.span());
+                let help = "write `x.pow(n)`: a whole number to a whole power is an Int, and the others are floats";
+                return Err(Diag::new("E0101", at, "there is no operator `**`").help(help));
+            }
             self.newlines();
             let right = self.binary(prec)?;
             let span = left.span.to(right.span);

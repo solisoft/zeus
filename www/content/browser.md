@@ -143,7 +143,8 @@ hello world, hello page
 ## What is different there
 
 - `parallel for` runs on one core. The answer is the same.
-- `extern def` reaches the mathematical functions that JavaScript has too, such as `sin`, `exp` or `pow`. The last digit of their answers can differ from the one of the C library. Another function of C is refused when you build.
+- `Math.sin`, `x.pow(y)` and the others call those of JavaScript. The last digit of their answers can differ from the one of the C library.
+- `extern def` reaches the mathematical functions of C that JavaScript has too, such as `expm1` or `fmod`. Another function of C is refused when you build.
 - There are no files, no input, no arguments and no environment. The build refuses a program that uses them, and says where: let JavaScript read, and give the text to a function.
 - A program has 4 GB of memory at most.
 - `-g` keeps the names of the functions, for the profiler of the browser. The debugger does not know the lines.
