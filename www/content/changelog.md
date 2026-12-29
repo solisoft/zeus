@@ -17,6 +17,7 @@ Not released yet.
 **WebAssembly**
 
 - `zeus build file.zs --wasm` makes a module for the browser and for Node, with the JavaScript that loads it. A failure is an exception with its line. [Calling Zeus from JavaScript](/docs/browser) shows how, with the time of six programs in Zeus and in JavaScript.
+- [Three demos](/docs/demos) of it: a neural network that learns a picture in front of you, grains of marble, and water.
 
 **Speed**
 

@@ -2,9 +2,9 @@
 
 `zeus build --wasm` compiles the exported functions of a file to WebAssembly, for a page or for Node. The same function can then run in the browser and, through [Soli](/docs/soli), on the server.
 
-<!-- water -->
+<!-- demo water -->
 
-Move over the picture, or touch it. Zeus computes the height of 436,800 points and the colour of as many pixels, 60 times a second, on one core: [`examples/ripples.zs`](https://github.com/solisoft/zeus/blob/main/examples/ripples.zs) makes 5 KB of WebAssembly. JavaScript runs [the same loops](/js/ripples-plain.js), and the time is that of one frame.
+Move over the picture, or touch it. Zeus computes the height of 436,800 points and the colour of as many pixels, 60 times a second, on one core: [`examples/ripples.zs`](https://github.com/solisoft/zeus/blob/main/examples/ripples.zs) makes 5 KB of WebAssembly. JavaScript runs [the same loops](/js/plain/ripples.js), and the time is that of one frame. There are [two more](/docs/demos).
 
 ```zeus in stats.zs
 export def mean(xs: Float[]) -> Float

@@ -1,5 +1,16 @@
 <%- partial("docs/title", {"title": @page["title"]}) %>
-<%- @page["html"].replace("<!-- water -->", partial("docs/water", {})) %>
+<%
+html = @page["html"]
+for name in Demos.names()
+  next unless html.includes?(Demos.mark(name))
+
+  html = html.replace(Demos.mark(name), partial("docs/demo", {"name": name, "demo": Demos.open(name)}))
+end
+%>
+<%- html %>
+<% if html.includes?("data-demo") %>
+  <script src="<%= public_path("js/demos.js") %>" defer></script>
+<% end %>
 <nav class="pager" aria-label="Previous and next page">
   <% if @page["previous"] %>
     <a rel="prev" href="<%= Pages.path(@page["previous"][0]) %>"><small>Previous</small><%= @page["previous"][1] %></a>

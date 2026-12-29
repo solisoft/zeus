@@ -1,0 +1,40 @@
+# The demos of the site. `<!-- demo water -->` in a page puts one there. Each has a
+# scene, public/js/demos/NAME.js, and a program in Zeus and in JavaScript.
+const DEMOS = {
+  "water": {
+    "program": "ripples",
+    "picture": "water",
+    "unit": "frame",
+    "button": "Drop a stone",
+    "label": "The Zeus of Otricoli, under water that moves with the pointer"
+  },
+  "network": {
+    "program": "network",
+    "picture": "water",
+    "unit": "step",
+    "button": "Forget everything",
+    "label": "The Zeus of Otricoli, as a neural network that is learning it draws it"
+  },
+  "dust": {
+    "program": "dust",
+    "picture": "zeus",
+    "unit": "frame",
+    "button": "Scatter",
+    "label": "The Zeus of Otricoli, in grains of marble that the pointer pushes away"
+  }
+}
+
+class Demos
+  static def names
+    DEMOS.keys
+  end
+
+  static def open(name)
+    DEMOS[name]
+  end
+
+  # What a page writes where it wants the demo.
+  static def mark(name)
+    "<!-- demo #{name} -->"
+  end
+end

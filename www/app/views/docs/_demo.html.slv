@@ -1,0 +1,12 @@
+<%# A demo, started by public/js/demos.js. Without a script it is a picture. %>
+<figure class="demo" data-demo="<%= name %>" data-unit="<%= demo["unit"] %>" data-scene="<%= public_path("js/demos/#{name}.js") %>" data-zeus="<%= public_path("js/zeus/#{demo["program"]}.js") %>" data-plain="<%= public_path("js/plain/#{demo["program"]}.js") %>" data-picture="<%= public_path("images/#{demo["picture"]}.webp") %>">
+  <canvas width="840" height="520" role="img" aria-label="<%= demo["label"] %>"></canvas>
+  <figcaption>
+    <fieldset>
+      <legend>Computed by</legend>
+      <label><input type="radio" name="by-<%= name %>" value="zeus" checked> Zeus <output></output></label>
+      <label><input type="radio" name="by-<%= name %>" value="plain"> JavaScript <output></output></label>
+    </fieldset>
+    <button type="button"><%= demo["button"] %></button>
+  </figcaption>
+</figure>

@@ -1,0 +1,39 @@
+# Demos
+
+Zeus computes each picture here, in your browser, from a program compiled [to WebAssembly](/docs/browser). Choose JavaScript to run the same loops there. The time beside each name is measured on your machine.
+
+## A network that learns
+
+<!-- demo network -->
+
+A small neural network learns the picture while you watch. It gets the place of a pixel and answers its colour, compares with the right one for 256 pixels at each step, and corrects its 8,515 weights. After a second it knows the face, and after 12,000 steps it stops.
+
+This is where Zeus gains the most, five times or more. Nearly all the work is `output[row + o] + value * net[weights + o]`: Zeus [checks these indexes once](/docs/internals#how-an-index-is-checked) for the whole loop, and then computes four numbers at a time. JavaScript computes them one by one.
+
+[`examples/network.zs`](https://github.com/solisoft/zeus/blob/main/examples/network.zs) is the whole program, with nothing from a library. [The same in JavaScript](/js/plain/network.js).
+
+## Marble dust
+
+<!-- demo dust -->
+
+Move over the face. Each of the 150,000 grains has a home in it, and a spring that brings it back. Moving them is three times as fast in Zeus. Drawing them takes most of the time and is about the same in both, because grains fall on pixels in any order.
+
+[`examples/dust.zs`](https://github.com/solisoft/zeus/blob/main/examples/dust.zs), and [the same in JavaScript](/js/plain/dust.js).
+
+## Water
+
+<!-- demo water -->
+
+Move over the picture, or touch it. Each frame computes the height of 436,800 points, then the colour of as many pixels, seen through the slope of the water.
+
+[`examples/ripples.zs`](https://github.com/solisoft/zeus/blob/main/examples/ripples.zs), and [the same in JavaScript](/js/plain/ripples.js).
+
+## How they are made
+
+One command builds each of them, in about 0.2 s:
+
+```bash
+zeus build examples/network.zs --wasm    # network.wasm, 16 KB, and network.js
+```
+
+The page imports `network.js` and calls its functions with ordinary arrays. The scripts that do it are [short](/js/demos/network.js), and nothing in them is made for Zeus: they call the JavaScript programs in the same way.

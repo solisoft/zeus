@@ -479,14 +479,18 @@ fn runs_in_webassembly() {
     std::fs::copy(root("tests/wasm/calls.mjs"), tmp.file("calls.mjs")).unwrap();
     assert_eq!(node(&tmp.file("calls.mjs"), &[]), "calls ok\n");
 
-    // The demo of the site is what this compiler makes, and works as it is there.
-    build("examples/ripples.zs", &tmp.file("ripples.js"), "").unwrap();
-    let kept = |name: &str| root("www/public/js").join(name);
-    let again = "run zeus build examples/ripples.zs --wasm -o www/public/js/ripples.js";
-    assert_eq!(read(tmp.file("ripples.js")), read(kept("ripples.js")), "{again}");
-    for folder in [root("www/public/js"), tmp.0.clone()] {
-        let both = [folder.join("ripples.js"), kept("ripples-plain.js")].map(|f| f.to_string_lossy().into_owned());
-        assert_eq!(node("tests/wasm/water.mjs", &both), "water ok\n");
+    // The demos of the site are what this compiler makes, and work as they are there.
+    let (kept, fresh) = (root("www/public/js/zeus"), PathBuf::from(tmp.file("demos")));
+    std::fs::create_dir(&fresh).unwrap();
+    for name in ["dust", "network", "ripples"] {
+        let js = fresh.join(format!("{name}.js"));
+        build(&format!("examples/{name}.zs"), &js.to_string_lossy(), "").unwrap();
+        let again = format!("run zeus build examples/{name}.zs --wasm -o www/public/js/zeus/{name}.js");
+        assert_eq!(read(js), read(kept.join(format!("{name}.js"))), "{again}");
+    }
+    for folder in [kept, fresh] {
+        let both = [folder, root("www/public/js/plain")].map(|f| f.to_string_lossy().into_owned());
+        assert_eq!(node("tests/wasm/demos.mjs", &both), "demos ok\n");
     }
 
     // A file that zeus did not write stays.
@@ -673,7 +677,7 @@ fn agrees_with_the_documentation() {
         }
         pages += 1;
     }
-    assert!(pages >= 13, "{pages} pages");
+    assert!(pages >= 14, "{pages} pages");
     let sources: String =
         ["lexer", "parser", "check", "source"].iter().map(|f| read(root(&format!("src/{f}.rs")))).collect();
     for (i, _) in sources.match_indices("\"E0") {

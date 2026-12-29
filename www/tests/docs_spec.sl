@@ -65,14 +65,24 @@ describe("the documentation") do
     end
   end
 
-  test("shows water on the page about JavaScript, with the files it loads") do
-    body = res_body(get("/docs/browser"))
-    assert_contains(body, "<figure class=\"water\"")
-    for file in ["js/ripples.js", "js/ripples-plain.js", "js/water.js", "images/water.webp"]
-      assert_contains(body, "\"/#{file}?v=")
-      assert_eq(res_status(get("/#{file}")), 200)
+  test("puts the demos in their pages, with the files they load") do
+    for sample in [["browser", ["water"]], ["demos", [
+      "network",
+      "dust",
+      "water"
+    ]]]
+      body = res_body(get("/docs/#{sample[0]}"))
+      assert_eq(body.scan("data-demo=\"\\w+").map(&{ |part|
+        part.split("\"")[1]
+      }), sample[1])
+      assert_eq(body.scan("js/demos\\.js").length, 1)
+      assert_not(body.includes?("<!-- demo"))
+      for file in body.scan("data-(?:scene|zeus|plain|picture)=\"[^\"]+")
+        assert_eq(res_status(get(file.split("\"")[1])), 200)
+      end
     end
-    assert_eq(res_header(get("/js/ripples.wasm"), "content-type"), "application/wasm")
+    assert_not(res_body(get("/docs/memory")).includes?("js/demos.js"))
+    assert_eq(res_header(get("/js/zeus/network.wasm"), "content-type"), "application/wasm")
   end
 
   test("gives the overview one address") do
