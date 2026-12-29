@@ -2,8 +2,6 @@
 
 These programs exist in C and in Zeus, in the `bench` folder. The table gives the best of 10 runs, start-up included, with clang 23 at `-O2` for both. The machine has 16 threads and was also doing other work, so differences of a few percent mean nothing.
 
-The figures of this table and of the compile times are those of version 0.2, which is [in progress](/docs/changelog). With 0.1 only `fib` differs in this table: 412 ms, 1.8 times the time of C.
-
 | Program | C | Zeus | against C | Zeus with `--wrap` | against C |
 |---|---:|---:|---:|---:|---:|
 | `nbody`, floats in structs | 289 ms | 279 ms | 0.97 | 278 ms | 0.96 |
@@ -30,16 +28,16 @@ Soli 3.11.4 compiles a typed function over numbers and arrays of numbers to mach
 
 | Work | Soli | Zeus, called from Soli |
 |---|---:|---:|
-| Sieve of 5 million that builds its own array | 1196 | 14 |
-| The same loop over an array Soli gives it | 128 | 31 |
-| Counting the words of 2.6 MB of text, byte by byte | 250 | 1.4 |
-| `fib(38)`, whole programs | 133 | 77 |
+| Sieve of 5 million that builds its own array | 1127 | 11 |
+| The same loop over an array Soli gives it | 117 | 23 |
+| Counting the words of 2.6 MB of text, byte by byte | 236 | 1.3 |
+| `fib(38)`, whole programs | 139 | 75 |
 
 ```bash
 SOLI=path/to/soli bench/soli/run.sh
 ```
 
-A call costs about 110 ns, plus the copies. So move a whole loop to Zeus and not its body, keep scratch arrays inside, and do not move a function that only computes on integers: Soli already does as well.
+A call costs about 100 ns, plus the copies. So move a whole loop to Zeus and not its body, and keep scratch arrays inside. Expect less from a function that only computes on integers, because Soli compiles it too.
 
 ## How long it takes to compile
 
@@ -60,8 +58,6 @@ cd bench && ./compile.sh
 ```
 
 A library of 10,000 lines and 834 functions, generated for this test, takes 17 ms to check. Zeus cuts it into parts and compiles them at the same time, so the build depends on the processor: 0.94 s with 16 threads, 1.7 s with 4, 3.3 s with 2.
-
-In version 0.1, `fib` took 135 ms to build and this library 5.8 s.
 
 ## Writing fast code
 
