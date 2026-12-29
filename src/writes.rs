@@ -111,7 +111,14 @@ impl Walk<'_> {
                 }
             }
             TKind::Call(f, args) => {
+                let mut given = Roots::new();
+                for a in args.iter().filter(|a| !matches!(a.kind, TKind::Block(_))) {
+                    given.extend(self.expr(a));
+                }
                 for (i, a) in args.iter().enumerate() {
+                    if let TKind::Block(b) = &a.kind {
+                        b.params.iter().for_each(|v| self.alias[*v].extend(&given));
+                    }
                     let roots = self.expr(a);
                     if self.known[*f][i] {
                         self.write(roots.clone());
@@ -128,6 +135,33 @@ impl Walk<'_> {
                     roots.iter().for_each(|x| self.write(x.clone()));
                     r = roots.into_iter().next().unwrap_or_default();
                 }
+            }
+            TKind::ArrayRoom(n) => {
+                self.expr(n);
+            }
+            TKind::Do(first, value) => {
+                self.block(first);
+                r = self.expr(value);
+            }
+            // The function may write an array that its block gives, and this may
+            // be any one that the block can see.
+            TKind::Block(b) => {
+                self.block(&b.body);
+                if self.arrays(&b.ret) {
+                    walk(&b.body, &mut |n| {
+                        if let Node::Expr(TExpr { kind: TKind::Var(v), .. }) = n {
+                            r.extend(&self.alias[*v]);
+                        }
+                    });
+                    self.write(r.clone());
+                }
+                return r;
+            }
+            TKind::CallBlock(_, args) => {
+                for a in args {
+                    r.extend(self.expr(a));
+                }
+                self.write(r.clone());
             }
             TKind::Int(_) | TKind::Float(_) | TKind::Bool(_) | TKind::Str(_) | TKind::Error => {}
         }
@@ -165,7 +199,7 @@ impl Walk<'_> {
                     self.expr(to);
                     self.block(body);
                 }
-                TStmt::ForEach { var, arr, body } => {
+                TStmt::ForEach { var, arr, body, .. } => {
                     let r = self.expr(arr);
                     if self.arrays(&arr.ty) {
                         self.alias[*var].extend(r);

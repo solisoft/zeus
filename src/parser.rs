@@ -8,7 +8,7 @@ use crate::lexer::{StrPart, Tok, Token};
 type Res<T> = Result<T, Diag>;
 
 pub fn parse(tokens: Vec<Token>) -> Res<Program> {
-    let mut p = Parser { t: tokens, i: 0 };
+    let mut p = Parser { t: tokens, i: 0, braces: 0 };
     let mut prog = Program::default();
     p.newlines();
     while p.peek() != &Tok::Eof {
@@ -43,6 +43,8 @@ pub fn parse(tokens: Vec<Token>) -> Res<Program> {
 struct Parser {
     t: Vec<Token>,
     i: usize,
+    /// The blocks around that end with `}`.
+    braces: usize,
 }
 
 impl Parser {
@@ -105,16 +107,28 @@ impl Parser {
         self.ident(what)
     }
     fn end_of_stmt(&mut self) -> Res<()> {
-        if self.eat(&Tok::Newline) || self.peek() == &Tok::Eof {
-            Ok(())
-        } else {
-            self.unexpected("the end of the line")
-        }
+        let last = self.peek() == &Tok::Eof || self.braces > 0 && self.peek() == &Tok::Op("}");
+        if self.eat(&Tok::Newline) || last { Ok(()) } else { self.unexpected("the end of the line") }
     }
 
     fn ty(&mut self) -> Res<TypeExpr> {
         let (name, span) = self.ident("a type")?;
-        let mut ty = if name == "Hash" && self.eat_op("<") {
+        let mut ty = if name == "Fn" && self.eat_op("(") {
+            let mut params = Vec::new();
+            while !self.eat_op(")") {
+                params.push(self.ty()?);
+                if self.peek() != &Tok::Op(")") {
+                    self.op(",")?;
+                }
+            }
+            if self.peek() != &Tok::Op("->") {
+                return Err(Diag::new("E0101", self.span(), "a block says what it gives")
+                    .help("write `Fn(Int) -> Int`, or `Fn(Int) -> Void` when it gives nothing"));
+            }
+            self.i += 1;
+            let ret = Box::new(self.ty()?);
+            return Ok(TypeExpr::Fn(params, ret, span.to(self.prev())));
+        } else if name == "Hash" && self.eat_op("<") {
             let key = Box::new(self.ty()?);
             self.op(",")?;
             let value = Box::new(self.ty()?);
@@ -322,35 +336,82 @@ impl Parser {
             Tok::Op("%=") => Some(BinOp::Rem),
             Tok::Op("<<=") => Some(BinOp::Shl),
             Tok::Op(">>=") => Some(BinOp::Shr),
-            Tok::Kw("do") => return self.each(target),
-            _ => return Ok(StmtKind::Expr(target)),
+            _ => return Ok(each(target)),
         };
         self.i += 1;
         self.newlines();
         Ok(StmtKind::Assign { target, op, value: self.expr()? })
     }
 
-    /// The rest of `xs.each do |x|`.
-    fn each(&mut self, call: Expr) -> Res<StmtKind> {
-        let start = call.span;
-        let iter = match call.kind {
-            ExprKind::Method { recv, name, args, .. } if name == "each" && args.is_empty() => *recv,
-            _ => {
-                return Err(Diag::new("E0101", self.span(), "only `each` takes a block")
-                    .help("write a function, or a `for` or `while` loop"));
-            }
-        };
-        self.i += 1;
-        let mut vars = Vec::new();
-        self.op("|")?;
-        loop {
-            vars.push(self.ident("a variable name")?);
-            if !self.eat_op(",") {
-                break;
+    // ---- blocks -------------------------------------------------------------
+
+    /// The block after a call: `{ |x| … }` or `do |x| … end`. One without
+    /// variables needs the parentheses of the call, or it could be a hash.
+    fn trailing_block(&mut self, parens: bool) -> Res<Option<Expr>> {
+        let start = self.span();
+        let bars = matches!(self.t[(self.i + 1).min(self.t.len() - 1)].tok, Tok::Op("|" | "||"));
+        if self.peek() == &Tok::Op("{") && (bars || parens) {
+            self.i += 1;
+            let params = self.bars()?;
+            return Ok(Some(self.braces(params, start)?));
+        }
+        if !self.eat_kw("do") {
+            return Ok(None);
+        }
+        let params = self.bars()?;
+        let body = self.body(start)?;
+        Ok(Some(Expr { kind: ExprKind::Block(params, body), span: start.to(self.prev()) }))
+    }
+
+    /// The variables of a block, between bars.
+    fn bars(&mut self) -> Res<Vec<(String, Span)>> {
+        let mut params = Vec::new();
+        if self.eat_op("||") || !self.eat_op("|") {
+            return Ok(params);
+        }
+        while !self.eat_op("|") {
+            params.push(self.ident("a variable name")?);
+            if self.peek() != &Tok::Op("|") {
+                self.op(",")?;
             }
         }
-        self.op("|")?;
-        Ok(StmtKind::Each { iter, vars, body: self.body(start)? })
+        Ok(params)
+    }
+
+    /// The statements of a block, up to its `}`.
+    fn braces(&mut self, params: Vec<(String, Span)>, start: Span) -> Res<Expr> {
+        self.braces += 1;
+        let mut body = Vec::new();
+        loop {
+            self.newlines();
+            if self.eat_op("}") {
+                break;
+            }
+            if self.peek() == &Tok::Eof {
+                return Err(Diag::new("E0103", start, "this block has no `}`"));
+            }
+            body.push(self.stmt()?);
+        }
+        self.braces -= 1;
+        Ok(Expr { kind: ExprKind::Block(params, body), span: start.to(self.prev()) })
+    }
+
+    /// The rest of `fn(x) x * 2` or `fn(x) { … }`.
+    fn fn_block(&mut self, start: Span) -> Res<Expr> {
+        let mut params = Vec::new();
+        while !self.eat_op(")") {
+            params.push(self.ident("a variable name")?);
+            if self.peek() != &Tok::Op(")") {
+                self.op(",")?;
+            }
+        }
+        if self.eat_op("{") {
+            return self.braces(params, start);
+        }
+        let value = self.expr()?;
+        let span = value.span;
+        let body = vec![Stmt { kind: StmtKind::Expr(value), span }];
+        Ok(Expr { kind: ExprKind::Block(params, body), span: start.to(span) })
     }
 
     fn expr(&mut self) -> Res<Expr> {
@@ -424,7 +485,11 @@ impl Parser {
         loop {
             if self.eat_op(".") {
                 let (name, name_span) = self.ident("a field or method name")?;
-                let args = if self.eat_op("(") { self.args()? } else { Vec::new() };
+                let parens = self.eat_op("(");
+                let mut args = if parens { self.args()? } else { Vec::new() };
+                if let Some(value) = self.trailing_block(parens)? {
+                    args.push(Arg { name: None, value });
+                }
                 let span = e.span.to(self.prev());
                 e = Expr { kind: ExprKind::Method { recv: Box::new(e), name, name_span, args }, span };
             } else if self.eat_op("[") {
@@ -474,6 +539,9 @@ impl Parser {
                 if !self.eat_op("(") {
                     return Ok(Expr { kind: ExprKind::Name(name), span: start });
                 }
+                if name == "fn" {
+                    return self.fn_block(start);
+                }
                 let mut args = Vec::new();
                 for a in self.args()? {
                     if let Some((_, span)) = a.name {
@@ -481,6 +549,7 @@ impl Parser {
                     }
                     args.push(a.value);
                 }
+                args.extend(self.trailing_block(true)?);
                 let kind = ExprKind::Call { name, name_span: start, args };
                 return Ok(Expr { kind, span: start.to(self.prev()) });
             }
@@ -542,7 +611,7 @@ fn string(parts: Vec<StrPart>, span: Span) -> Res<ExprKind> {
         out.push(match part {
             StrPart::Lit(s) => Expr { kind: ExprKind::Str(s), span },
             StrPart::Code(tokens) => {
-                let mut p = Parser { t: tokens, i: 0 };
+                let mut p = Parser { t: tokens, i: 0, braces: 0 };
                 let e = p.expr()?;
                 p.newlines();
                 if p.peek() != &Tok::Eof {
@@ -553,4 +622,23 @@ fn string(parts: Vec<StrPart>, span: Span) -> Res<ExprKind> {
         });
     }
     Ok(ExprKind::Interp(out))
+}
+
+/// `each` with its block is a loop, and any other expression a statement.
+fn each(e: Expr) -> StmtKind {
+    let looks = |name: &str, args: &[Arg]| {
+        matches!(name, "each" | "each_with_index")
+            && matches!(args, [Arg { value, .. }] if matches!(value.kind, ExprKind::Block(..)))
+    };
+    match e.kind {
+        ExprKind::Method { recv, name, mut args, .. } if looks(&name, &args) => {
+            match args.pop().map(|a| a.value.kind) {
+                Some(ExprKind::Block(vars, body)) => {
+                    StmtKind::Each { iter: *recv, indexed: name == "each_with_index", vars, body }
+                }
+                _ => unreachable!("`looks` found a block"),
+            }
+        }
+        kind => StmtKind::Expr(Expr { kind, span: e.span }),
+    }
 }

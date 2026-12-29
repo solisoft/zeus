@@ -25,9 +25,18 @@ def pick(points: Point[], names: Hash<String, Int>, i: Int) -> Float
   p.x * names[p.name]
 end
 
+def apply(f: Fn(Int) -> Int) -> Int
+  f(4)
+end
+
 names = {"ada": 4}
 points = [Point.new(on: true, small: 2.5, x: 1.5, name: "ada")]
 xs = [3, 4, 5]
 print(total(xs, 7))
 print(pick(points, names, 0))
+base = 5
+print(apply() do |n|
+  part = n * 2
+  part + base
+end)
 print(pick(points, names, 1))

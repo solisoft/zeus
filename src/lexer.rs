@@ -41,7 +41,7 @@ const OPS: &[&str] = &[
 
 /// The tokens of a part of a text.
 pub fn lex(src: &str, part: std::ops::Range<usize>) -> Result<Vec<Token>, Diag> {
-    Lexer { src, b: src.as_bytes(), i: part.start, end: part.end, out: Vec::new(), depth: 0 }.run()
+    Lexer { src, b: src.as_bytes(), i: part.start, end: part.end, out: Vec::new(), depth: 0, outer: Vec::new() }.run()
 }
 
 struct Lexer<'a> {
@@ -50,7 +50,19 @@ struct Lexer<'a> {
     i: usize,
     end: usize,
     out: Vec<Token>,
+    /// The brackets around, in the current block.
     depth: usize,
+    /// The blocks inside brackets, where a new line counts again.
+    outer: Vec<Outer>,
+}
+
+/// What a block inside brackets goes back to.
+struct Outer {
+    depth: usize,
+    /// It ends with `}`, or with an `end`.
+    brace: bool,
+    /// The statements inside it that have their own `end`.
+    open: usize,
 }
 
 impl Lexer<'_> {
@@ -85,10 +97,17 @@ impl Lexer<'_> {
                     while self.at(self.i) == b'_' || self.at(self.i).is_ascii_alphanumeric() {
                         self.i += 1;
                     }
+                    // `xs.any?`: a type starts with a capital, so `Int?` is not one name.
+                    if self.at(self.i) == b'?' && !c.is_ascii_uppercase() {
+                        self.i += 1;
+                    }
                     let word = &self.src[start..self.i];
                     let after_dot = matches!(self.out.last(), Some(Token { tok: Tok::Op("."), .. }));
                     match KEYWORDS.iter().find(|k| **k == word) {
-                        Some(k) if !after_dot => self.push(Tok::Kw(k), start),
+                        Some(k) if !after_dot => {
+                            self.ends(k);
+                            self.push(Tok::Kw(k), start);
+                        }
                         _ => self.push(Tok::Ident(word.to_string()), start),
                     }
                 }
@@ -100,6 +119,13 @@ impl Lexer<'_> {
                         return Err(Diag::new("E0101", span, format!("unexpected character `{c}`")));
                     };
                     match *op {
+                        "{" if self.starts_block() => {
+                            self.outer.push(Outer { depth: self.depth, brace: true, open: 0 });
+                            self.depth = 0;
+                        }
+                        "}" if self.depth == 0 && self.outer.last().is_some_and(|o| o.brace) => {
+                            self.depth = self.outer.pop().map_or(0, |o| o.depth);
+                        }
                         "(" | "[" | "{" => self.depth += 1,
                         ")" | "]" | "}" => self.depth = self.depth.saturating_sub(1),
                         _ => {}
@@ -114,6 +140,38 @@ impl Lexer<'_> {
         self.push(Tok::Newline, at);
         self.push(Tok::Eof, at);
         Ok(self.out)
+    }
+
+    /// Is this `{` the start of a block? No key starts with `|`, and no hash
+    /// follows a call.
+    fn starts_block(&self) -> bool {
+        let next = self.b[self.i + 1..self.end].iter().find(|c| !c.is_ascii_whitespace());
+        next == Some(&b'|') || matches!(self.out.last(), Some(Token { tok: Tok::Op(")"), .. }))
+    }
+
+    /// Follows the blocks written `do … end` inside brackets.
+    fn ends(&mut self, word: &str) {
+        let first = match self.out.last().map(|t| &t.tok) {
+            None | Some(Tok::Newline | Tok::Op("|" | "||" | "{") | Tok::Kw("do" | "else" | "arena")) => true,
+            Some(_) => false,
+        };
+        let inside = self.depth == 0 && self.outer.last().is_some_and(|o| !o.brace);
+        match word {
+            "do" if self.depth > 0 => {
+                self.outer.push(Outer { depth: self.depth, brace: false, open: 0 });
+                self.depth = 0;
+            }
+            "if" | "unless" | "while" | "for" | "arena" | "do" if inside && (first || word == "do") => {
+                if let Some(o) = self.outer.last_mut() {
+                    o.open += 1;
+                }
+            }
+            "end" if inside => match self.outer.last_mut() {
+                Some(o) if o.open > 0 => o.open -= 1,
+                _ => self.depth = self.outer.pop().map_or(0, |o| o.depth),
+            },
+            _ => {}
+        }
     }
 
     fn continues_with_dot(&self) -> bool {
@@ -202,7 +260,15 @@ impl Lexer<'_> {
                     if !lit.is_empty() {
                         parts.push(StrPart::Lit(utf8(&mut lit)));
                     }
-                    let inner = Lexer { src: self.src, b: self.b, i: from, end: to, out: Vec::new(), depth: 1 };
+                    let inner = Lexer {
+                        src: self.src,
+                        b: self.b,
+                        i: from,
+                        end: to,
+                        out: Vec::new(),
+                        depth: 1,
+                        outer: Vec::new(),
+                    };
                     parts.push(StrPart::Code(inner.run()?));
                     self.i = to + 1;
                 }

@@ -21,17 +21,30 @@ struct Line {
     last: bool,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    /// A function or a struct, up to its `end`.
+    Def,
+    /// Anything else up to an `end`.
+    Body,
+    Bracket,
+    /// The variables of `fn(x)`.
+    Vars,
+    /// The `{` of a block.
+    Brace,
+}
+
 struct Layout<'a> {
     src: &'a str,
     lines: Vec<Line>,
-    /// The blocks around the current token: is it a function or a struct?
-    blocks: Vec<bool>,
-    /// The line on which each open bracket is.
-    brackets: Vec<usize>,
+    /// What is open around the current token, and the line that opened it.
+    open: Vec<(Kind, usize)>,
     /// The open `<` of `Hash<K, V>`.
     angles: usize,
     /// Between the bars of `do |x|`.
     bars: bool,
+    /// Just after the variables of `fn(x)`.
+    vars: bool,
     /// The token before, unless it was a line break.
     before: Option<Tok>,
     /// Nothing goes between it and the next one.
@@ -44,10 +57,10 @@ pub fn format(src: &str, tokens: &[Token]) -> Option<String> {
     let mut l = Layout {
         src,
         lines: Vec::new(),
-        blocks: Vec::new(),
-        brackets: Vec::new(),
+        open: Vec::new(),
         angles: 0,
         bars: false,
+        vars: false,
         before: None,
         glued: true,
     };
@@ -120,7 +133,7 @@ impl Layout<'_> {
 
     /// The indentation of what is in the current block or bracket.
     fn inside(&self) -> usize {
-        self.brackets.last().map_or(self.blocks.len(), |&l| self.lines[l].indent + 1)
+        self.open.last().map_or(0, |&(_, l)| self.lines[l].indent + 1)
     }
 
     /// Adds a token to the line. `starts` says that it begins a statement, and
@@ -137,28 +150,33 @@ impl Layout<'_> {
         let fresh = self.lines.last().is_none_or(|l| l.code.is_empty());
         if fresh {
             let closing = |t: &&Token| matches!(t.tok, Tok::Op(")" | "]" | "}"));
-            let closed = self.brackets.len().checked_sub(tokens.iter().take_while(closing).count());
-            let closes = matches!(word, "end" | "else" | "elsif");
-            let indent = match closed.and_then(|i| self.brackets.get(i)) {
-                // A closing bracket goes under the line that opened it.
-                Some(&opened) => self.lines[opened].indent,
-                None => self.inside() - closes as usize + (op == ".") as usize,
+            let ends = matches!(word, "end" | "else" | "elsif");
+            let closed = if ends { 1 } else { tokens.iter().take_while(closing).count() };
+            let brace = op == "}" && matches!(self.open.last(), Some((Kind::Brace, _)));
+            let indent = match self.open.len().checked_sub(closed).and_then(|i| self.open.get(i)) {
+                // What closes goes under the line that opened it.
+                Some(&(_, opened)) => self.lines[opened].indent,
+                None => self.inside() + (op == ".") as usize,
             };
             if let Some(l) = self.lines.last_mut() {
-                (l.indent, l.closes) = (indent, closes);
+                (l.indent, l.closes) = (indent, ends || brace);
             }
         }
+        // The same rule as in the lexer.
+        let block = op == "{" && (matches!(next, Tok::Op("|" | "||")) || self.before == Some(Tok::Op(")")));
+        let in_block = matches!(self.open.last(), Some((Kind::Brace, _)));
 
         let value = match &self.before {
             Some(Tok::Ident(_) | Tok::Int(_) | Tok::Float(_) | Tok::Str(_) | Tok::Kw("true" | "false")) => true,
-            Some(Tok::Op(o)) => matches!(*o, ")" | "]" | "}"),
+            Some(Tok::Op(o)) => matches!(*o, ")" | "]" | "}") && !self.vars,
             _ => false,
         };
         let called = matches!(self.before, Some(Tok::Ident(_)));
         let angle = op == "<" && self.before == Some(Tok::Ident("Hash".into()));
         let shut = self.angles > 0 && matches!(op, ">" | ">>");
         let tight = match op {
-            "," | ")" | "]" | "}" | "." | ".." | "..." | ":" => true,
+            "}" => !in_block,
+            "," | ")" | "]" | "." | ".." | "..." | ":" => true,
             "(" => called,
             "[" => value,
             "|" => self.bars,
@@ -172,26 +190,32 @@ impl Layout<'_> {
         }
         line.code.push_str(text);
 
+        let bars = self.bars;
+        self.bars = match (op, &self.before) {
+            ("|", Some(Tok::Kw("do"))) => true,
+            ("|", Some(Tok::Op("{"))) => in_block,
+            _ => bars && op != "|",
+        };
         self.glued = match op {
-            "(" | "[" | "{" | "." | ".." | "..." | "!" => true,
+            "{" => !block,
+            "(" | "[" | "." | ".." | "..." | "!" => true,
             "-" => !value,
-            "|" if self.before == Some(Tok::Kw("do")) => {
-                self.bars = true;
-                true
-            }
-            "|" => {
-                self.bars = false;
-                false
-            }
+            "|" => self.bars,
             _ => angle,
         };
+        self.vars = op == ")" && matches!(self.open.last(), Some((Kind::Vars, _)));
         match op {
-            "(" | "[" | "{" => self.brackets.push(here),
+            "(" if self.before == Some(Tok::Ident("fn".into())) => self.open.push((Kind::Vars, here)),
+            "{" if block => self.open.push((Kind::Brace, here)),
+            "(" | "[" | "{" => self.open.push((Kind::Bracket, here)),
             ")" | "]" | "}" => {
-                self.brackets.pop();
+                self.open.pop();
             }
             _ => {}
         }
+        // The lines of a block between braces start here.
+        let body =
+            op == "|" && bars && !self.bars || op == "||" && in_block || block && !matches!(next, Tok::Op("|" | "||"));
         self.angles += angle as usize;
         if shut {
             self.angles = self.angles.saturating_sub(op.len());
@@ -199,29 +223,30 @@ impl Layout<'_> {
             self.glued = *next == Tok::Op("[");
         }
 
-        let outer = self.blocks.is_empty();
+        let outer = self.open.is_empty();
         let line = &mut self.lines[here];
+        line.opens |= body && *next == Tok::Newline;
         match word {
             "def" | "struct" if starts => {
                 line.first = outer;
                 line.opens = true;
-                self.blocks.push(true);
+                self.open.push((Kind::Def, here));
             }
             "if" | "unless" | "while" | "for" | "arena" if starts => {
                 line.opens = true;
-                self.blocks.push(false);
+                self.open.push((Kind::Body, here));
             }
             "do" => {
                 line.opens = true;
-                self.blocks.push(false);
+                self.open.push((Kind::Body, here));
             }
             "else" | "elsif" => line.opens = true,
-            "end" => line.last = self.blocks.pop() == Some(true) && self.blocks.is_empty(),
+            "end" => line.last = matches!(self.open.pop(), Some((Kind::Def, _))) && self.open.is_empty(),
             _ => {}
         }
         self.before =
             Some(if word.is_empty() && matches!(tok, Tok::Kw(_)) { Tok::Ident(text.into()) } else { tok.clone() });
-        starts && word == "export"
+        starts && word == "export" || body
     }
 
     fn finish(mut self) -> String {

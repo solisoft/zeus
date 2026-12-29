@@ -125,7 +125,7 @@ export def summary(xs: Float[], out: Float[]) -> Bool
 end
 ```
 
-The effects are `prints`, `allocates` and `calls C`, counted through the functions it calls.
+The effects are `prints`, `allocates` and `calls C`, counted through the functions it calls. A function that receives a block also `runs its block`: what the block does counts for the function that wrote it.
 
 ## Options that change the program
 

@@ -55,11 +55,12 @@ pub fn context(m: &Module, src: &Sources, name: &str, json: bool) -> Option<Stri
         ));
     }
     let e = f.effects;
-    let effects: Vec<&str> = [(e.prints, "prints"), (e.allocates, "allocates"), (e.calls_c, "calls C")]
-        .iter()
-        .filter(|(b, _)| *b)
-        .map(|(_, n)| *n)
-        .collect();
+    let effects: Vec<&str> =
+        [(e.prints, "prints"), (e.allocates, "allocates"), (e.calls_c, "calls C"), (e.runs_block, "runs its block")]
+            .iter()
+            .filter(|(b, _)| *b)
+            .map(|(_, n)| *n)
+            .collect();
     let or_none = |v: Vec<String>, sep: &str| if v.is_empty() { "nothing".to_string() } else { v.join(sep) };
     let mut o = String::new();
     if place(&i) > 0 {

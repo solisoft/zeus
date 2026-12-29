@@ -188,13 +188,16 @@ fn runs_the_examples() {
 #[test]
 fn builds_a_long_program_in_units() {
     let tmp = Temp::new("units");
-    let mut src = String::from("struct Pair\n  a: Int\n  b: Bool\nend\n\ndef twice(n: Int) -> Int\n  n * 2\nend\n");
+    let mut src = String::from(
+        "struct Pair\n  a: Int\n  b: Bool\nend\n\ndef twice(n: Int) -> Int\n  n * 2\nend\n\n\
+         def each_of(xs: Int[], f: Fn(Int) -> Int) -> Int\n  s = 0\n  for x in xs\n    s += f(x)\n  end\n  s\nend\n",
+    );
     let mut want = 0;
     for k in 0..400 {
         let before = if k == 0 { "x".into() } else { format!("step{}(x, xs)", k - 1) };
         src += &format!(
             "def step{k}(x: Int, xs: Int[]) -> Int\n  p = Pair.new(a: {before}, b: x > {k})\n  n = \"{k}\".length\n  \
-             for i in 0...xs.length\n    n += xs[i] % 7\n    n -= 1 if p.b\n  end\n  \
+             n += each_of(xs) do |x|\n    if p.b\n      x % 7 - 1\n    else\n      x % 7\n    end\n  end\n  \
              assert(n > -100)\n  p.a + twice(n)\nend\n"
         );
         let digits = k.to_string().len() as i64;
@@ -218,7 +221,7 @@ fn builds_a_long_program_in_units() {
 #[test]
 fn tells_a_debugger_where_things_are() {
     let tmp = Temp::new("debug");
-    for name in ["examples/tour", "examples/torture", "tests/run/hashes", "tests/run/imports"] {
+    for name in ["examples/tour", "examples/torture", "tests/run/blocks", "tests/run/hashes", "tests/run/imports"] {
         let ir = tmp.file("program.ll");
         std::fs::write(&ir, zeus(&["build", &format!("{name}.zs"), "-g", "--emit-ir"]).stdout).unwrap();
         let out = Command::new("clang")
@@ -240,6 +243,7 @@ fn tells_a_debugger_where_things_are() {
         .iter()
         .chain(&["backtrace", "frame function pick", "print p", "print *points", "print points->data[0].on"])
         .chain(&["print names->pairs[0].value", "print *p.name.ptr@p.name.length"])
+        .chain(&["delete", "break debug.zs:40", "run", "info locals", "backtrace 3"])
     {
         gdb.args(["-ex", ask]);
     }
@@ -249,12 +253,16 @@ fn tells_a_debugger_where_things_are() {
         "limit=7) at tests/host/debug.zs:11\n",
         "part = 6\ni = 0\nsum = 0\n",
         "i=1) at tests/host/debug.zs:24\n",
-        "in main () at tests/host/debug.zs:33\n",
+        "in main () at tests/host/debug.zs:42\n",
         " = {on = true, small = 2.5, x = 1.5, name = {ptr = ",
         "length = 1}\n",
         " = true\n",
         " = 4\n",
         " = \"ada\"\n",
+        "part = 8\n",
+        "base = 5\n",
+        "#0  block in ",
+        "in apply (",
     ] {
         assert!(got.contains(want), "gdb does not say {want:?}\n{got}{}", text(&out.stderr));
     }
@@ -264,7 +272,7 @@ fn tells_a_debugger_where_things_are() {
 fn lays_out_programs() {
     let tmp = Temp::new("fmt");
     each("tests/fmt", |f| {
-        let copy = tmp.file("messy.zs");
+        let copy = tmp.file(f.rsplit('/').next().unwrap());
         std::fs::copy(root(f), &copy).unwrap();
         let ask = zeus(&["fmt", &copy, "--check"]);
         same("--check", &text(&ask.stdout), &format!("{copy}\n"))?;
@@ -361,6 +369,8 @@ fn gives_the_context_of_a_function() {
     assert!(!out.contains("struct Person"), "{out}");
     let json = text(&zeus(&["context", "examples/tour.zs", "split_lines", "--json"]).stdout);
     assert!(json.contains("\"effects\":[\"allocates\"]"), "{json}");
+    let out = text(&zeus(&["context", "tests/soli/blocks.zs", "keep"]).stdout);
+    assert!(out.contains("# effects: allocates, runs its block\n"), "{out}");
 }
 
 #[test]
@@ -418,7 +428,7 @@ fn knows_which_arrays_a_library_writes() {
         assert_eq!(name.rsplit('_').next().unwrap(), got, "{name}");
         seen += 1;
     }
-    assert_eq!(seen, 7);
+    assert_eq!(seen, 11);
 }
 
 /// Each allocation of a call fails in turn, and the library is used again after

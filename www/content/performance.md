@@ -65,4 +65,6 @@ A library of 10,000 lines and 834 functions, generated for this test, takes 17 m
 - Walk text with `bytesize`, `byte` and `byteslice`. `length` reads the whole string.
 - Open an `arena` in a loop that allocates, so the same memory is used again.
 - Give an array its size with `Array.new(n, value)` when you know it, instead of pushing.
+- Use [blocks](/docs/language#blocks) freely: `map`, `reduce` or your own function with a block run as fast as the loop written by hand. Each `map` or `filter` of a chain makes an array, so one loop is faster than a long chain.
+- Sort with `sort` and `sort_by`: a million integers take 19 ms, and a million short texts 95 ms.
 - Try `--native` on the machine that will run the program.

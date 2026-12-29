@@ -23,6 +23,16 @@ pub struct Debug {
     scope: usize,
     places: HashMap<(usize, usize, usize), usize>,
     declared: Vec<bool>,
+    /// How many of them are arguments.
+    args: usize,
+}
+
+/// What a block interrupts.
+pub struct Outer {
+    scope: usize,
+    places: HashMap<(usize, usize, usize), usize>,
+    declared: Vec<bool>,
+    args: usize,
 }
 
 impl Debug {
@@ -49,6 +59,7 @@ impl Debug {
             scope: 0,
             places: HashMap::new(),
             declared: Vec::new(),
+            args: 0,
         }
     }
 
@@ -76,7 +87,29 @@ impl Debug {
         ));
         self.places.clear();
         self.declared = vec![false; f.vars.len()];
+        self.args = f.params.len();
         self.scope
+    }
+    /// Starts a block that is compiled as a function. Give back the second part
+    /// to `back`.
+    pub fn block(&mut self, f: &Func, at: Span, src: &Sources) -> (usize, Outer) {
+        let (_, line, _) = src.at(at.start);
+        let (file, name) = (FILES + src.file(at.start), json_str(&format!("block in {}", f.name)));
+        let node = self.node(&format!(
+            "distinct !DISubprogram(name: {name}, scope: !{file}, file: !{file}, line: {line}, type: !{NO_TYPES}, \
+             scopeLine: {line}, spFlags: DISPFlagLocalToUnit | DISPFlagDefinition | DISPFlagOptimized, unit: !{UNIT})"
+        ));
+        let outer = Outer {
+            scope: std::mem::replace(&mut self.scope, node),
+            places: std::mem::take(&mut self.places),
+            declared: std::mem::replace(&mut self.declared, vec![false; f.vars.len()]),
+            args: std::mem::take(&mut self.args),
+        };
+        (node, outer)
+    }
+    pub fn back(&mut self, outer: Outer) {
+        (self.scope, self.places) = (outer.scope, outer.places);
+        (self.declared, self.args) = (outer.declared, outer.args);
     }
     /// Enters a block, whose variables end with it. Give back what this
     /// returns to `leave`.
@@ -107,7 +140,7 @@ impl Debug {
         }
         let (_, line, _) = src.at(at.start);
         let (file, ty) = (FILES + src.file(at.start), self.ty(m, &f.vars[v].ty));
-        let arg = if v < f.params.len() { format!("arg: {}, ", v + 1) } else { String::new() };
+        let arg = if v < self.args { format!("arg: {}, ", v + 1) } else { String::new() };
         let name = json_str(&f.vars[v].name);
         let scope = self.scope;
         Some(self.node(&format!(

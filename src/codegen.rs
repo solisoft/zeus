@@ -18,6 +18,7 @@ pub struct Options {
 const HEADER: &str = "%str = type { ptr, i64 }
 %arr = type { ptr, i64, i64, ptr }
 %arena = type { ptr, ptr, ptr, ptr, ptr }
+%fn = type { ptr, ptr }
 %hash = type { ptr, i64, i64, ptr, ptr, i64, i64, i64 }
 
 declare void @zs_arena_open(ptr) nounwind
@@ -52,6 +53,8 @@ declare ptr @zs_hash_find_str(ptr, ptr, i64) nounwind memory(read)
 declare nonnull ptr @zs_hash_add_int(ptr, i64, i64) nounwind
 declare nonnull ptr @zs_hash_add_str(ptr, ptr, i64, i1 zeroext) nounwind
 declare void @zs_hash_delete(ptr, ptr) nounwind
+declare void @llvm.memcpy.p0.p0.i64(ptr nocapture writeonly, ptr nocapture readonly, i64, i1)
+declare noalias nonnull ptr @zs_sort(ptr, ptr, i64, ptr, i32) nounwind
 declare noalias nonnull ptr @zs_hash_list(ptr, ptr, i64, i64, i64) nounwind
 declare void @zs_fail_key_int(i64, i32, i32) cold noreturn nounwind
 declare void @zs_fail_key_str(ptr, i32, i32) cold noreturn nounwind
@@ -104,10 +107,14 @@ const ADDED: usize = 7;
 const UNIT: usize = 5000;
 /// LLVM may want to inline a function up to this size into another unit.
 const SMALL: usize = 100;
+/// The same for a function that takes a block, which is always worth it.
+const WITH_BLOCK: usize = 1000;
 
-/// One function as text, with the constants it uses.
+/// One function as text, with its blocks and the constants it uses.
 struct Piece {
     code: String,
+    /// What C calls, for an exported function.
+    bridge: String,
     globals: String,
     lines: usize,
 }
@@ -119,8 +126,8 @@ pub fn units(m: &Module, src: &Sources, opts: &Options) -> Vec<String> {
     let mut g = Gen::new(m, src, opts);
     let pieces: Vec<Piece> = (0..m.fns.len())
         .map(|id| {
-            let code = g.function(id);
-            Piece { lines: code.lines().count(), code, globals: g.taken() }
+            let (code, bridge) = g.function(id);
+            Piece { lines: code.lines().count(), code, bridge, globals: g.taken() }
         })
         .collect();
     let mut cuts: Vec<Vec<usize>> = vec![Vec::new()];
@@ -140,8 +147,12 @@ pub fn units(m: &Module, src: &Sources, opts: &Options) -> Vec<String> {
 /// The whole program as one module, to read.
 pub fn generate(m: &Module, src: &Sources, opts: &Options) -> String {
     let mut g = Gen::new(m, src, opts);
-    let pieces: Vec<Piece> =
-        (0..m.fns.len()).map(|id| Piece { code: g.function(id), globals: g.taken(), lines: 0 }).collect();
+    let pieces: Vec<Piece> = (0..m.fns.len())
+        .map(|id| {
+            let (code, bridge) = g.function(id);
+            Piece { code, bridge, globals: g.taken(), lines: 0 }
+        })
+        .collect();
     let all: Vec<usize> = (0..pieces.len()).collect();
     g.unit(&pieces, &all, true, true)
 }
@@ -185,6 +196,8 @@ struct Gen<'a> {
     arenas: Vec<String>,
     loops: Vec<Loop>,
     ret: Ty,
+    /// The blocks of the function, each as a function.
+    blocks: String,
 }
 
 impl<'a> Gen<'a> {
@@ -207,6 +220,7 @@ impl<'a> Gen<'a> {
             arenas: Vec::new(),
             loops: Vec::new(),
             ret: Ty::Void,
+            blocks: String::new(),
         }
     }
 
@@ -249,6 +263,7 @@ impl<'a> Gen<'a> {
             globals.push_str(&p.globals);
             let hidden = "define hidden fastcc";
             out.push_str(&if whole { p.code.clone() } else { p.code.replacen("define internal fastcc", hidden, 1) });
+            out.push_str(&p.bridge);
             next.extend(&self.m.fns[id].calls);
         }
         while let Some(id) = next.pop() {
@@ -258,10 +273,8 @@ impl<'a> Gen<'a> {
             let (f, p) = (&self.m.fns[id], &pieces[id]);
             if f.kind == FnKind::Extern {
                 out.push_str(&p.code);
-            } else if p.lines <= SMALL && !f.recursive {
-                // The first function of the piece: the bridge to C is not for here.
-                let end = p.code.find("\n}\n").map_or(p.code.len(), |i| i + 3);
-                out.push_str(&p.code[..end].replacen("define internal", "define available_externally hidden", 1));
+            } else if p.lines <= (if takes_block(f) { WITH_BLOCK } else { SMALL }) && !f.recursive {
+                out.push_str(&p.code.replacen("define internal", "define available_externally hidden", 1));
                 globals.push_str(&p.globals);
                 next.extend(&f.calls);
             } else {
@@ -295,6 +308,7 @@ impl<'a> Gen<'a> {
             Ty::Byte => "i8".into(),
             Ty::Str => "%str".into(),
             Ty::Array(_) | Ty::Hash(..) => "ptr".into(),
+            Ty::Fn(..) => "%fn".into(),
             Ty::Struct(i) => format!("%S.{}", self.m.structs[*i].name),
             Ty::Void | Ty::Error => "void".into(),
         }
@@ -372,10 +386,17 @@ impl<'a> Gen<'a> {
     }
     /// Says where a variable is, the first time it gets a value.
     fn show(&mut self, var: usize, at: Span) {
+        self.show_in(var, at, &self.vars[var].clone(), "");
+    }
+    fn show_in(&mut self, var: usize, at: Span, slot: &str, how: &str) {
         let Some(d) = &mut self.debug else { return };
+        let name = &self.m.fns[self.id].vars[var].name;
+        // One that the compiler made has no name, or a name with a space.
+        if name.is_empty() || name.ends_with(' ') {
+            return;
+        }
         if let Some(n) = d.variable(self.m, &self.m.fns[self.id], var, at, self.src) {
-            let slot = self.vars[var].clone();
-            let how = "metadata !DIExpression()";
+            let how = format!("metadata !DIExpression({how})");
             self.line(&format!("call void @llvm.dbg.declare(metadata ptr {slot}, metadata !{n}, {how})"));
         }
     }
@@ -410,7 +431,8 @@ impl<'a> Gen<'a> {
 
     // ---- functions ----------------------------------------------------------
 
-    fn function(&mut self, id: usize) -> String {
+    /// The code of a function, and what C calls if it is exported.
+    fn function(&mut self, id: usize) -> (String, String) {
         let m = self.m;
         let f = &m.fns[id];
         let types: Vec<String> = f.params.iter().map(|(_, t)| self.reg(t)).collect();
@@ -418,7 +440,7 @@ impl<'a> Gen<'a> {
         if f.kind == FnKind::Extern {
             let params: Vec<String> = types.iter().map(|t| c_reg(t)).collect();
             let lead = if matches!(ret.as_str(), "i1" | "i8") { "zeroext " } else { "" };
-            return format!("declare {lead}{ret} @{}({}) nounwind\n", f.name, params.join(", "));
+            return (format!("declare {lead}{ret} @{}({}) nounwind\n", f.name, params.join(", ")), String::new());
         }
         self.body.clear();
         self.slots.clear();
@@ -440,6 +462,8 @@ impl<'a> Gen<'a> {
                 let n = d.function(f, self.src);
                 (format!("nounwind uwtable \"frame-pointer\"=\"all\" !dbg !{n}"), f.span.end.saturating_sub(1))
             }
+            // The block of a call is then copied where the function calls it.
+            None if takes_block(f) && !f.recursive => ("nounwind alwaysinline".into(), 0),
             None => ("nounwind".into(), 0),
         };
         for (i, (_, t)) in f.params.iter().enumerate() {
@@ -457,11 +481,13 @@ impl<'a> Gen<'a> {
             self.mark(end);
             self.line(if f.ret == Ty::Void { "ret void" } else { "unreachable" });
         }
+        let blocks = std::mem::take(&mut self.blocks);
         if id + 1 == m.fns.len() {
-            return format!(
-                "\ndefine hidden void @zs_main(ptr %arena) {attrs} {{\nentry:\n{}{}}}\n",
+            let code = format!(
+                "\ndefine hidden void @zs_main(ptr %arena) {attrs} {{\nentry:\n{}{}}}\n{blocks}",
                 self.slots, self.body
             );
+            return (code, String::new());
         }
         let body = std::mem::take(&mut self.body);
         if f.recursive {
@@ -490,10 +516,87 @@ impl<'a> Gen<'a> {
                 body.replace(&me, &pair[1])
             );
         }
-        if f.kind == FnKind::Export {
-            out.push_str(&self.bridge(f, &types));
+        out.push_str(&blocks);
+        (out, if f.kind == FnKind::Export { self.bridge(f, &types) } else { String::new() })
+    }
+
+    /// A block as a function, and the pair that stands for it: the address of
+    /// that function, and the one of a list with the arena of the block and
+    /// the variables it uses.
+    fn block_value(&mut self, b: &Block, span: Span) -> String {
+        let mut used = std::collections::BTreeSet::new();
+        walk(&b.body, &mut |n| match n {
+            Node::Sets(v) | Node::Expr(&TExpr { kind: TKind::Var(v), .. }) => {
+                used.insert(v);
+            }
+            _ => {}
+        });
+        used.extend(&b.params);
+        let (own, taken): (Vec<usize>, Vec<usize>) = used.into_iter().partition(|v| b.own.contains(v));
+
+        let list = format!("[{} x ptr]", taken.len() + 1);
+        let env = self.slot(&list);
+        let mut held = vec![self.arena()];
+        held.extend(taken.iter().map(|&v| self.vars[v].clone()));
+        for (i, p) in held.iter().enumerate() {
+            let at = self.tmp(&format!("getelementptr {list}, ptr {env}, i64 0, i64 {i}"));
+            self.line(&format!("store ptr {p}, ptr {at}"));
         }
-        out
+
+        // The function around waits while the block is written.
+        let f = &self.m.fns[self.id];
+        let (body, slots) = (std::mem::take(&mut self.body), std::mem::take(&mut self.slots));
+        let (arenas, loops) = (std::mem::take(&mut self.arenas), std::mem::take(&mut self.loops));
+        let (vars, ret) = (self.vars.clone(), std::mem::replace(&mut self.ret, b.ret.clone()));
+        let (here, outer) = (self.here.take(), self.debug.as_mut().map(|d| d.block(f, span, self.src)));
+        let mut attrs = "nounwind alwaysinline".to_string();
+        if let Some((node, _)) = &outer {
+            attrs = format!("nounwind uwtable \"frame-pointer\"=\"all\" !dbg !{node}");
+        }
+        self.mark(span.start);
+        let first = self.tmp(&format!("getelementptr {list}, ptr %env, i64 0, i64 0"));
+        self.line(&format!("%arena = load ptr, ptr {first}"));
+        for (i, &v) in taken.iter().enumerate() {
+            let at = self.tmp(&format!("getelementptr {list}, ptr %env, i64 0, i64 {}", i + 1));
+            let p = self.tmp(&format!("load ptr, ptr {at}"));
+            if self.debug.is_some() {
+                // The address stays in memory, for the debugger to find it.
+                let slot = self.slot("ptr");
+                self.line(&format!("store ptr {p}, ptr {slot}"));
+                self.show_in(v, span, &slot, "DW_OP_deref");
+            }
+            self.vars[v] = p;
+        }
+        for &v in &own {
+            let t = self.mem(&self.var_types[v].clone());
+            self.vars[v] = self.slot(&t);
+        }
+        let mut params = String::new();
+        for (i, &v) in b.params.iter().enumerate() {
+            let (t, slot) = (self.var_types[v].clone(), self.vars[v].clone());
+            let _ = write!(params, ", {} %a{i}", self.reg(&t));
+            self.store(&t, &format!("%a{i}"), &slot, "");
+            self.show(v, span);
+        }
+        self.block(&b.body);
+        if !self.done {
+            self.line(if b.ret == Ty::Void { "ret void" } else { "unreachable" });
+        }
+        self.next += 1;
+        let name = format!("@\"z.{}.b{}\"", f.symbol, self.next);
+        let code = format!(
+            "\ndefine internal fastcc {} {name}(ptr %env{params}) {attrs} {{\nentry:\n{}{}}}\n",
+            self.reg(&b.ret),
+            self.slots,
+            self.body
+        );
+        self.blocks.push_str(&code);
+        (self.body, self.slots, self.arenas, self.loops) = (body, slots, arenas, loops);
+        (self.vars, self.ret, self.here, self.done) = (vars, ret, here, false);
+        if let (Some(d), Some((_, outer))) = (&mut self.debug, outer) {
+            d.back(outer);
+        }
+        self.tmp(&format!("insertvalue %fn {{ ptr {name}, ptr undef }}, ptr {env}, 1"))
     }
 
     /// A recursion that never ends stops here, and not on a memory fault.
@@ -604,11 +707,12 @@ impl<'a> Gen<'a> {
                 let (t, p) = self.field_ptr(self.var_types[*var].clone(), slot, path);
                 self.store(&t, &v, &p, "");
             }
-            TStmt::Store { arr, idx, path, value } => {
+            TStmt::Store { arr, idx, path, value, known } => {
                 let a = self.expr(arr);
                 let i = self.expr(idx);
                 let mut v = self.expr(value);
                 let (p, t) = match &arr.ty {
+                    Ty::Array(t) if *known => (self.elem_at(&a, &i, t), t),
                     Ty::Array(t) => (self.elem(&a, idx, &i, t), t),
                     Ty::Hash(_, t) if path.is_empty() => {
                         if **t == Ty::Str && !outlives(value, arr) {
@@ -676,11 +780,17 @@ impl<'a> Gen<'a> {
                 self.branch(&end, &stop, &run);
                 self.open(&stop);
             }
-            TStmt::ForEach { var, arr, body } => {
+            TStmt::ForEach { var, index, arr, body } => {
                 let Ty::Array(t) = &arr.ty else { return };
                 let a = self.expr(arr);
                 self.show(*var, arr.span);
-                let i = self.slot("i64");
+                let i = match index {
+                    Some(v) => {
+                        self.show(*v, arr.span);
+                        self.vars[*v].clone()
+                    }
+                    None => self.slot("i64"),
+                };
                 let (test, run, step, stop) =
                     (self.label("each"), self.label("do"), self.label("next"), self.label("end"));
                 self.line(&format!("store i64 0, ptr {i}"));
@@ -892,6 +1002,21 @@ impl<'a> Gen<'a> {
         v
     }
 
+    /// A constant with its type, as memory holds it.
+    fn in_table(&mut self, e: &TExpr) -> String {
+        let value = match &e.kind {
+            TKind::Bool(v) => u8::from(*v).to_string(),
+            TKind::Struct(fields) => {
+                let mut fields: Vec<_> = fields.iter().collect();
+                fields.sort_by_key(|f| f.0);
+                let vals: Vec<String> = fields.iter().map(|(_, f)| self.in_table(f)).collect();
+                format!("{{ {} }}", vals.join(", "))
+            }
+            _ => self.eval(e),
+        };
+        format!("{} {value}", self.mem(&e.ty))
+    }
+
     fn eval(&mut self, e: &TExpr) -> String {
         match &e.kind {
             TKind::Int(v) => v.to_string(),
@@ -974,6 +1099,21 @@ impl<'a> Gen<'a> {
             }
             TKind::Array(items) => {
                 let Ty::Array(t) = &e.ty else { return "null".into() };
+                // A long table of constants is copied in one go. Written one by
+                // one, LLVM needs a time that grows with the cube of its length.
+                if items.len() >= 16 && items.iter().all(is_constant) {
+                    let vals: Vec<String> = items.iter().map(|x| self.in_table(x)).collect();
+                    self.strings += 1;
+                    let (n, list) = (vals.len(), format!("[{} x {}]", vals.len(), self.mem(t)));
+                    let name = format!("@.s{}", self.strings);
+                    let _ =
+                        writeln!(self.globals, "{name} = private unnamed_addr constant {list} [{}]", vals.join(", "));
+                    let a = self.new_array(&n.to_string(), t, e.span);
+                    let d = self.header(&a, 0);
+                    let size = format!("ptrtoint (ptr getelementptr ({list}, ptr null, i64 1) to i64)");
+                    self.line(&format!("call void @llvm.memcpy.p0.p0.i64(ptr {d}, ptr {name}, i64 {size}, i1 false)"));
+                    return a;
+                }
                 let vals: Vec<String> = items.iter().map(|x| self.expr(x)).collect();
                 let a = self.new_array(&vals.len().to_string(), t, e.span);
                 if !vals.is_empty() {
@@ -1028,6 +1168,29 @@ impl<'a> Gen<'a> {
                 let base = self.expr(b);
                 let vals = fields.iter().map(|(i, f)| (*i, f.ty.clone(), self.expr(f))).collect();
                 self.insert(base, &e.ty, vals)
+            }
+            TKind::ArrayRoom(n) => {
+                let Ty::Array(t) = &e.ty else { return "null".into() };
+                let n = self.expr(n);
+                self.new_array(&n, t, e.span)
+            }
+            TKind::Do(first, value) => {
+                self.statements(first);
+                self.expr(value)
+            }
+            TKind::Block(b) => self.block_value(b, e.span),
+            TKind::CallBlock(f, args) => {
+                let f = self.expr(f);
+                let vals: Vec<String> =
+                    args.iter().map(|a| format!(", {} {}", self.reg(&a.ty), self.expr(a))).collect();
+                let code = self.tmp(&format!("extractvalue %fn {f}, 0"));
+                let env = self.tmp(&format!("extractvalue %fn {f}, 1"));
+                let call = format!("call fastcc {} {code}(ptr {env}{})", self.reg(&e.ty), vals.concat());
+                if e.ty == Ty::Void {
+                    self.line(&call);
+                    return String::new();
+                }
+                self.tmp(&call)
             }
             TKind::Builtin(b, args) => self.builtin(*b, args, e),
             TKind::Error => "undef".into(),
@@ -1193,6 +1356,25 @@ impl<'a> Gen<'a> {
                 self.store(t, &val, &p, Self::tag(t));
                 self.set_len(&v[0], &len, 1);
                 String::new()
+            }
+            B::SetLen => {
+                let p = self.tmp(&format!("getelementptr %arr, ptr {}, i32 0, i32 1", v[0]));
+                self.line(&format!("store i64 {}, ptr {p}{HDR}", v[1]));
+                String::new()
+            }
+            B::Sort | B::SortBy => {
+                let (Ty::Array(t), Some(Ty::Array(key))) = (&args[0].ty, args.last().map(|a| &a.ty)) else {
+                    return "null".into();
+                };
+                let kind = match **key {
+                    Ty::Float => 1,
+                    Ty::Float32 => 2,
+                    Ty::Byte | Ty::Bool => 3,
+                    Ty::Str => 4,
+                    _ => 0,
+                };
+                let (keys, size) = (v.last().cloned().unwrap_or_default(), self.size(t));
+                self.tmp(&format!("call ptr @zs_sort(ptr {arena}, ptr {}, i64 {size}, ptr {keys}, i32 {kind})", v[0]))
             }
             B::HashLen => self.counter(&v[0], LIVE),
             B::HashHas => {
@@ -1393,6 +1575,19 @@ fn start(s: &TStmt) -> Option<Span> {
         TStmt::Arena(b) => return b.iter().find_map(start),
         TStmt::Return(None) | TStmt::Break | TStmt::Next => return None,
     })
+}
+
+/// Is this value known before the program runs?
+fn is_constant(e: &TExpr) -> bool {
+    match &e.kind {
+        TKind::Int(_) | TKind::Float(_) | TKind::Bool(_) | TKind::Str(_) => true,
+        TKind::Struct(fields) => fields.iter().all(|(_, f)| is_constant(f)),
+        _ => false,
+    }
+}
+
+fn takes_block(f: &Func) -> bool {
+    f.params.iter().any(|(_, t)| matches!(t, Ty::Fn(..)))
 }
 
 /// Does a value live at least as long as the array or hash it goes into?

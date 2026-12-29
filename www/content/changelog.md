@@ -6,6 +6,12 @@ What each version brings, the newest first.
 
 Not released yet.
 
+**Language**
+
+- Blocks on arrays, written as in Soli: `map`, `filter`, `reduce`, `sort`, `sort_by`, `any?`, `all?` and `each_with_index`. They run as fast as the loop written by hand. [Blocks](/docs/language#blocks) has the list.
+- Your own functions can receive a block, with a parameter such as `ok: Fn(Int) -> Bool`.
+- The name of a function can end with `?`.
+
 **Libraries**
 
 - An `export def` can return an array of numbers or of `Bool`: Python receives an `array.array`, and C an address and a length. [From C](/docs/c#the-header), [from Python](/docs/python#what-crosses)
@@ -13,6 +19,11 @@ Not released yet.
 **Speed**
 
 - Large arrays fill about three times faster on Linux: adding five million integers one by one takes 18 ms instead of 67. Zeus asks the system for large pages of memory.
+- A long table written in a program compiles at once. An array of 900 texts used to keep the compiler busy for more than 25 s, and now takes 70 ms.
+
+**To know when you upgrade**
+
+- `xs.each` visits the elements that are there when it starts, as in Soli. It used to visit the ones that its block added too. `for x in xs` still does.
 
 ## 0.2.0, December 29, 2026
 

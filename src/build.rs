@@ -363,7 +363,7 @@ fn c_string(s: &str) -> String {
 }
 
 pub fn effects_json(e: Effects) -> String {
-    let all = [(e.prints, "prints"), (e.allocates, "allocates"), (e.calls_c, "calls_c")];
+    let all = [(e.prints, "prints"), (e.allocates, "allocates"), (e.calls_c, "calls_c"), (e.runs_block, "runs_block")];
     let on: Vec<String> = all.iter().filter(|(b, _)| *b).map(|(_, n)| json_str(n)).collect();
     format!("[{}]", on.join(","))
 }

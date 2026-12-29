@@ -26,6 +26,14 @@ Almost all the time of a build goes into clang, so Zeus gives it less to do and 
 - A program of more than 5,000 lines of IR, about 500 lines of source, is cut into units that are compiled at the same time. A unit carries a copy of the small functions it calls from another one, so LLVM can still inline them. The cut depends on the program only, and every machine produces the same file.
 - The runtime is compiled once and kept in `~/.cache/zeus`, or in `$XDG_CACHE_HOME/zeus`. A new version of Zeus or of clang makes a new one. The folder can be deleted at any time.
 
+## How blocks are compiled
+
+The block of `map`, `filter` and the other methods is copied into the loop that the method stands for, before LLVM sees it.
+
+A block given to a function of the program becomes a function of its own. The caller passes two addresses: that function, and a list with the arena and the variables that the block uses. The function that receives the block is inlined where it is called, and so is the block, which leaves the loop you would have written. Two cases keep the calls: a function that calls itself, and `-g`.
+
+`sort` turns each element into a 64-bit number that sorts like it, and orders these numbers one byte at a time. Texts go by groups of 8 bytes, and only as far as needed to tell them apart.
+
 ## How lifetimes are checked
 
 Each value has a `Region`: two arena depths, where 0 is the program itself, 1 the caller's arena, and 2 and up the `arena` blocks around the code.
@@ -33,7 +41,7 @@ Each value has a `Region`: two arena depths, where 0 is the program itself, 1 th
 - `hi` is the shortest-lived memory the value may reach. A value can only go somewhere that ends no later: that is `E0301`.
 - `lo` is the longest-lived array able to hold references that the value may reach. A reference can be stored through it only if it lives at least that long: that is `E0302`. Parameters have a `lo` of 0, as only the caller knows.
 
-A variable keeps the bounds of everything assigned to it. A call is assumed to return something that any of its arguments may reach. Nothing is annotated in the source, and the price is that some correct programs are refused.
+A variable keeps the bounds of everything assigned to it. A call is assumed to return something that any of its arguments may reach, or that its block gives. A function may give a block only what lives as long as the function's own caller, since the block may keep it. Nothing is annotated in the source, and the price is that some correct programs are refused.
 
 ## Memory at run time
 

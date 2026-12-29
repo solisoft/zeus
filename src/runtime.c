@@ -215,6 +215,158 @@ void zs_array_grow(ZArray *x, int64_t elem) {
   x->cap = cap;
 }
 
+// ---- sorting ---------------------------------------------------------------
+
+// Every key becomes a number that sorts like it, with the place it comes from.
+typedef struct { uint64_t key; int64_t at; } ZKey;
+enum { KEY_INT, KEY_FLOAT, KEY_FLOAT32, KEY_BYTE, KEY_STR };
+
+static uint64_t float_key(double x) {
+  if (x != x) return UINT64_MAX; // not a number: after all the others
+  x += 0.0;                      // -0.0 and 0.0 are equal
+  uint64_t bits;
+  memcpy(&bits, &x, 8);
+  return bits >> 63 ? ~bits : bits | 1ull << 63;
+}
+static void read_keys(ZKey *out, const char *data, int64_t n, int kind) {
+  for (int64_t i = 0; i < n; i++) {
+    out[i].at = i;
+    switch (kind) {
+      case KEY_INT: out[i].key = (uint64_t)((const int64_t *)data)[i] ^ 1ull << 63; break;
+      case KEY_FLOAT: out[i].key = float_key(((const double *)data)[i]); break;
+      case KEY_FLOAT32: out[i].key = float_key((double)((const float *)data)[i]); break;
+      case KEY_BYTE: out[i].key = ((const uint8_t *)data)[i]; break;
+      default: out[i].key = 0; // see `sort_texts`
+    }
+  }
+}
+
+// Equal keys keep their order in both sorts, which return the buffer, `x` or
+// `y`, that has the result. This one compares.
+static ZKey *merge_sort(ZKey *x, ZKey *y, int64_t n) {
+  enum { RUN = 16 };
+  for (int64_t from = 0; from < n; from += RUN) {
+    int64_t to = from + RUN < n ? from + RUN : n;
+    for (int64_t i = from + 1; i < to; i++) {
+      ZKey k = x[i];
+      int64_t j = i;
+      for (; j > from && k.key < x[j - 1].key; j--) x[j] = x[j - 1];
+      x[j] = k;
+    }
+  }
+  for (int64_t width = RUN; width < n; width *= 2) {
+    for (int64_t from = 0; from < n; from += 2 * width) {
+      int64_t mid = from + width < n ? from + width : n, to = mid + width < n ? mid + width : n;
+      int64_t i = from, j = mid, k = from;
+      while (i < mid && j < to) {
+        int right = x[j].key < x[i].key;
+        y[k++] = right ? x[j] : x[i];
+        j += right;
+        i += !right;
+      }
+      memcpy(y + k, x + i, (size_t)(mid - i) * sizeof *x);
+      memcpy(y + k + (mid - i), x + j, (size_t)(to - j) * sizeof *x);
+    }
+    ZKey *t = x;
+    x = y;
+    y = t;
+  }
+  return x;
+}
+// This one puts the keys in 256 boxes by each of their bytes, from the last. A
+// byte that all the keys share costs nothing, so small numbers are quick.
+static ZKey *radix_sort(ZKey *x, ZKey *y, int64_t n) {
+  int64_t boxes[8][256] = {{0}};
+  for (int64_t i = 0; i < n; i++)
+    for (int b = 0; b < 8; b++) boxes[b][x[i].key >> 8 * b & 255]++;
+  for (int b = 0; b < 8; b++) {
+    int64_t *box = boxes[b], next = 0;
+    if (box[x[0].key >> 8 * b & 255] == n) continue;
+    for (int i = 0; i < 256; i++) {
+      int64_t count = box[i];
+      box[i] = next;
+      next += count;
+    }
+    for (int64_t i = 0; i < n; i++) y[box[x[i].key >> 8 * b & 255]++] = x[i];
+    ZKey *t = x;
+    x = y;
+    y = t;
+  }
+  return x;
+}
+static void sort_keys(ZKey *x, ZKey *other, int64_t n) {
+  int64_t i = 1;
+  while (i < n && x[i - 1].key <= x[i].key) i++;
+  if (i >= n) return;
+  ZKey *r = n < 256 ? merge_sort(x, other, n) : radix_sort(x, other, n);
+  if (r != x) memcpy(x, r, (size_t)n * sizeof *x);
+}
+
+// Texts that share their first `skip` bytes: by the 8 next ones, then each
+// group that still agrees by the 8 after. So a text is read 8 bytes at a time
+// and only as far as it has to be, however long the start they all share.
+static void sort_texts(ZKey *x, ZKey *other, int64_t n, const ZStr *texts, int64_t skip) {
+  while (n > 1) {
+    int more = 0;
+    for (int64_t i = 0; i < n; i++) {
+      const ZStr *s = texts + x[i].at;
+      int64_t left = s->len - skip;
+      unsigned char b[8] = {0};
+      if (left > 0) memcpy(b, s->ptr + skip, left < 8 ? (size_t)left : 8);
+      uint64_t key = 0;
+      for (int k = 0; k < 8; k++) key = key << 8 | b[k];
+      x[i].key = key;
+      more |= left > 0;
+    }
+    if (!more) { // the same bytes, but for zeros at the end
+      for (int64_t i = 0; i < n; i++) x[i].key = (uint64_t)texts[x[i].at].len;
+      sort_keys(x, other, n);
+      return;
+    }
+    sort_keys(x, other, n);
+    // The largest group is for the next turn of this loop, the others for a
+    // call, so the calls are never deep.
+    int64_t big = 0, size = 0;
+    for (int64_t from = 0, to; from < n; from = to) {
+      for (to = from + 1; to < n && x[to].key == x[from].key;) to++;
+      int64_t next = to - from;
+      if (next > size) {
+        if (size > 1) sort_texts(x + big, other + big, size, texts, skip + 8);
+        big = from;
+        size = next;
+      } else if (next > 1) {
+        sort_texts(x + from, other + from, next, texts, skip + 8);
+      }
+    }
+    x += big;
+    other += big;
+    n = size;
+    skip += 8;
+  }
+}
+
+// The items of `x` in a new array, in the order of their keys.
+ZArray *zs_sort(ZArena *a, ZArray *x, int64_t size, ZArray *keys, int32_t kind) {
+  int64_t n = x->len < keys->len ? x->len : keys->len;
+  ZArray *out = zs_array_new(a, n, size, 0, 0);
+  if (n == 0) return out;
+  ZArena work;
+  zs_arena_open(&work);
+  ZKey *k = zs_alloc(&work, n * (int64_t)sizeof *k);
+  read_keys(k, keys->data, n, kind);
+  ZKey *other = zs_alloc(&work, n * (int64_t)sizeof *k);
+  if (kind == KEY_STR) sort_texts(k, other, n, (const ZStr *)keys->data, 0);
+  else sort_keys(k, other, n);
+  switch (size) { // a copy of a known size is one instruction
+    case 1: for (int64_t i = 0; i < n; i++) out->data[i] = x->data[k[i].at]; break;
+    case 8: for (int64_t i = 0; i < n; i++) memcpy(out->data + i * 8, x->data + k[i].at * 8, 8); break;
+    case 16: for (int64_t i = 0; i < n; i++) memcpy(out->data + i * 16, x->data + k[i].at * 16, 16); break;
+    default: for (int64_t i = 0; i < n; i++) memcpy(out->data + i * size, x->data + k[i].at * size, (size_t)size);
+  }
+  zs_arena_close(&work);
+  return out;
+}
+
 // ---- hashes ----------------------------------------------------------------
 
 // The start of each pair, whatever its value. A mark of 0 is a deleted pair;

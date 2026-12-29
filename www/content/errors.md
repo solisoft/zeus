@@ -93,7 +93,7 @@ Convert with `to_i`, `to_f`, `to_s` or `to_byte`, and put values into text with 
 
 ### E0203: wrong arguments
 
-A call has too many arguments or too few, or a struct is built without one of its fields.
+A call has too many arguments or too few, or a struct is built without one of its fields. The same goes for a [block](/docs/language#blocks) that has too many variables, or that is given to a function that takes none.
 
 ```zeus E0203
 struct Point
@@ -164,7 +164,7 @@ Write `let xs: Int[] = []`, or `let h: Hash<String, Int> = {}`.
 
 ## Flow
 
-### E0205: a function that can end without a result
+### E0205: a function or a block that can end without a result
 
 ```zeus E0205
 def sign(n: Int) -> Int
@@ -180,7 +180,7 @@ Add an `else`, or a last line with the value.
 
 ### E0206: `break`, `next` or `return` in the wrong place
 
-`break` and `next` belong in a loop, `return` in a function. A `return` in the block of `each` is refused, because in Soli it leaves only the block: use `for`.
+`break` and `next` belong in a loop, `return` in a function. A `return` in a block is refused, because in Soli it leaves only the block: use `for`. A block that gives a value, such as the one of `map`, has no `next` or `break` either: use `if` and `else`.
 
 ```zeus E0206
 break

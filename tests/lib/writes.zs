@@ -67,3 +67,31 @@ export def in_a_loop_rrw(a: Int[], b: Int[], c: Int[])
     y = c
   end
 end
+
+# With blocks: one that reads an array does not write it.
+def times(n: Int, f: Fn(Int) -> Void)
+  for i in 0...n
+    f(i)
+  end
+end
+
+def clear(f: Fn() -> Int[])
+  xs = f()
+  xs[0] = 0
+end
+
+export def in_a_block_rw(a: Int[], b: Int[])
+  times(a.length) { |i| b[i] = a[i] }
+end
+
+export def in_methods_rw(a: Int[], b: Int[])
+  a.sort.map { |x| x + 1 }.filter { |x| x > 1 }.each_with_index { |x, i| b[i] = x }
+end
+
+export def given_by_a_block_w(a: Int[])
+  clear() { a }
+end
+
+export def left_alone_rr(a: Int[], b: Int[]) -> Int
+  a.reduce(fn(s, x) s + x, 0) + b.sort_by { |x| -x }[0]
+end

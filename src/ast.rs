@@ -8,12 +8,14 @@ pub enum TypeExpr {
     Array(Box<TypeExpr>, Span),
     /// `Hash<K, V>`
     Hash(Box<TypeExpr>, Box<TypeExpr>, Span),
+    /// `Fn(A, B) -> C`
+    Fn(Vec<TypeExpr>, Box<TypeExpr>, Span),
 }
 
 impl TypeExpr {
     pub fn span(&self) -> Span {
         match self {
-            TypeExpr::Name(_, s) | TypeExpr::Array(_, s) | TypeExpr::Hash(_, _, s) => *s,
+            TypeExpr::Name(_, s) | TypeExpr::Array(_, s) | TypeExpr::Hash(_, _, s) | TypeExpr::Fn(_, _, s) => *s,
         }
     }
 }
@@ -107,6 +109,8 @@ pub enum ExprKind {
     Index(Box<Expr>, Box<Expr>),
     Array(Vec<Expr>),
     Hash(Vec<(Expr, Expr)>),
+    /// `{ |x| … }`, `do |x| … end` or `fn(x) …`, always an argument.
+    Block(Vec<(String, Span)>, Vec<Stmt>),
 }
 
 #[derive(Debug, Clone)]
@@ -150,14 +154,18 @@ pub enum StmtKind {
         iter: Expr,
         body: Vec<Stmt>,
     },
-    /// `xs.each do |x|` and `h.each do |k, v|`
+    /// `xs.each do |x|`, `h.each do |k, v|`, and with `indexed`
+    /// `xs.each_with_index do |x, i|`
     Each {
         iter: Expr,
+        indexed: bool,
         vars: Vec<(String, Span)>,
         body: Vec<Stmt>,
     },
     Arena(Vec<Stmt>),
     Return(Option<Expr>),
+    /// The value of a block: its last expression, once the checker has found it.
+    Give(Expr),
     Break,
     Next,
 }

@@ -18,6 +18,8 @@ pub enum Ty {
     /// Keys are `Int` or `Str`.
     Hash(Box<Ty>, Box<Ty>),
     Struct(usize),
+    /// A block, which only a parameter can hold: what it takes, what it gives.
+    Fn(Vec<Ty>, Box<Ty>),
     /// Already reported: agrees with everything, so that one mistake is one error.
     Error,
 }
@@ -88,6 +90,11 @@ pub enum Builtin {
     HashValues,
     ByteToInt,
     IntToByte,
+    Sort,
+    /// The items of an array in the order of the keys of another.
+    SortBy,
+    /// Cuts an array that was made longer than what went in it.
+    SetLen,
 }
 
 #[derive(Debug, Clone)]
@@ -110,11 +117,28 @@ pub enum TKind {
     Field(Box<TExpr>, usize),
     Array(Vec<TExpr>),
     ArrayFill(Box<TExpr>, Box<TExpr>),
+    /// An array whose items are not set yet.
+    ArrayRoom(Box<TExpr>),
     Hash(Vec<(TExpr, TExpr)>),
     /// Fields in the order they were written, which is the order they run in.
     Struct(Vec<(usize, TExpr)>),
     With(Box<TExpr>, Vec<(usize, TExpr)>),
+    /// Statements to run first, for the value after them.
+    Do(Vec<TStmt>, Box<TExpr>),
+    Block(Box<Block>),
+    /// Calls the block that a parameter holds.
+    CallBlock(Box<TExpr>, Vec<TExpr>),
     Error,
+}
+
+/// A block given to a function. Its body uses the variables around it.
+#[derive(Debug, Clone)]
+pub struct Block {
+    pub params: Vec<usize>,
+    /// The variables it creates, its parameters included.
+    pub own: std::ops::Range<usize>,
+    pub body: Vec<TStmt>,
+    pub ret: Ty,
 }
 
 #[derive(Debug, Clone)]
@@ -131,6 +155,8 @@ pub enum TStmt {
         idx: TExpr,
         path: Vec<usize>,
         value: TExpr,
+        /// The element exists: there is nothing to check.
+        known: bool,
     },
     Expr(TExpr),
     If {
@@ -151,6 +177,8 @@ pub enum TStmt {
     },
     ForEach {
         var: usize,
+        /// Counts from 0, and has the number of turns after the loop.
+        index: Option<usize>,
         arr: TExpr,
         body: Vec<TStmt>,
     },
@@ -171,6 +199,8 @@ pub struct Effects {
     pub prints: bool,
     pub allocates: bool,
     pub calls_c: bool,
+    /// It runs a block that it is given, whose own effects count for the caller.
+    pub runs_block: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -241,6 +271,92 @@ pub fn ty_name(structs: &[Struct], t: &Ty) -> String {
         Ty::Array(t) => format!("{}[]", ty_name(structs, t)),
         Ty::Hash(k, v) => format!("Hash<{}, {}>", ty_name(structs, k), ty_name(structs, v)),
         Ty::Struct(i) => structs[*i].name.clone(),
+        Ty::Fn(params, ret) => {
+            let params: Vec<String> = params.iter().map(|t| ty_name(structs, t)).collect();
+            let ret = if **ret == Ty::Void { "Void".into() } else { ty_name(structs, ret) };
+            format!("Fn({}) -> {ret}", params.join(", "))
+        }
         Ty::Error => "?".into(),
+    }
+}
+
+/// What `walk` meets.
+pub enum Node<'a> {
+    Expr(&'a TExpr),
+    /// A variable that a statement writes.
+    Sets(usize),
+}
+
+/// Goes through statements and everything inside them.
+pub fn walk<'a>(b: &'a [TStmt], see: &mut dyn FnMut(Node<'a>)) {
+    for s in b {
+        match s {
+            TStmt::Set { var, value, .. } => {
+                see(Node::Sets(*var));
+                walk_expr(value, see);
+            }
+            TStmt::Store { arr, idx, value, .. } => [arr, idx, value].into_iter().for_each(|e| walk_expr(e, see)),
+            TStmt::Expr(e) | TStmt::Return(Some(e)) => walk_expr(e, see),
+            TStmt::If { cond, then, els } => {
+                walk_expr(cond, see);
+                walk(then, see);
+                walk(els, see);
+            }
+            TStmt::While { cond, body } => {
+                walk_expr(cond, see);
+                walk(body, see);
+            }
+            TStmt::ForRange { var, from, to, body, .. } => {
+                see(Node::Sets(*var));
+                walk_expr(from, see);
+                walk_expr(to, see);
+                walk(body, see);
+            }
+            TStmt::ForEach { var, index, arr, body } => {
+                [Some(*var), *index].into_iter().flatten().for_each(|v| see(Node::Sets(v)));
+                walk_expr(arr, see);
+                walk(body, see);
+            }
+            TStmt::ForHash { key, value, hash, body } => {
+                [Some(*key), *value].into_iter().flatten().for_each(|v| see(Node::Sets(v)));
+                walk_expr(hash, see);
+                walk(body, see);
+            }
+            TStmt::Arena(body) => walk(body, see),
+            TStmt::Return(None) | TStmt::Break | TStmt::Next => {}
+        }
+    }
+}
+
+fn walk_expr<'a>(e: &'a TExpr, see: &mut dyn FnMut(Node<'a>)) {
+    see(Node::Expr(e));
+    match &e.kind {
+        TKind::Bin(_, a, b) | TKind::And(a, b) | TKind::Or(a, b) | TKind::Index(a, b) | TKind::ArrayFill(a, b) => {
+            walk_expr(a, see);
+            walk_expr(b, see);
+        }
+        TKind::Not(a) | TKind::Neg(a) | TKind::Field(a, _) | TKind::ArrayRoom(a) => walk_expr(a, see),
+        TKind::Concat(items) | TKind::Array(items) | TKind::Call(_, items) | TKind::Builtin(_, items) => {
+            items.iter().for_each(|e| walk_expr(e, see));
+        }
+        TKind::CallBlock(f, items) => {
+            walk_expr(f, see);
+            items.iter().for_each(|e| walk_expr(e, see));
+        }
+        TKind::Hash(items) => items.iter().for_each(|(k, v)| {
+            walk_expr(k, see);
+            walk_expr(v, see);
+        }),
+        TKind::Struct(fields) => fields.iter().for_each(|(_, e)| walk_expr(e, see)),
+        TKind::With(base, fields) => {
+            walk_expr(base, see);
+            fields.iter().for_each(|(_, e)| walk_expr(e, see));
+        }
+        TKind::Do(first, e) => {
+            walk(first, see);
+            walk_expr(e, see);
+        }
+        TKind::Block(b) => walk(&b.body, see),
+        TKind::Int(_) | TKind::Float(_) | TKind::Bool(_) | TKind::Str(_) | TKind::Var(_) | TKind::Error => {}
     }
 }
