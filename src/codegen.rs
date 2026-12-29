@@ -4,7 +4,7 @@
 use std::fmt::Write;
 
 use crate::ast::{BinOp, FnKind};
-use crate::diag::{Span, line_col};
+use crate::diag::{Lines, Span};
 use crate::ir::*;
 
 pub struct Options {
@@ -70,37 +70,51 @@ const TBAA: &str = "
 ";
 const HDR: &str = ", !tbaa !11";
 
+/// A unit has at least this many lines, which clang takes about 0.15 s for.
+const UNIT: usize = 5000;
+/// LLVM may want to inline a function up to this size into another unit.
+const SMALL: usize = 100;
+
+/// One function as text, with the constants it uses.
+struct Piece {
+    code: String,
+    globals: String,
+    lines: usize,
+}
+
+/// The program as LLVM modules, for as many clangs at once. The cut depends on
+/// the program only, so every machine makes the same file. A short program is
+/// one module.
+pub fn units(m: &Module, src: &str, file: &str, opts: &Options) -> Vec<String> {
+    let mut g = Gen::new(m, src, opts);
+    let pieces: Vec<Piece> = (0..m.fns.len())
+        .map(|id| {
+            let code = g.function(id);
+            Piece { lines: code.lines().count(), code, globals: std::mem::take(&mut g.globals) }
+        })
+        .collect();
+    let mut cuts: Vec<Vec<usize>> = vec![Vec::new()];
+    let mut size = 0;
+    for (id, p) in pieces.iter().enumerate() {
+        if size >= UNIT {
+            cuts.push(Vec::new());
+            size = 0;
+        }
+        size += p.lines;
+        cuts.last_mut().expect("never empty").push(id);
+    }
+    let whole = cuts.len() == 1;
+    cuts.iter().enumerate().map(|(i, ids)| g.unit(&pieces, ids, i == 0, whole, file)).collect()
+}
+
+/// The whole program as one module, to read.
 pub fn generate(m: &Module, src: &str, file: &str, opts: &Options) -> String {
-    let mut g = Gen {
-        m,
-        src,
-        opts,
-        globals: String::new(),
-        strings: 0,
-        body: String::new(),
-        slots: String::new(),
-        next: 0,
-        done: false,
-        vars: Vec::new(),
-        var_types: Vec::new(),
-        arenas: Vec::new(),
-        loops: Vec::new(),
-        ret: Ty::Void,
-    };
-    let mut out = String::from(HEADER);
-    for s in &m.structs {
-        let fields: Vec<String> = s.fields.iter().map(|(_, t)| g.mem(t)).collect();
-        let _ = writeln!(out, "%S.{} = type {{ {} }}", s.name, fields.join(", "));
-    }
-    let _ = writeln!(out, "@zs_file = hidden constant [{} x i8] {}", file.len() + 1, bytes(file, true));
-    for id in 0..m.fns.len() {
-        out.push_str(&g.function(id));
-    }
-    out.push_str("@.true = private unnamed_addr constant [4 x i8] c\"true\"\n");
-    out.push_str("@.false = private unnamed_addr constant [5 x i8] c\"false\"\n");
-    out.push_str(&g.globals);
-    out.push_str(TBAA);
-    out
+    let mut g = Gen::new(m, src, opts);
+    let pieces: Vec<Piece> = (0..m.fns.len())
+        .map(|id| Piece { code: g.function(id), globals: std::mem::take(&mut g.globals), lines: 0 })
+        .collect();
+    let all: Vec<usize> = (0..pieces.len()).collect();
+    g.unit(&pieces, &all, true, true, file)
 }
 
 fn bytes(s: &str, zero: bool) -> String {
@@ -123,7 +137,7 @@ struct Loop {
 
 struct Gen<'a> {
     m: &'a Module,
-    src: &'a str,
+    lines: Lines<'a>,
     opts: &'a Options,
     globals: String,
     strings: usize,
@@ -140,7 +154,75 @@ struct Gen<'a> {
     ret: Ty,
 }
 
-impl Gen<'_> {
+impl<'a> Gen<'a> {
+    fn new(m: &'a Module, src: &'a str, opts: &'a Options) -> Self {
+        Gen {
+            m,
+            lines: Lines::new(src),
+            opts,
+            globals: String::new(),
+            strings: 0,
+            body: String::new(),
+            slots: String::new(),
+            next: 0,
+            done: false,
+            vars: Vec::new(),
+            var_types: Vec::new(),
+            arenas: Vec::new(),
+            loops: Vec::new(),
+            ret: Ty::Void,
+        }
+    }
+
+    /// The functions `ids` as a module. Unless it is the `whole` program, it
+    /// also declares what it calls elsewhere, and carries a copy of the small
+    /// ones for LLVM to inline.
+    fn unit(&self, pieces: &[Piece], ids: &[usize], first: bool, whole: bool, file: &str) -> String {
+        let mut out = String::from(HEADER);
+        for s in &self.m.structs {
+            let fields: Vec<String> = s.fields.iter().map(|(_, t)| self.mem(t)).collect();
+            let _ = writeln!(out, "%S.{} = type {{ {} }}", s.name, fields.join(", "));
+        }
+        if first {
+            let _ = writeln!(out, "@zs_file = hidden constant [{} x i8] {}", file.len() + 1, bytes(file, true));
+        }
+        let mut seen = vec![false; pieces.len()];
+        ids.iter().for_each(|&id| seen[id] = true);
+        let mut next: Vec<usize> = Vec::new();
+        let mut globals = String::new();
+        for &id in ids {
+            let p = &pieces[id];
+            globals.push_str(&p.globals);
+            let hidden = "define hidden fastcc";
+            out.push_str(&if whole { p.code.clone() } else { p.code.replacen("define internal fastcc", hidden, 1) });
+            next.extend(&self.m.fns[id].calls);
+        }
+        while let Some(id) = next.pop() {
+            if std::mem::replace(&mut seen[id], true) {
+                continue;
+            }
+            let (f, p) = (&self.m.fns[id], &pieces[id]);
+            if f.kind == FnKind::Extern {
+                out.push_str(&p.code);
+            } else if p.lines <= SMALL && !f.recursive {
+                // The first function of the piece: the bridge to C is not for here.
+                let end = p.code.find("\n}\n").map_or(p.code.len(), |i| i + 3);
+                out.push_str(&p.code[..end].replacen("define internal", "define available_externally hidden", 1));
+                globals.push_str(&p.globals);
+                next.extend(&f.calls);
+            } else {
+                let types: String = f.params.iter().map(|(_, t)| format!(", {}", self.reg(t))).collect();
+                let _ =
+                    writeln!(out, "declare hidden fastcc {} @\"z.{}\"(ptr{types}) nounwind", self.reg(&f.ret), f.name);
+            }
+        }
+        out.push_str("@.true = private unnamed_addr constant [4 x i8] c\"true\"\n");
+        out.push_str("@.false = private unnamed_addr constant [5 x i8] c\"false\"\n");
+        out.push_str(&globals);
+        out.push_str(TBAA);
+        out
+    }
+
     /// The type of a value in a register.
     fn reg(&self, t: &Ty) -> String {
         match t {
@@ -206,7 +288,7 @@ impl Gen<'_> {
         self.done = true;
     }
     fn at(&self, s: Span) -> String {
-        let (l, c) = line_col(self.src, s.start);
+        let (l, c) = self.lines.at(s.start);
         format!("i32 {l}, i32 {c}")
     }
     /// Go on if `ok`, or call a function that does not come back.

@@ -1,0 +1,33 @@
+// What the runtime shares with the C that Zeus writes around a library.
+#include <setjmp.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#pragma GCC visibility push(hidden)
+
+typedef struct { const char *ptr; int64_t len; } ZStr;
+
+typedef struct ZBlock { struct ZBlock *prev; size_t size; } ZBlock;
+
+typedef struct ZArena {
+  char *ptr, *end;
+  ZBlock *blocks;
+  struct ZArena *outer;
+  char *limit; // where recursion stops, see `stack_limit`
+} ZArena;
+
+typedef struct { char *data; int64_t len, cap; ZArena *arena; } ZArray;
+
+// A library call sets a guard, and a failure jumps back to it: everything the
+// call allocated is in arenas, so closing them leaves nothing behind.
+typedef struct { jmp_buf jump; ZArena *top; } ZGuard;
+
+extern _Thread_local ZGuard *z_guard;
+extern _Thread_local char z_error[512];
+extern _Thread_local ZArena *z_top;
+
+_Noreturn void zs_fail(int32_t line, int32_t col, const char *msg);
+void zs_arena_open(ZArena *a);
+void zs_arena_close(ZArena *a);
+
+#pragma GCC visibility pop

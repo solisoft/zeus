@@ -1,8 +1,10 @@
 //! From a checked module to a file on disk: writes the IR and the C around it,
 //! and hands both to clang.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::ast::FnKind;
 use crate::codegen;
@@ -11,6 +13,7 @@ use crate::ir::*;
 use crate::writes;
 
 const RUNTIME: &str = include_str!("runtime.c");
+const RUNTIME_H: &str = include_str!("runtime.h");
 
 pub struct Options {
     pub overflow: bool,
@@ -50,32 +53,7 @@ pub fn module_name(path: &Path) -> String {
     name
 }
 
-pub fn compile(m: &Module, src: &str, path: &Path, out: &Path, opts: &Options) -> Result<(), String> {
-    let dir = Scratch::new()?;
-    let ir = dir.0.join("module.ll");
-    let c = dir.0.join("runtime.c");
-    let file = path.display().to_string();
-    write(&ir, &codegen::generate(m, src, &file, &codegen::Options { overflow: opts.overflow }))?;
-    let name = module_name(path);
-    let mut runtime = RUNTIME.to_string();
-    if opts.lib {
-        runtime.push_str(&wrappers(m, &name));
-    }
-    write(&c, &runtime)?;
-    let mut cmd = Command::new("clang");
-    cmd.args(["-O2", "-Wno-override-module"]);
-    if opts.native {
-        cmd.arg("-march=native");
-    }
-    if opts.lib {
-        cmd.args(["-DZS_LIB", "-shared", "-fPIC", "-fvisibility=hidden"]);
-        if cfg!(target_os = "macos") {
-            // Without it, a C program would look for the library where it was built.
-            let file = out.file_name().unwrap_or_default().to_string_lossy();
-            cmd.arg(format!("-Wl,-install_name,@rpath/{file}"));
-        }
-    }
-    cmd.arg(&ir).arg(&c).arg("-o").arg(out).args(["-lm", "-lpthread"]);
+fn clang(cmd: &mut Command) -> Result<(), String> {
     let done = cmd.output().map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => "clang is not installed, and Zeus needs it to produce machine code".to_string(),
         _ => format!("cannot run clang: {e}"),
@@ -83,6 +61,96 @@ pub fn compile(m: &Module, src: &str, path: &Path, out: &Path, opts: &Options) -
     if !done.status.success() {
         let text = String::from_utf8_lossy(&done.stderr);
         return Err(format!("clang refused what Zeus generated. This is a bug in Zeus.\n{text}"));
+    }
+    Ok(())
+}
+
+/// Where the compiled runtime is kept for the next program: it takes longer to
+/// compile than most of them. The name stands for all it depends on, and the
+/// clang that made it is part of that.
+fn kept_runtime(lib: bool) -> Option<PathBuf> {
+    let clang = std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join("clang")).find(|p| p.is_file())?;
+    let clang = clang.canonicalize().ok()?;
+    let about = std::fs::metadata(&clang).ok()?;
+    let mut key = DefaultHasher::new();
+    (RUNTIME, RUNTIME_H, lib, clang, about.len(), about.modified().ok()?).hash(&mut key);
+    let absolute = |name| std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute());
+    let cache = absolute("XDG_CACHE_HOME").or_else(|| Some(absolute("HOME")?.join(".cache")))?;
+    Some(cache.join("zeus").join(format!("runtime-{:016x}.o", key.finish())))
+}
+
+/// Only saves time, so a failure is not one of the build. The file appears in
+/// one move: another compiler never reads half of it.
+fn keep(made: &Path, kept: &Path) {
+    let part = kept.with_extension(format!("{}.tmp", std::process::id()));
+    let copied =
+        kept.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::copy(made, &part).is_ok();
+    if copied && std::fs::rename(&part, kept).is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+}
+
+/// Does `work` on every item, on all the processors.
+fn each<T: Sync>(items: &[T], work: impl Fn(&T) -> Result<(), String> + Sync) -> Result<(), String> {
+    let next = AtomicUsize::new(0);
+    let take = || {
+        while let Some(item) = items.get(next.fetch_add(1, Ordering::Relaxed)) {
+            work(item)?;
+        }
+        Ok(())
+    };
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(items.len());
+    std::thread::scope(|s| {
+        let all: Vec<_> = (0..threads).map(|_| s.spawn(take)).collect();
+        all.into_iter().try_for_each(|t| t.join().expect("no panic in it"))
+    })
+}
+
+pub fn compile(m: &Module, src: &str, path: &Path, out: &Path, opts: &Options) -> Result<(), String> {
+    let dir = Scratch::new()?;
+    let file = path.display().to_string();
+    let name = module_name(path);
+    let mut parts: Vec<PathBuf> = Vec::new();
+    let mut part = |file: String, text: &str| {
+        parts.push(dir.0.join(file));
+        write(&parts[parts.len() - 1], text)
+    };
+    write(&dir.0.join("runtime.h"), RUNTIME_H)?;
+    let kept = kept_runtime(opts.lib);
+    let runtime = kept.clone().filter(|p| p.exists());
+    if runtime.is_none() {
+        part("runtime.c".into(), RUNTIME)?;
+    }
+    if opts.lib {
+        part("library.c".into(), &wrappers(m, &name))?;
+    }
+    for (i, unit) in codegen::units(m, src, &file, &codegen::Options { overflow: opts.overflow }).iter().enumerate() {
+        part(format!("unit{i}.ll"), unit)?;
+    }
+    each(&parts, |part| {
+        let mut cmd = Command::new("clang");
+        cmd.args(["-O2", "-Wno-override-module", "-c"]);
+        if opts.native && !part.ends_with("runtime.c") {
+            cmd.arg("-march=native");
+        }
+        if opts.lib {
+            cmd.args(["-DZS_LIB", "-fPIC", "-fvisibility=hidden"]);
+        }
+        clang(cmd.arg(part).arg("-o").arg(part.with_extension("o")))
+    })?;
+    let mut link = Command::new("clang");
+    if opts.lib {
+        link.arg("-shared");
+        if cfg!(target_os = "macos") {
+            // Without it, a C program would look for the library where it was built.
+            let file = out.file_name().unwrap_or_default().to_string_lossy();
+            link.arg(format!("-Wl,-install_name,@rpath/{file}"));
+        }
+    }
+    link.args(parts.iter().map(|p| p.with_extension("o"))).args(&runtime);
+    clang(link.arg("-o").arg(out).args(["-lm", "-lpthread"]))?;
+    if let (None, Some(kept)) = (runtime, kept) {
+        keep(&dir.0.join("runtime.o"), &kept);
     }
     if opts.lib {
         write(&out.with_file_name(format!("{name}.h")), &header(m, &name))?;
@@ -158,7 +226,9 @@ fn header(m: &Module, name: &str) -> String {
 }
 
 fn wrappers(m: &Module, name: &str) -> String {
-    let mut o = String::from("\n#define ZS_API __attribute__((visibility(\"default\")))\n");
+    let mut o = String::from(
+        "#include \"runtime.h\"\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#define ZS_API __attribute__((visibility(\"default\")))\n",
+    );
     o.push_str(&format!("ZS_API const char *{name}_error(void) {{ return z_error; }}\n"));
     o.push_str(&format!("ZS_API void {name}_free(void *p) {{ free(p); }}\n"));
     let mut cases = String::new();
@@ -189,7 +259,7 @@ fn wrappers(m: &Module, name: &str) -> String {
             Ty::Void => ("(void *)0", ""),
             Ty::Str => (
                 "&z_s",
-                "  char *z_p = malloc((size_t)z_s.len + 1);\n  if (!z_p) fail(0, 0, \"out of memory\");\n  \
+                "  char *z_p = malloc((size_t)z_s.len + 1);\n  if (!z_p) zs_fail(0, 0, \"out of memory\");\n  \
                  memcpy(z_p, z_s.ptr, (size_t)z_s.len);\n  z_p[z_s.len] = 0;\n  *result = z_p;\n  *result_len = z_s.len;\n",
             ),
             _ => ("result", ""),

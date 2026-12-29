@@ -10,12 +10,14 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+/// The compiler, with a cache that is not the user's.
+fn compiler() -> Command {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_zeus"));
+    c.env("XDG_CACHE_HOME", env!("CARGO_TARGET_TMPDIR"));
+    c
+}
 fn zeus(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_zeus"))
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .args(args)
-        .output()
-        .expect("zeus starts")
+    compiler().current_dir(env!("CARGO_MANIFEST_DIR")).args(args).output().expect("zeus starts")
 }
 fn text(b: &[u8]) -> String {
     String::from_utf8_lossy(b).into_owned()
@@ -159,6 +161,37 @@ fn runs_the_examples() {
     }
 }
 
+/// Long enough to be compiled in several units, with calls from one to another,
+/// to small functions and to large ones, and a failure in the last unit.
+#[test]
+fn builds_a_long_program_in_units() {
+    let tmp = Temp::new("units");
+    let mut src = String::from("struct Pair\n  a: Int\n  b: Bool\nend\n\ndef twice(n: Int) -> Int\n  n * 2\nend\n");
+    let mut want = 0;
+    for k in 0..400 {
+        let before = if k == 0 { "x".into() } else { format!("step{}(x, xs)", k - 1) };
+        src += &format!(
+            "def step{k}(x: Int, xs: Int[]) -> Int\n  p = Pair.new(a: {before}, b: x > {k})\n  n = \"{k}\".length\n  \
+             for i in 0...xs.length\n    n += xs[i] % 7\n    n -= 1 if p.b\n  end\n  \
+             assert(n > -100)\n  p.a + twice(n)\nend\n"
+        );
+        let digits = k.to_string().len() as i64;
+        want += 2 * (digits + 1 + 2 + 3 - if 9 > k { 3 } else { 0 });
+    }
+    src += "print(step399(9, [8, 9, 10]))\nprint(step399(9, [8])[0])\n";
+    let src = src.replace("print(step399(9, [8])[0])", "print([1, 2][step399(9, [8])])");
+    let f = tmp.file("long.zs");
+    std::fs::write(&f, &src).unwrap();
+    let out = zeus(&["run", &f]);
+    assert_eq!(text(&out.stdout), format!("{}\n", want + 9), "{}", text(&out.stderr));
+    let line = src.lines().count();
+    assert!(
+        text(&out.stderr).contains(&format!("is out of bounds (length 2)\n  --> {f}:{line}:14")),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
 #[test]
 fn applies_safe_fixes_only() {
     let tmp = Temp::new("fix");
@@ -256,7 +289,7 @@ fn recovers_when_memory_runs_out() {
         format!("#!/bin/sh\nPATH='{path}' exec clang \"$@\" -Dmalloc=test_malloc -Dfree=test_free {undefined}\n");
     std::fs::write(&shim, script).unwrap();
     std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_zeus"))
+    let out = compiler()
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .env("PATH", format!("{}:{path}", tmp.0.display()))
         .args(["build", "tests/host/oom.zs", "--lib", "-o", &tmp.lib("oom")])
@@ -300,9 +333,7 @@ const SKIPPED: &str = "not run here";
 fn agrees_with_the_documentation() {
     let tmp = Temp::new("docs");
     let main = tmp.file("main.zs");
-    let run = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_zeus")).current_dir(&tmp.0).args(args).output().expect("zeus starts")
-    };
+    let run = |args: &[&str]| compiler().current_dir(&tmp.0).args(args).output().expect("zeus starts");
     let lib = zeus(&["build", "examples/stats.zs", "--lib", "-o", &tmp.file("libstats.so")]);
     assert!(lib.status.success(), "{}", text(&lib.stderr));
     let mut codes_shown = String::new();

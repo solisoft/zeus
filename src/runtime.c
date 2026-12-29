@@ -1,11 +1,9 @@
-// The Zeus runtime: arenas, strings, printing and failure. It is compiled with
-// every program, so it stays small.
+// The Zeus runtime: arenas, strings, printing and failure. It is part of every
+// program, so it stays small.
 #define _GNU_SOURCE // pthread_getattr_np
 #include <errno.h>
 #include <math.h>
 #include <pthread.h>
-#include <setjmp.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,32 +14,17 @@
 #include <sys/syscall.h>
 #endif
 
-typedef struct { const char *ptr; int64_t len; } ZStr;
-
-typedef struct ZBlock { struct ZBlock *prev; size_t size; } ZBlock;
-
-typedef struct ZArena {
-  char *ptr, *end;
-  ZBlock *blocks;
-  struct ZArena *outer;
-  char *limit; // where recursion stops, see `stack_limit`
-} ZArena;
-
-typedef struct { char *data; int64_t len, cap; ZArena *arena; } ZArray;
+#include "runtime.h"
 
 extern const char zs_file[] __attribute__((visibility("hidden")));
 
 // ---- failure ---------------------------------------------------------------
 
-// A library call sets a guard, and a failure jumps back to it: everything the
-// call allocated is in arenas, so closing them leaves nothing behind.
-typedef struct { jmp_buf jump; ZArena *top; } ZGuard;
-static _Thread_local ZGuard *z_guard;
-static _Thread_local char z_error[512];
-static _Thread_local ZArena *z_top;
-void zs_arena_close(ZArena *a);
+_Thread_local ZGuard *z_guard;
+_Thread_local char z_error[512];
+_Thread_local ZArena *z_top;
 
-_Noreturn __attribute__((cold)) static void fail(int32_t line, int32_t col, const char *msg) {
+_Noreturn __attribute__((cold)) void zs_fail(int32_t line, int32_t col, const char *msg) {
   if (z_guard) {
     snprintf(z_error, sizeof z_error, "%s at %s:%d:%d", msg, zs_file, line, col);
     // Closed here and not after the jump: they are on the stack we leave.
@@ -56,21 +39,21 @@ _Noreturn __attribute__((cold)) static void fail(int32_t line, int32_t col, cons
 _Noreturn __attribute__((cold)) void zs_fail_index(int64_t i, int64_t len, int32_t line, int32_t col) {
   char m[96];
   snprintf(m, sizeof m, "index %lld is out of bounds (length %lld)", (long long)i, (long long)len);
-  fail(line, col, m);
+  zs_fail(line, col, m);
 }
 _Noreturn __attribute__((cold)) void zs_fail_overflow(int32_t line, int32_t col) {
-  fail(line, col, "integer overflow: the result does not fit in an Int");
+  zs_fail(line, col, "integer overflow: the result does not fit in an Int");
 }
-_Noreturn __attribute__((cold)) void zs_fail_zero(int32_t line, int32_t col) { fail(line, col, "division by zero"); }
-_Noreturn __attribute__((cold)) void zs_fail_empty(int32_t line, int32_t col) { fail(line, col, "`pop` on an empty array"); }
+_Noreturn __attribute__((cold)) void zs_fail_zero(int32_t line, int32_t col) { zs_fail(line, col, "division by zero"); }
+_Noreturn __attribute__((cold)) void zs_fail_empty(int32_t line, int32_t col) { zs_fail(line, col, "`pop` on an empty array"); }
 _Noreturn __attribute__((cold)) void zs_fail_deep(int32_t line, int32_t col) {
-  fail(line, col, "too many nested calls: this function calls itself too deeply, or without end");
+  zs_fail(line, col, "too many nested calls: this function calls itself too deeply, or without end");
 }
-_Noreturn __attribute__((cold)) void zs_fail_assert(int32_t line, int32_t col) { fail(line, col, "assertion failed"); }
+_Noreturn __attribute__((cold)) void zs_fail_assert(int32_t line, int32_t col) { zs_fail(line, col, "assertion failed"); }
 _Noreturn __attribute__((cold)) void zs_fail_user(const ZStr *s, int32_t line, int32_t col) {
   char m[400];
   snprintf(m, sizeof m, "%.*s", (int)(s->len < 399 ? s->len : 399), s->ptr);
-  fail(line, col, m);
+  zs_fail(line, col, m);
 }
 
 // ---- arenas ----------------------------------------------------------------
@@ -146,7 +129,7 @@ __attribute__((noinline, cold)) static void *alloc_slow(ZArena *a, size_t size) 
     z_spare = NULL;
   } else {
     b = malloc(want);
-    if (!b) fail(0, 0, "out of memory");
+    if (!b) zs_fail(0, 0, "out of memory");
   }
   b->size = want;
   b->prev = a->blocks;
@@ -168,8 +151,8 @@ void *zs_alloc(ZArena *a, int64_t bytes) {
 
 ZArray *zs_array_new(ZArena *a, int64_t n, int64_t elem, int32_t line, int32_t col) {
   int64_t bytes;
-  if (n < 0) fail(line, col, "an array cannot have a negative length");
-  if (__builtin_mul_overflow(n, elem, &bytes) || bytes > INT64_MAX / 2) fail(line, col, "this array is too large");
+  if (n < 0) zs_fail(line, col, "an array cannot have a negative length");
+  if (__builtin_mul_overflow(n, elem, &bytes) || bytes > INT64_MAX / 2) zs_fail(line, col, "this array is too large");
   ZArray *x = zs_alloc(a, sizeof *x);
   x->data = zs_alloc(a, bytes);
   x->len = x->cap = n;
@@ -219,7 +202,7 @@ int64_t zs_str_chars(const ZStr *s) {
 
 void zs_str_slice(ZStr *out, const ZStr *s, int64_t from, int64_t count, int32_t line, int32_t col) {
   if (from < 0 || from > s->len) zs_fail_index(from, s->len, line, col);
-  if (count < 0) fail(line, col, "`byteslice` needs a count of 0 or more");
+  if (count < 0) zs_fail(line, col, "`byteslice` needs a count of 0 or more");
   int64_t left = s->len - from;
   *out = (ZStr){s->ptr + from, count < left ? count : left};
 }

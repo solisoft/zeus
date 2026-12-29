@@ -8,7 +8,7 @@ The compiler is about 4,300 lines of Rust without dependencies, and a runtime in
 | Parser | `src/parser.rs` | tokens to the tree in `src/ast.rs`; stops at the first error |
 | Checker | `src/check.rs` | names, types and lifetimes; gives the typed tree in `src/ir.rs` |
 | Generator | `src/codegen.rs` | typed tree to LLVM IR, as text |
-| Build | `src/build.rs` | runs `clang -O2` on the IR and `src/runtime.c`; writes the header and the manifest |
+| Build | `src/build.rs` | runs `clang -O2` on the IR and links it with `src/runtime.c`; writes the header and the manifest |
 
 `src/context.rs` answers `zeus context`, `src/writes.rs` finds the arrays that a function may change, and `src/diag.rs` prints errors as text and as JSON.
 
@@ -17,6 +17,13 @@ The compiler is about 4,300 lines of Rust without dependencies, and a runtime in
 ```bash
 zeus build file.zs --emit-ir | less
 ```
+
+## Why a build is quick
+
+Almost all the time of a build goes into clang, so Zeus gives it less to do and more processors to do it on:
+
+- A program of more than 5,000 lines of IR, about 500 lines of source, is cut into units that are compiled at the same time. A unit carries a copy of the small functions it calls from another one, so LLVM can still inline them. The cut depends on the program only, and every machine produces the same file.
+- The runtime is compiled once and kept in `~/.cache/zeus`, or in `$XDG_CACHE_HOME/zeus`. A new version of Zeus or of clang makes a new one. The folder can be deleted at any time.
 
 ## How lifetimes are checked
 
