@@ -402,7 +402,7 @@ impl Checker<'_> {
         let mut vars = Vec::new();
         for ((name, _), t) in params.iter().zip(takes) {
             let reg = self.mk(TKind::Error, t.clone(), reg, e.span).reg;
-            vars.push(self.bind(name, t.clone(), reg, SetBy::Program));
+            vars.push(self.bind(name, t.clone(), reg, SetBy::Caller));
         }
         let mut body = body.to_vec();
         let silent = gives == Some(&Ty::Void);

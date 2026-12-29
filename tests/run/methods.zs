@@ -117,7 +117,8 @@ struct Step
 end
 
 def total(b: Bag) -> Int
-  b.add(1000)
+  other = b
+  other.add(1000)
   b.items.sum
 end
 

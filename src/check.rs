@@ -557,7 +557,7 @@ impl Checker<'_> {
             }
             let block = matches!(ty, Ty::Fn(..));
             self.effects.runs_block |= block;
-            let set_by = if block { SetBy::Loop } else { SetBy::Program };
+            let set_by = if block { SetBy::Loop } else { SetBy::Caller };
             self.bind(name, ty.clone(), Region { lo: 0, hi: 1 }, set_by);
         }
         self.receive(i);
@@ -985,6 +985,28 @@ impl Checker<'_> {
         }
     }
 
+    /// The place of a value when only a part of it changes. In a parameter, the
+    /// change would be lost at the end of the function.
+    pub fn part_of(&mut self, e: &Expr) -> Place {
+        if let ExprKind::Name(n) = &e.kind
+            && let Some(v) = self.lookup(n)
+            && self.vars[v].set_by == SetBy::Caller
+            && let Ty::Struct(s) = match &self.vars[v].ty {
+                Ty::Opt(t) => t,
+                t => t,
+            }
+        {
+            let msg = format!("`{n}` is a copy, so the caller would not see this change");
+            let help = format!(
+                "write a method of `{}`, which changes the value it is called on, or change a variable: `copy = {n}`",
+                self.structs[*s].name
+            );
+            self.err(Diag::new("E0207", e.span, msg).help(help));
+            return Place::Bad;
+        }
+        self.place(e)
+    }
+
     fn place(&mut self, e: &Expr) -> Place {
         match &e.kind {
             ExprKind::Name(n) => {
@@ -1035,7 +1057,7 @@ impl Checker<'_> {
                 }
             }
             ExprKind::Method { recv, name, name_span, args } if args.is_empty() => {
-                let mut base = self.place(recv);
+                let mut base = self.part_of(recv);
                 // The value of a variable that is not nil, or an error.
                 self.open(&mut base);
                 if let Place::Var(_, _, Ty::Opt(_)) | Place::Elem(_, _, _, Ty::Opt(_)) = &base {

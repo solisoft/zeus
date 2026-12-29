@@ -383,6 +383,9 @@ pub struct Var {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SetBy {
     Program,
+    /// It starts with a copy of what the caller gives, and the program can
+    /// assign it, but not its fields.
+    Caller,
     Loop,
     Pattern,
 }

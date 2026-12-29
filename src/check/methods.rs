@@ -225,7 +225,7 @@ impl Checker<'_> {
             self.err(Diag::new("E0207", recv.span, msg).help("put it in a variable first, and call the method on it"));
             return self.bad(span);
         }
-        let mut place = self.place(recv);
+        let mut place = self.part_of(recv);
         self.open(&mut place);
         self.once(&mut place, &mut out);
         let me = self.read_place(&place, recv.span);
