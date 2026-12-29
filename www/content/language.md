@@ -75,7 +75,7 @@ print(total, ratio / 2, LIMIT)
 1 1.5 4096
 ```
 
-A variable made inside a block ends with the block. A constant is a literal or arithmetic on literals, computed by the compiler.
+A variable made inside a block ends with the block. A constant is a literal, or arithmetic on literals and other constants, computed by the compiler. Constants can be declared in any order.
 
 A function sees its parameters, its own variables and the constants. It does not see the variables of the top level.
 
@@ -843,7 +843,7 @@ a + b + c ==========
 x, y 1/2/3 desserts
 ```
 
-`upcase`, `downcase` and `capitalize` know the letters of all alphabets. `lpad` and `rpad` fill with spaces if they are not given a character. To build a long text, push its parts to a `String[]` and use `join`: each `+` copies the whole text.
+`upcase`, `downcase` and `capitalize` know the letters of all alphabets. `lpad` and `rpad` fill with spaces, or with the character that they are given. To build a long text, push its parts to a `String[]` and use `join`: each `+` copies the whole text.
 
 `"é".ord` is the number of a character, 233, and `233.chr` is the character.
 

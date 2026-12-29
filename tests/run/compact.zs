@@ -80,3 +80,11 @@ end
 print(long.dot(signs), long.sum, signs.sum)
 let bytes: Byte[] = Array.new(100000, 255)
 print(bytes.dot(bytes))
+
+# The compiler computes these, so it knows that they fit.
+const STEP = 5
+let small: Int8 = 100 + 20
+let flags: Byte = STEP << 4 | 1
+let places: Int16[] = [1, -2 * STEP, 0x7fff]
+let half: Float32 = 7 / 2
+print(small, flags, places, half)

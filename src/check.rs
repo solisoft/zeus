@@ -73,6 +73,8 @@ const TYPES: &[&str] = &[
     "Floatx4",
     "Array",
     "Hash",
+    "Fn",
+    "Void",
 ];
 
 pub fn check(src: &Sources, prog: &Program) -> Result<Module, Vec<Diag>> {
@@ -383,6 +385,65 @@ impl Checker<'_> {
 
     // ---- declarations -------------------------------------------------------
 
+    /// The constants, each after those that its value uses.
+    fn constants<'p>(&mut self, all: &'p [ConstDecl]) -> Vec<&'p ConstDecl> {
+        let mut named: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (i, c) in all.iter().enumerate() {
+            named.entry(&c.name).or_default().push(i);
+        }
+        let mut waits: Vec<BTreeSet<usize>> = Vec::new();
+        for c in all {
+            let mut uses = BTreeSet::new();
+            visit_expr(&c.value, &mut |part| {
+                if let Part::Expr(Expr { kind: ExprKind::Name(n), span }) = part {
+                    let here = |i: &&usize| self.sees(*span, all[**i].name_span, n.starts_with('_'));
+                    uses.extend(named.get(n.as_str()).into_iter().flatten().find(here));
+                }
+            });
+            waits.push(uses);
+        }
+        let mut used: Vec<Vec<usize>> = vec![Vec::new(); all.len()];
+        for (i, uses) in waits.iter().enumerate() {
+            uses.iter().for_each(|u| used[*u].push(i));
+        }
+        let mut left: BTreeSet<usize> = (0..all.len()).collect();
+        let mut ready: BTreeSet<usize> = left.iter().copied().filter(|i| waits[*i].is_empty()).collect();
+        let mut out = Vec::new();
+        while let Some(&first) = left.first() {
+            let next = ready.pop_first();
+            let i = next.unwrap_or_else(|| {
+                // Each one waits for another: that leads to one that waits for itself.
+                let i = left.iter().fold(first, |i, _| *waits[i].first().expect("it waits"));
+                let msg = format!("the value of `{}` needs itself", all[i].name);
+                self.err(Diag::new("E0210", all[i].value.span, msg));
+                i
+            });
+            left.remove(&i);
+            match next {
+                Some(_) => out.push(&all[i]),
+                None => self.keep_constant(&all[i], self.bad(all[i].value.span)),
+            }
+            for u in &used[i] {
+                waits[*u].remove(&i);
+                if waits[*u].is_empty() && left.contains(u) {
+                    ready.insert(*u);
+                }
+            }
+        }
+        out
+    }
+
+    fn keep_constant(&mut self, c: &ConstDecl, value: TExpr) {
+        let here = self.src.file(c.name_span.start);
+        let same = self.consts.entry(c.name.clone()).or_default();
+        let seen = |s: &Span| !c.name.starts_with('_') || self.src.file(s.start) == here;
+        let first = same.iter().map(|(s, _)| *s).find(seen);
+        same.push((c.name_span, value));
+        if let Some(first) = first {
+            self.twice(format!("`{}` is declared twice", c.name), c.name_span, first);
+        }
+    }
+
     fn declare(&mut self, prog: &Program) {
         for s in &prog.structs {
             if TYPES.contains(&s.name.as_str()) {
@@ -401,28 +462,22 @@ impl Checker<'_> {
             self.structs.push(Struct { name, generics, of, open, span: s.span, ..Struct::default() });
         }
         self.fill_structs();
-        for c in &prog.consts {
+        for c in self.constants(&prog.consts) {
             let e = self.expr(&c.value, None);
-            match fold(&e) {
-                Some(kind) => {
-                    let e = TExpr { kind, ..e };
-                    let same = self.consts.entry(c.name.clone()).or_default();
-                    let here = self.src.file(c.name_span.start);
-                    let first = same
-                        .iter()
-                        .map(|(s, _)| *s)
-                        .find(|s| !c.name.starts_with('_') || self.src.file(s.start) == here);
-                    same.push((c.name_span, e));
-                    if let Some(first) = first {
-                        self.twice(format!("`{}` is declared twice", c.name), c.name_span, first);
-                    }
+            let known = compute(&e);
+            match known {
+                Err(Some(why)) => self.err(Diag::new("E0210", c.value.span, why)),
+                Err(None) if e.ty != Ty::Error => {
+                    let d = Diag::new("E0210", c.value.span, "a constant is a literal, or arithmetic on literals");
+                    self.err(d.help("use a function for a value computed while the program runs"));
                 }
-                None if e.ty == Ty::Error => {}
-                None => self.err(
-                    Diag::new("E0210", c.value.span, "a constant is a literal, or arithmetic on literals")
-                        .help("use a function for a value computed while the program runs"),
-                ),
+                _ => {}
             }
+            let value = match known {
+                Ok(kind) => TExpr { kind, ..e },
+                Err(_) => self.bad(e.span),
+            };
+            self.keep_constant(c, value);
         }
         for f in &prog.fns {
             self.generic_names(f);
@@ -1288,17 +1343,23 @@ impl Checker<'_> {
             return e;
         }
         let conv = |c: &Self, b, e: TExpr, t| c.plain(TKind::Builtin(b, vec![e]), t, span);
-        match (&e.kind, &e.ty, want) {
-            (TKind::Int(v), Ty::Int, _) if want.is_float() => {
-                return self.plain(TKind::Float(*v as f64), want.clone(), span);
-            }
+        match (&e, &e.ty, want) {
             // A number that is written, or computed from some that are.
+            (_, Ty::Int, _)
+                if want.is_float()
+                    && let Some(TKind::Int(v)) = fold(&e) =>
+            {
+                return self.plain(TKind::Float(v as f64), want.clone(), span);
+            }
             (_, Ty::Float, Ty::Float32 | Ty::Float16) if let Some(TKind::Float(v)) = fold(&e) => {
                 return self.plain(TKind::Float(v), want.clone(), span);
             }
-            (TKind::Int(v), Ty::Int, _) if let Some((low, high)) = want.ends() => {
-                if (low..=high).contains(v) {
-                    return self.plain(e.kind, want.clone(), span);
+            (_, Ty::Int, _)
+                if let Some((low, high)) = want.ends()
+                    && let Some(TKind::Int(v)) = fold(&e) =>
+            {
+                if (low..=high).contains(&v) {
+                    return self.plain(TKind::Int(v), want.clone(), span);
                 }
                 let name = self.name(want);
                 let msg = format!("{v} does not fit in {name}, which goes from {low} to {high}");
@@ -2315,33 +2376,46 @@ fn literal_float(e: &TExpr) -> bool {
 }
 
 fn fold(e: &TExpr) -> Option<TKind> {
+    compute(e).ok()
+}
+
+/// The same. When every part is known, and the result is not a number, says why.
+fn compute(e: &TExpr) -> Result<TKind, Option<&'static str>> {
+    const LARGE: Option<&str> = Some("the value of this constant does not fit in an Int");
+    const ZERO: Option<&str> = Some("the value of this constant is divided by zero");
     match &e.kind {
-        TKind::Int(_) | TKind::Float(_) | TKind::Bool(_) | TKind::Str(_) => Some(e.kind.clone()),
-        TKind::Builtin(Builtin::IntToFloat, a) => match fold(&a[0])? {
-            TKind::Int(v) => Some(TKind::Float(v as f64)),
-            _ => None,
+        TKind::Int(_) | TKind::Float(_) | TKind::Bool(_) | TKind::Str(_) => Ok(e.kind.clone()),
+        TKind::Builtin(Builtin::IntToFloat, a) => match compute(&a[0])? {
+            TKind::Int(v) => Ok(TKind::Float(v as f64)),
+            _ => Err(None),
         },
-        TKind::Bin(op, l, r) => match (fold(l)?, fold(r)?) {
-            (TKind::Int(a), TKind::Int(b)) => Some(TKind::Int(match op {
-                BinOp::Add => a.checked_add(b)?,
-                BinOp::Sub => a.checked_sub(b)?,
-                BinOp::Mul => a.checked_mul(b)?,
-                BinOp::Div => a.checked_div(b)?,
-                BinOp::Rem => a.checked_rem(b)?,
-                BinOp::Shl if (0..64).contains(&b) => a << b,
+        TKind::Bin(op, l, r) => match (compute(l)?, compute(r)?) {
+            (TKind::Int(a), TKind::Int(b)) => Ok(TKind::Int(match op {
+                BinOp::Add => a.checked_add(b).ok_or(LARGE)?,
+                BinOp::Sub => a.checked_sub(b).ok_or(LARGE)?,
+                BinOp::Mul => a.checked_mul(b).ok_or(LARGE)?,
+                BinOp::Div | BinOp::Rem if b == 0 => return Err(ZERO),
+                BinOp::Div => a.checked_div(b).ok_or(LARGE)?,
+                BinOp::Rem => a.checked_rem(b).ok_or(LARGE)?,
+                // The 6 low bits of the count, as in the program that runs.
+                BinOp::Shl => a << (b & 63),
+                BinOp::Shr => a >> (b & 63),
                 BinOp::BitOr => a | b,
-                _ => return None,
+                BinOp::BitAnd => a & b,
+                BinOp::BitXor => a ^ b,
+                _ => return Err(None),
             })),
-            (TKind::Float(a), TKind::Float(b)) => Some(TKind::Float(match op {
+            (TKind::Float(a), TKind::Float(b)) => Ok(TKind::Float(match op {
                 BinOp::Add => a + b,
                 BinOp::Sub => a - b,
                 BinOp::Mul => a * b,
                 BinOp::Div => a / b,
-                _ => return None,
+                BinOp::Rem => a % b,
+                _ => return Err(None),
             })),
-            _ => None,
+            _ => Err(None),
         },
-        _ => None,
+        _ => Err(None),
     }
 }
 

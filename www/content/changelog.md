@@ -10,16 +10,20 @@ Not released yet. The language stops changing: this version makes sure of what i
 
 - `panic(message)` is gone: write `throw message`, which does the same and can be caught. `zeus fix` changes it everywhere.
 - What follows an `end` or an `else` starts on a line of its own, and an `unless` has no `elsif`, as in Soli. They were accepted by accident.
+- Constants can be declared in any order, as functions can. They can use all the operators on numbers: `&`, `^` and `>>` were missing.
+- `let x: Int8 = 100 + 20` needs no `.to_i8`: the compiler computes it, as it did for floats.
+- A struct cannot be called `Fn` or `Void`, which are types.
 
 **Repairs**
 
 - `return` alone was refused before a `,` or a `}`, as in `3 => return,`.
 - A text inside a text inside a text, `"a #{"b #{"c"}"}"`, was read as one that never ends.
+- What an editor showed of `to_i8`, `to_i16`, `to_i32` and of the `to_i` of a text was wrong: the first three fail when the number does not fit, and the last gives 0 for `"12abc"`.
 
 **Tests**
 
 - Random programs are part of the repository, eleven kinds of them, each compared with C, Soli, Python or a simpler way to run the same program. New ones run every night. [Random programs](/docs/internals#random-programs) lists them.
-- The programs of every past version are kept, and must give the same answers. Of the 183 from 0.2 to 0.7, two are refused today. One changed a field of a parameter, which [is an error since 0.6](#06). The other called `panic`, and `zeus fix` repairs it.
+- The programs of every past version are kept, and must give the same answers. Of the 183 from 0.2 to 0.7, two are refused today. One changed a field of a parameter, which [is an error since 0.6](#0-6). The other called `panic`, and `zeus fix` repairs it.
 
 ## 0.7
 

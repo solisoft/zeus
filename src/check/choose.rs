@@ -330,7 +330,8 @@ impl Checker<'_> {
                 }
                 if self.lookup(name).is_some() {
                     let msg = format!("`{name}` already exists here, and a name in a pattern is a new variable");
-                    let help = format!("choose another name, or compare: `n if n == {name}`");
+                    let new = if name == "x" { "y" } else { "x" };
+                    let help = format!("choose another name, or compare: `{new} if {new} == {name}`");
                     self.err(Diag::new("E0207", p.span, msg).help(help));
                     // The body can use it.
                     found.names.push((name.clone(), p.span, value));

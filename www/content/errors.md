@@ -150,7 +150,7 @@ end
 
 ### E0210: a constant that is not constant
 
-A constant is a literal or arithmetic on literals.
+A constant is a literal or arithmetic on literals and other constants. Its value cannot need itself.
 
 ```zeus E0210
 const START = clock()

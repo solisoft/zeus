@@ -75,7 +75,7 @@ pub static ARRAY: &[Doc] = &[
     Doc("drop(n: Int) -> T[]", "A new array without the `n` first elements."),
     Doc(
         "slice(from: Int, to: Int) -> T[]",
-        "A new array with the elements from `from` until before `to`, or until the end without it.",
+        "A new array with the elements from `from` until before `to`, or until the end without it. A negative place counts from the end.",
     ),
     Doc("reverse -> T[]", "A new array, from the last element to the first."),
     Doc("join(between: String) -> String", "One text with all the elements."),
@@ -124,7 +124,7 @@ pub static TEXT: &[Doc] = &[
     Doc("byte(i: Int) -> Int", "One byte."),
     Doc("byteslice(start: Int, count: Int) -> String", "A part of the text, by bytes."),
     Doc("bytes -> Byte[]", "A new array with its bytes."),
-    Doc("split(by: String) -> String[]", "What is between the separators. Without one, what is between the spaces."),
+    Doc("split(by: String) -> String[]", "What is between the separators. Without an argument, each space is one."),
     Doc("lines -> String[]", "The lines, without what ends them."),
     Doc("chars -> String[]", "The characters."),
     Doc(
@@ -148,17 +148,17 @@ pub static TEXT: &[Doc] = &[
     Doc("reverse -> String", "From the last character to the first."),
     Doc(
         "lpad(length: Int, with: String) -> String",
-        "The text at the right of `length` characters. Spaces fill the left, or `with`.",
+        "The text at the right of `length` characters. Spaces fill the left, or the first character of `with`.",
     ),
     Doc(
         "rpad(length: Int, with: String) -> String",
-        "The text at the left of `length` characters. Spaces fill the right, or `with`.",
+        "The text at the left of `length` characters. Spaces fill the right, or the first character of `with`.",
     ),
     Doc(
         "to_i -> Int",
-        "The number that it starts with, or 0. `s.to_i(16)` reads another base. `int(s)` fails instead.",
+        "The integer that the text is, or 0 if it is not a number. `s.to_i(16)` reads another base. `int(s)` fails instead.",
     ),
-    Doc("to_f -> Float", "The number that it starts with, or 0. `float(s)` fails instead."),
+    Doc("to_f -> Float", "The number that the text is, or 0 if it is not one. `float(s)` fails instead."),
     Doc("ord -> Int", "The number of its first character."),
 ];
 
@@ -178,9 +178,9 @@ static INT: &[Doc] = &[
     Doc("to_f -> Float", "The same number as a `Float`."),
     Doc("to_f32 -> Float32", "The nearest `Float32`."),
     Doc("to_byte -> Byte", "Its 8 lowest bits, from 0 to 255."),
-    Doc("to_i8 -> Int8", "Its 8 lowest bits, from -128 to 127."),
-    Doc("to_i16 -> Int16", "Its 16 lowest bits."),
-    Doc("to_i32 -> Int32", "Its 32 lowest bits."),
+    Doc("to_i8 -> Int8", "The same number, from -128 to 127. Fails if it is not one of these."),
+    Doc("to_i16 -> Int16", "The same number, from -32768 to 32767. Fails if it is not one of these."),
+    Doc("to_i32 -> Int32", "The same number in 32 bits. Fails if it does not fit."),
     Doc("chr -> String", "The character that has this number."),
     Doc("gcd(other: Int) -> Int", "The greatest common divisor."),
     Doc("lcm(other: Int) -> Int", "The least common multiple."),
@@ -189,7 +189,10 @@ static INT: &[Doc] = &[
 ];
 static FLOAT: &[Doc] = &[
     Doc("to_i -> Int", "The number without what follows its point."),
-    Doc("round -> Int", "The nearest integer. `x.round(2)` is a `Float` with 2 digits after its point."),
+    Doc(
+        "round -> Int",
+        "The nearest integer, away from 0 when two are as near. `x.round(2)` is a `Float` with 2 digits after its point.",
+    ),
     Doc("floor -> Int", "The integer below."),
     Doc("ceil -> Int", "The integer above."),
     Doc("nan? -> Bool", "Is it not a number, as `0.0 / 0.0`?"),
