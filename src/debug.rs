@@ -206,6 +206,15 @@ impl Debug {
             Ty::Int16 => self.shared_node(id, &basic(16, "signed")),
             Ty::Int32 => self.shared_node(id, &basic(32, "signed")),
             Ty::Float16 => self.shared_node(id, &basic(16, "float")),
+            Ty::Float32x8 | Ty::Floatx4 => {
+                let (lane, count) = t.lanes().unwrap_or((Ty::Float, 0));
+                let (lane, range) = (self.ty(m, &lane), self.new_id());
+                self.shared_node(range, &format!("!DISubrange(count: {count})"));
+                let node = format!(
+                    "!DICompositeType(tag: DW_TAG_array_type, baseType: !{lane}, size: 256, flags: DIFlagVector, elements: !{{!{range}}})"
+                );
+                self.shared_node(id, &node)
+            }
             Ty::Str => {
                 let char = self.new_id();
                 self.shared_node(char, "!DIBasicType(name: \"char\", size: 8, encoding: DW_ATE_signed_char)");
@@ -295,6 +304,8 @@ fn layout(m: &Module, fields: &[(String, Ty)]) -> (Vec<(usize, usize)>, usize, u
             Ty::Int16 | Ty::Float16 => (2, 2),
             Ty::Bool | Ty::Byte | Ty::Int8 => (1, 1),
             Ty::Str => (16, 8),
+            Ty::Float32x8 => (32, 4),
+            Ty::Floatx4 => (32, 8),
             Ty::Struct(s) => {
                 let (_, size, a) = layout(m, &m.structs[*s].fields);
                 (size, a)

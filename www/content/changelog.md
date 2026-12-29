@@ -11,6 +11,7 @@ Not released yet.
 - A `parallel for` can add up: `total += x`, `total *= x`, `best = [best, x].min`. The answer does not depend on the number of cores. [Totals](/docs/language#totals) has the rules.
 - `Math.sin`, `Math.exp`, `Math.atan2`, `Math.pi`, `Math.random` and the others, `x.pow(y)`, and `even?`, `zero?`, `between?`, `nan?`, `gcd`… [Mathematics](/docs/language#mathematics) lists them.
 - `Int8`, `Int16`, `Int32` and `Float16` store numbers in less room. `sum` and `dot` read them directly. [Compact numbers](/docs/language#compact-numbers) has the rules.
+- Vectors: `Float32x8` and `Floatx4` hold several floats, for one instruction to compute with. `xs.load(i)` and `xs.store(i, v)` go from an array to a vector and back. [Vectors](/docs/language#vectors) shows them.
 - A turn of a `parallel for` can write a row of a matrix, `c[i * n + j]`. [Rows](/docs/language#rows) has the rule.
 - `let x: Float32 = 1.0 / 3.0` needs no `.to_f32`: the compiler computes it.
 

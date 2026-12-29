@@ -99,6 +99,12 @@ declare double @llvm.fabs.f64(double)
 declare float @llvm.fabs.f32(float)
 declare double @llvm.sqrt.f64(double)
 declare float @llvm.sqrt.f32(float)
+declare <8 x float> @llvm.sqrt.v8f32(<8 x float>)
+declare <4 x double> @llvm.sqrt.v4f64(<4 x double>)
+declare <8 x float> @llvm.fabs.v8f32(<8 x float>)
+declare <4 x double> @llvm.fabs.v4f64(<4 x double>)
+declare i64 @llvm.usub.sat.i64(i64, i64)
+declare void @zs_fail_lanes(i64, i64, i64, i32, i32) cold noreturn
 declare double @llvm.sin.f64(double)
 declare double @llvm.cos.f64(double)
 declare double @llvm.exp.f64(double)
@@ -535,6 +541,8 @@ impl<'a> Gen<'a> {
             // The bits: the few processors that compute with them are not asked to.
             Ty::Int16 | Ty::Float16 => "i16".into(),
             Ty::Int32 => "i32".into(),
+            Ty::Float32x8 => "<8 x float>".into(),
+            Ty::Floatx4 => "<4 x double>".into(),
             Ty::Str => "%str".into(),
             Ty::Array(_) | Ty::Hash(..) => "ptr".into(),
             Ty::Fn(..) => "%fn".into(),
@@ -543,9 +551,36 @@ impl<'a> Gen<'a> {
             Ty::Void | Ty::Error => "void".into(),
         }
     }
-    /// The type of a value in memory, where a Bool takes a byte.
+    /// The type of a value in memory, where a Bool takes a byte, and a vector
+    /// needs no more room between two of them than its floats do.
     fn mem(&self, t: &Ty) -> String {
-        if *t == Ty::Bool { "i8".into() } else { self.reg(t) }
+        match t {
+            Ty::Bool => "i8".into(),
+            Ty::Float32x8 => "[8 x float]".into(),
+            Ty::Floatx4 => "[4 x double]".into(),
+            _ => self.reg(t),
+        }
+    }
+    /// A value from what a struct holds.
+    fn loaded(&mut self, t: &Ty, v: String) -> String {
+        if let Some((lane, count)) = t.lanes() {
+            let (lane, list) = (self.reg(&lane), self.mem(t));
+            return (0..count).fold("undef".to_string(), |all, i| {
+                let x = self.tmp(&format!("extractvalue {list} {v}, {i}"));
+                self.tmp(&format!("insertelement <{count} x {lane}> {all}, {lane} {x}, i64 {i}"))
+            });
+        }
+        if *t == Ty::Bool { self.tmp(&format!("trunc i8 {v} to i1")) } else { v }
+    }
+    fn stored(&mut self, t: &Ty, v: String) -> String {
+        if let Some((lane, count)) = t.lanes() {
+            let (lane, list) = (self.reg(&lane), self.mem(t));
+            return (0..count).fold("undef".to_string(), |all, i| {
+                let x = self.tmp(&format!("extractelement <{count} x {lane}> {v}, i64 {i}"));
+                self.tmp(&format!("insertvalue {list} {all}, {lane} {x}, {i}"))
+            });
+        }
+        if *t == Ty::Bool { self.tmp(&format!("zext i1 {v} to i8")) } else { v }
     }
     fn size(&self, t: &Ty) -> String {
         format!("ptrtoint (ptr getelementptr ({}, ptr null, i64 1) to i64)", self.mem(t))
@@ -559,6 +594,8 @@ impl<'a> Gen<'a> {
             Ty::Int16 => ", !tbaa !22",
             Ty::Int32 => ", !tbaa !24",
             Ty::Float16 => ", !tbaa !26",
+            Ty::Float32x8 => ", !tbaa !16",
+            Ty::Floatx4 => ", !tbaa !14",
             _ => ", !tbaa !12",
         }
     }
@@ -645,11 +682,17 @@ impl<'a> Gen<'a> {
     }
 
     fn load(&mut self, t: &Ty, ptr: &str, tag: &str) -> String {
+        if let Some(align) = align(t) {
+            return self.tmp(&format!("load {}, ptr {ptr}{align}{tag}", self.reg(t)));
+        }
         let v = self.tmp(&format!("load {}, ptr {ptr}{tag}", self.mem(t)));
-        if *t == Ty::Bool { self.tmp(&format!("trunc i8 {v} to i1")) } else { v }
+        self.loaded(t, v)
     }
     fn store(&mut self, t: &Ty, v: &str, ptr: &str, tag: &str) {
-        let v = if *t == Ty::Bool { self.tmp(&format!("zext i1 {v} to i8")) } else { v.to_string() };
+        if let Some(align) = align(t) {
+            return self.line(&format!("store {} {v}, ptr {ptr}{align}{tag}", self.reg(t)));
+        }
+        let v = self.stored(t, v.to_string());
         self.line(&format!("store {} {v}, ptr {ptr}{tag}", self.mem(t)));
     }
     fn arena(&self) -> String {
@@ -1681,7 +1724,7 @@ impl<'a> Gen<'a> {
                 }
                 let v = self.expr(b);
                 let v = self.tmp(&format!("extractvalue {} {v}, {i}", self.reg(&b.ty)));
-                if e.ty == Ty::Bool { self.tmp(&format!("trunc i8 {v} to i1")) } else { v }
+                self.loaded(&e.ty, v)
             }
             TKind::Concat(parts) => {
                 let vals: Vec<String> = parts.iter().map(|p| self.expr(p)).collect();
@@ -1841,7 +1884,7 @@ impl<'a> Gen<'a> {
     fn insert(&mut self, mut agg: String, ty: &Ty, vals: Vec<(usize, Ty, String)>) -> String {
         let st = self.reg(ty);
         for (i, t, v) in vals {
-            let v = if t == Ty::Bool { self.tmp(&format!("zext i1 {v} to i8")) } else { v };
+            let v = self.stored(&t, v);
             agg = self.tmp(&format!("insertvalue {st} {agg}, {} {v}, {i}", self.mem(&t)));
         }
         agg
@@ -2036,7 +2079,7 @@ impl<'a> Gen<'a> {
             let c = self.tmp(&format!("call i32 @zs_str_cmp(ptr {pa}, ptr {pb})"));
             return self.tmp(&format!("icmp {} i32 {c}, 0", int_cmp(op)));
         }
-        if matches!(l.ty, Ty::Float | Ty::Float32) {
+        if matches!(l.ty, Ty::Float | Ty::Float32 | Ty::Float32x8 | Ty::Floatx4) {
             let s = match op {
                 BinOp::Add => "fadd",
                 BinOp::Sub => "fsub",
@@ -2263,8 +2306,14 @@ impl<'a> Gen<'a> {
             }
             B::Sqrt | B::Abs if args[0].ty != Ty::Int => {
                 let f = if b == B::Sqrt { "sqrt" } else { "fabs" };
-                let (t, bits) = if args[0].ty == Ty::Float { ("double", 64) } else { ("float", 32) };
-                self.tmp(&format!("call {t} @llvm.{f}.f{bits}({t} {})", v[0]))
+                let size = match args[0].ty {
+                    Ty::Float32x8 => "v8f32",
+                    Ty::Floatx4 => "v4f64",
+                    Ty::Float32 => "f32",
+                    _ => "f64",
+                };
+                let t = self.reg(&args[0].ty);
+                self.tmp(&format!("call {t} @llvm.{f}.{size}({t} {})", v[0]))
             }
             B::Sqrt => unreachable!("the checker makes it a float"),
             B::Math(f) => {
@@ -2348,6 +2397,91 @@ impl<'a> Gen<'a> {
             B::IntToFloat => self.tmp(&format!("sitofp i64 {} to {}", v[0], self.reg(&e.ty))),
             B::ToFloat => self.resize(&args[0].ty, &e.ty, &v[0]),
             B::FloatToInt => self.whole(&args[0].ty, &v[0]),
+            B::Lanes => {
+                let (t, count) = (self.reg(&e.ty), e.ty.lanes().map_or(0, |l| l.1));
+                let lane = self.reg(&args[0].ty);
+                if v.len() == count {
+                    let one = |(all, i): (String, usize), x: &String| {
+                        (self.tmp(&format!("insertelement {t} {all}, {lane} {x}, i64 {i}")), i + 1)
+                    };
+                    return v.iter().fold(("undef".to_string(), 0), one).0;
+                }
+                let first = self.tmp(&format!("insertelement {t} undef, {lane} {}, i64 0", v[0]));
+                self.tmp(&format!("shufflevector {t} {first}, {t} undef, <{count} x i32> zeroinitializer"))
+            }
+            B::Lane => {
+                let count = args[0].ty.lanes().map_or(0, |l| l.1) as i64;
+                let i = match args[1].kind {
+                    TKind::Int(i) if (0..count).contains(&i) => i.to_string(),
+                    TKind::Int(i) if (-count..0).contains(&i) => (i + count).to_string(),
+                    _ => {
+                        let ok = self.tmp(&format!("icmp ult i64 {}, {count}", v[1]));
+                        let at = self.at(args[1].span);
+                        self.guard(&ok, &format!("@zs_fail_index(i64 {}, i64 {count}, {at})", v[1]));
+                        v[1].clone()
+                    }
+                };
+                self.tmp(&format!("extractelement {} {}, i64 {i}", self.reg(&args[0].ty), v[0]))
+            }
+            B::LanesSame => {
+                let (t, count) = (self.reg(&args[0].ty), args[0].ty.lanes().map_or(0, |l| l.1));
+                let same = self.tmp(&format!("fcmp oeq {t} {}, {}", v[0], v[1]));
+                let bits = self.tmp(&format!("bitcast <{count} x i1> {same} to i{count}"));
+                self.tmp(&format!("icmp eq i{count} {bits}, -1"))
+            }
+            // What a loop with `if x < best` finds, lane by lane.
+            B::LanesLeast | B::LanesMost => {
+                let (t, count) = (self.reg(&e.ty), e.ty.lanes().map_or(0, |l| l.1));
+                let is = if b == B::LanesLeast { "olt" } else { "ogt" };
+                let better = self.tmp(&format!("fcmp {is} {t} {}, {}", v[1], v[0]));
+                self.tmp(&format!("select <{count} x i1> {better}, {t} {}, {t} {}", v[1], v[0]))
+            }
+            // In the order of the lanes, as in an array.
+            B::LanesMin | B::LanesMax => {
+                let (lane, count) = args[0].ty.lanes().unwrap_or((Ty::Float, 0));
+                let (t, lane, is) =
+                    (self.reg(&args[0].ty), self.reg(&lane), if b == B::LanesMin { "olt" } else { "ogt" });
+                let mut best = self.tmp(&format!("extractelement {t} {}, i64 0", v[0]));
+                for i in 1..count {
+                    let x = self.tmp(&format!("extractelement {t} {}, i64 {i}", v[0]));
+                    let better = self.tmp(&format!("fcmp {is} {lane} {x}, {best}"));
+                    best = self.tmp(&format!("select i1 {better}, {lane} {x}, {lane} {best}"));
+                }
+                best
+            }
+            // Half with half, until one lane is left.
+            B::LanesSum => {
+                let mut count = args[0].ty.lanes().map_or(0, |l| l.1);
+                let mut x = v[0].clone();
+                if args[0].ty == Ty::Float32x8 {
+                    x = self.tmp(&format!("fpext <{count} x float> {x} to <{count} x double>"));
+                }
+                while count > 1 {
+                    let t = format!("<{count} x double>");
+                    count /= 2;
+                    let [low, high] = [0, count].map(|from| {
+                        let list: Vec<String> = (from..from + count).map(|i| format!("i32 {i}")).collect();
+                        self.tmp(&format!("shufflevector {t} {x}, {t} undef, <{count} x i32> <{}>", list.join(", ")))
+                    });
+                    x = self.tmp(&format!("fadd <{count} x double> {low}, {high}"));
+                }
+                self.tmp(&format!("extractelement <1 x double> {x}, i64 0"))
+            }
+            B::Load | B::Store => {
+                let of = if b == B::Load { &e.ty } else { &args[2].ty };
+                let (lane, count) = of.lanes().unwrap_or((Ty::Float, 0));
+                let len = self.header(&v[0], 1);
+                let room = self.tmp(&format!("call i64 @llvm.usub.sat.i64(i64 {len}, i64 {})", count - 1));
+                let ok = self.tmp(&format!("icmp ult i64 {}, {room}", v[1]));
+                let at = self.at(args[1].span);
+                self.guard(&ok, &format!("@zs_fail_lanes(i64 {}, i64 {count}, i64 {len}, {at})", v[1]));
+                let p = self.elem_at(&v[0], &v[1], &lane);
+                if b == B::Load {
+                    return self.load(of, &p, Self::tag(of));
+                }
+                self.store(of, &v[2], &p, Self::tag(of));
+                String::new()
+            }
             B::Min | B::Max => {
                 let how = if b == B::Min { "min" } else { "max" };
                 let name = match e.ty {
@@ -2593,6 +2727,15 @@ fn has_loop(b: &[TStmt]) -> bool {
 }
 
 /// Is this value known before the program runs?
+/// An array gives a vector no more than the place of a float.
+fn align(t: &Ty) -> Option<&'static str> {
+    match t {
+        Ty::Float32x8 => Some(", align 4"),
+        Ty::Floatx4 => Some(", align 8"),
+        _ => None,
+    }
+}
+
 fn is_constant(e: &TExpr) -> bool {
     match &e.kind {
         TKind::Int(_) | TKind::Float(_) | TKind::Bool(_) | TKind::Str(_) => true,

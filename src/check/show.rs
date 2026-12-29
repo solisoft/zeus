@@ -52,6 +52,10 @@ impl Checker<'_> {
                 self.effects.allocates = true;
                 self.mk(TKind::Builtin(Builtin::ToStr, vec![e]), Ty::Str, self.fresh(), span)
             }
+            t if t.lanes().is_some() => {
+                let lanes = self.lanes_array(e, span);
+                self.joined(lanes, span)
+            }
             Ty::Array(t) if is_simple(t) || **t == Ty::Str => self.joined(e, span),
             Ty::Array(t) => {
                 let by = self.literal(", ", span);

@@ -258,6 +258,16 @@ impl<'a> Walk<'a> {
             }
             TKind::Builtin(b, args) => {
                 let roots: Vec<Roots> = args.iter().map(|a| self.expr(a)).collect();
+                if *b == Builtin::Store {
+                    let count = args[2].ty.lanes().map_or(0, |l| l.1);
+                    let mine = self.turn.as_ref().is_some_and(|(p, places)| {
+                        matches!(args[0].kind, TKind::Var(a) if !p.turns.own.contains(&a))
+                            && places.of_lanes(&args[1], count).is_some()
+                    });
+                    if !mine {
+                        self.write(roots[0].clone(), args[0].span, How::Store);
+                    }
+                }
                 // A new array can hold arrays that were in another one.
                 let inside = matches!(&e.ty, Ty::Array(t) if self.arrays(t));
                 if *b == Builtin::HashGet || inside {

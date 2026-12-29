@@ -125,6 +125,13 @@ _Noreturn __attribute__((cold)) void zs_fail_index(int64_t i, int64_t len, int32
   SAY(&m, "index "), say_int(&m, i), SAY(&m, " is out of bounds (length "), say_int(&m, len), SAY(&m, ")");
   zs_fail(line, col, m.text);
 }
+// `count` elements from `i` on, for a vector.
+_Noreturn __attribute__((cold)) void zs_fail_lanes(int64_t i, int64_t count, int64_t len, int32_t line, int32_t col) {
+  ZMessage m = {.len = 0};
+  say_int(&m, count), SAY(&m, " elements from index "), say_int(&m, i);
+  SAY(&m, " are out of bounds (length "), say_int(&m, len), SAY(&m, ")");
+  zs_fail(line, col, m.text);
+}
 _Noreturn __attribute__((cold)) void zs_fail_overflow(int32_t line, int32_t col) {
   zs_fail(line, col, "integer overflow: the result does not fit in an Int");
 }

@@ -16,6 +16,7 @@ mod blocks;
 mod choose;
 mod generics;
 mod keeps;
+mod lanes;
 mod library;
 mod methods;
 mod numbers;
@@ -50,8 +51,22 @@ const BUILTINS: &[&str] = &[
     "assert_hash_has_key",
     "assert_raises",
 ];
-const TYPES: &[&str] =
-    &["Int", "Float", "Bool", "String", "Float32", "Byte", "Int8", "Int16", "Int32", "Float16", "Array", "Hash"];
+const TYPES: &[&str] = &[
+    "Int",
+    "Float",
+    "Bool",
+    "String",
+    "Float32",
+    "Byte",
+    "Int8",
+    "Int16",
+    "Int32",
+    "Float16",
+    "Float32x8",
+    "Floatx4",
+    "Array",
+    "Hash",
+];
 
 pub fn check(src: &Sources, prog: &Program) -> Result<Module, Vec<Diag>> {
     let mut c = Checker {
@@ -469,6 +484,8 @@ impl Checker<'_> {
                 "Int16" => Ty::Int16,
                 "Int32" => Ty::Int32,
                 "Float16" => Ty::Float16,
+                "Float32x8" => Ty::Float32x8,
+                "Floatx4" => Ty::Floatx4,
                 "String" => Ty::Str,
                 "Hash" => {
                     let msg = "a hash says the types of its keys and of its values";
@@ -486,7 +503,7 @@ impl Checker<'_> {
                         self.no_types(i, *span);
                         return Ty::Error;
                     }
-                    self.no_type(n, &TYPES[..10], *span);
+                    self.no_type(n, &TYPES[..12], *span);
                     Ty::Error
                 }
             },
@@ -1008,7 +1025,11 @@ impl Checker<'_> {
                     Ty::Error => Place::Bad,
                     t => {
                         let msg = format!("{} cannot be changed by index", self.name(&t));
-                        self.err(Diag::new("E0202", a.span, msg));
+                        let mut d = Diag::new("E0202", a.span, msg);
+                        if t.lanes().is_some() {
+                            d = d.help("make another one with `new`, or change the array that it comes from");
+                        }
+                        self.err(d);
                         Place::Bad
                     }
                 }
@@ -1262,6 +1283,10 @@ impl Checker<'_> {
             let help = format!("`{how}(…)` reads a number and fails if there is none, and `.{zero}` then gives 0");
             d = d.help(help).fix(span, format!("{how}({})", self.text(span)), false);
         }
+        if let (true, Some(_)) = (e.ty.is_number(), want.lanes()) {
+            let new = format!("{}.new({})", self.name(want).trim_matches('`'), self.text(span));
+            d = d.help(format!("`{new}` puts the number in every lane")).fix(span, new, false);
+        }
         if let Some((method, help)) = how {
             let text = self.text(span);
             let simple =
@@ -1427,7 +1452,7 @@ impl Checker<'_> {
                 match (&x.kind, &x.ty) {
                     (TKind::Int(v), _) => self.plain(TKind::Int(v.wrapping_neg()), Ty::Int, span),
                     (TKind::Float(v), _) => self.plain(TKind::Float(-v), Ty::Float, span),
-                    (_, Ty::Int | Ty::Float | Ty::Float32) => {
+                    (_, Ty::Int | Ty::Float | Ty::Float32 | Ty::Float32x8 | Ty::Floatx4) => {
                         let ty = x.ty.clone();
                         self.plain(TKind::Neg(Box::new(x)), ty, span)
                     }
@@ -1449,6 +1474,7 @@ impl Checker<'_> {
                         self.mk(TKind::Index(Box::new(arr), Box::new(idx)), *t, reg, span)
                     }
                     Ty::Error => arr,
+                    t if t.lanes().is_some() => self.lane(arr, idx, span),
                     t => {
                         let mut d = Diag::new("E0202", span, format!("{} has no `[]`", self.name(&t)));
                         if t == Ty::Str {
@@ -1592,6 +1618,9 @@ impl Checker<'_> {
         if l.ty == Ty::Error || r.ty == Ty::Error {
             return self.bad(span);
         }
+        if l.ty.lanes().is_some() || r.ty.lanes().is_some() {
+            return self.lanes_bin(op, l, r, span);
+        }
         if op == BinOp::Add && l.ty == Ty::Str && r.ty == Ty::Str {
             self.effects.allocates = true;
             return self.mk(TKind::Concat(vec![l, r]), Ty::Str, self.fresh(), span);
@@ -1711,7 +1740,9 @@ impl Checker<'_> {
                 // Numbers and texts are printed as they are.
                 for a in &mut out {
                     *a = match a.ty {
-                        Ty::Array(_) | Ty::Hash(..) | Ty::Struct(_) => self.text_of(a.clone()),
+                        Ty::Array(_) | Ty::Hash(..) | Ty::Struct(_) | Ty::Float32x8 | Ty::Floatx4 => {
+                            self.text_of(a.clone())
+                        }
                         _ => self.wide(a.clone()),
                     };
                 }
@@ -1918,6 +1949,17 @@ impl Checker<'_> {
             (Ty::Array(t), "dot") if t.is_number() => {
                 (B::Dot, vec![r.ty.clone()], if t.is_whole() { Ty::Int } else { Ty::Float })
             }
+            (Ty::Array(t), "load") if let Some(v) = t.vector() => (B::Load, vec![Ty::Int], v),
+            (Ty::Array(t), "store") if let Some(v) = t.vector() => (B::Store, vec![Ty::Int, v], Ty::Void),
+            (t, "sum") if t.lanes().is_some() => (B::LanesSum, vec![], Ty::Float),
+            (t, "min") if let Some((lane, _)) = t.lanes() => (B::LanesMin, vec![], lane),
+            (t, "max") if let Some((lane, _)) = t.lanes() => (B::LanesMax, vec![], lane),
+            (t, "abs") if t.lanes().is_some() => (B::Abs, vec![], t.clone()),
+            (t, "sqrt") if t.lanes().is_some() => (B::Sqrt, vec![], t.clone()),
+            (t, "to_a") if t.lanes().is_some() => {
+                self.count("`to_a`", 0, a.len(), span);
+                return self.lanes_array(r, span);
+            }
             (t, "to_s") if !matches!(t, Ty::Opt(_)) => {
                 self.count("`to_s`", 0, a.len(), span);
                 let mut s = self.text_of(r);
@@ -2029,11 +2071,15 @@ impl Checker<'_> {
         if known.is_none() && ty == "Math" {
             return self.maths((method, method_span), args, span);
         }
+        if let (None, "Float32x8" | "Floatx4") = (known, ty) {
+            let t = if ty == "Floatx4" { Ty::Floatx4 } else { Ty::Float32x8 };
+            return self.new_lanes(t, (method, method_span), args, span);
+        }
         if known.is_none() && matches!(ty, "File" | "System") {
             return self.system(ty, (method, method_span), args, span);
         }
         if known.is_none() && ty != "Array" {
-            self.no_type(ty, &["Array", "File", "Math", "System"], ty_span);
+            self.no_type(ty, &["Array", "File", "Float32x8", "Floatx4", "Math", "System"], ty_span);
             return self.bad(span);
         }
         if let Some(s) = known {

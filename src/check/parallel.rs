@@ -70,11 +70,15 @@ impl Checker<'_> {
             _ => None,
         };
         let places = Places::new(turn, own, body);
-        // Whether a turn has one element of an array or a row, and where it says so.
-        let mut has: HashMap<usize, (Place, Span)> = HashMap::new();
-        let mut mine = |arr: &TExpr, idx: &'b TExpr| {
-            let (v, place) = (outside(arr)?, places.of(idx)?);
-            has.entry(v).or_insert((place, idx.span)).0.is(place).then_some(v)
+        // Whether a turn has one element of an array or a row.
+        let mut has: HashMap<usize, Place> = HashMap::new();
+        let place = |idx: &'b TExpr, lanes: Option<&Ty>| match lanes.and_then(Ty::lanes) {
+            Some((_, count)) => places.of_lanes(idx, count),
+            None => places.of(idx),
+        };
+        let mut mine = |arr: &TExpr, idx: &'b TExpr, lanes: Option<&Ty>| {
+            let (v, place) = (outside(arr)?, place(idx, lanes)?);
+            has.entry(v).or_insert(place).is(place).then_some(v)
         };
         // An expression of the turn's own element, or of the length, is no risk.
         let mut safe: HashSet<*const TExpr> = HashSet::new();
@@ -94,7 +98,7 @@ impl Checker<'_> {
                 errors.push(Diag::new("E0214", at, msg).help(help));
             }
             Node::Store(arr, idx) if matches!(arr.ty, Ty::Array(_)) => {
-                if mine(arr, idx).is_some() {
+                if mine(arr, idx, None).is_some() {
                     safe.insert(arr);
                 }
                 if let (Some(v), Some(_)) = (outside(arr), places.of(idx)) {
@@ -102,8 +106,20 @@ impl Checker<'_> {
                 }
             }
             Node::Expr(e) => match &e.kind {
-                TKind::Index(a, i) if matches!(a.ty, Ty::Array(_)) && mine(a, i).is_some() => {
+                TKind::Index(a, i) if matches!(a.ty, Ty::Array(_)) && mine(a, i, None).is_some() => {
                     safe.insert(&**a);
+                }
+                TKind::Builtin(Builtin::Load, args) if mine(&args[0], &args[1], Some(&e.ty)).is_some() => {
+                    safe.insert(&args[0]);
+                }
+                TKind::Builtin(Builtin::Store, args) => {
+                    let of = Some(&args[2].ty);
+                    if mine(&args[0], &args[1], of).is_some() {
+                        safe.insert(&args[0]);
+                    }
+                    if let (Some(v), Some(_)) = (outside(&args[0]), place(&args[1], of)) {
+                        written.entry(v).or_insert(args[0].span);
+                    }
                 }
                 TKind::Builtin(Builtin::ArrayLen | Builtin::HashLen, args) => {
                     safe.insert(&args[0]);
@@ -125,9 +141,10 @@ impl Checker<'_> {
         });
         for (v, at) in written.keys().filter_map(|v| Some((v, read.get(v)?))) {
             let name = &self.vars[*v].name;
+            let i = &self.vars[turn].name;
             let idx = match has[v] {
-                (Place::Item, _) => self.vars[turn].name.as_str(),
-                (_, at) => self.src.slice(at),
+                Place::Item => i.clone(),
+                Place::Row(n) => format!("{i} * {} + j", self.src.slice(n.span)),
             };
             let msg = format!("the turns write `{name}` at the same time, so a turn can only use `{name}[{idx}]`");
             errors.push(Diag::new("E0214", *at, msg).help("read one array and write another"));
@@ -150,7 +167,7 @@ impl Checker<'_> {
             }
             for (&r, &at) in used.iter().filter(|(r, _)| **r != w) {
                 let same = self.vars[r].ty == self.vars[w].ty;
-                let alike = has.get(&r).is_none_or(|(place, _)| place.is(has[&w].0));
+                let alike = has.get(&r).is_none_or(|place| place.is(has[&w]));
                 if same && !read.contains_key(&r) && alike
                     || !self.may_hold(&self.vars[r].ty, &self.vars[w].ty, &mut Vec::new())
                 {

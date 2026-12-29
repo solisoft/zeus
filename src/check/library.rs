@@ -124,6 +124,9 @@ pub fn known(t: &Ty) -> Vec<&'static str> {
             if t.is_number() {
                 all.extend(["sum", "dot"]);
             }
+            if t.vector().is_some() {
+                all.extend(["load", "store"]);
+            }
             all.extend(["sort", "sort_by", "each", "each_with_index", "map", "filter", "reduce", "find"]);
             all.extend(["any?", "all?"]);
             all.extend(ARRAY.iter().filter(|n| !n.starts_with("contain") && **n != "include?"));
@@ -150,6 +153,7 @@ pub fn known(t: &Ty) -> Vec<&'static str> {
             all.extend(numbers::OF_INT);
             return all;
         }
+        t if t.lanes().is_some() => super::lanes::METHODS,
         _ => &["to_s"],
     };
     own.to_vec()
@@ -396,7 +400,11 @@ impl Checker<'_> {
 
     /// `[a, b].min`: no array is made, and there is always an answer.
     pub fn extreme_of(&mut self, items: &[Expr], (name, at): (&str, Span), args: &[Arg], span: Span) -> TExpr {
-        let values = items.iter().map(|e| self.value(e, None)).collect();
+        let values: Vec<TExpr> = items.iter().map(|e| self.value(e, None)).collect();
+        if let Some(t) = values.iter().map(|v| &v.ty).find(|t| t.lanes().is_some()).cloned() {
+            self.count(&format!("`{name}`"), 0, args.len(), span);
+            return self.lanes_extreme(values, &t, name, span);
+        }
         let Some((t, values)) = self.alike(None, values) else { return self.bad(span) };
         if t == Ty::Error || !self.count(&format!("`{name}`"), 0, args.len(), span) || self.no_order(&t, name, at) {
             return self.bad(span);

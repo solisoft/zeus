@@ -19,6 +19,9 @@ pub enum Ty {
     Int32,
     /// Storage for half a `Float32`, which it widens to.
     Float16,
+    /// Vectors: 8 floats of 32 bits, and 4 of 64 bits.
+    Float32x8,
+    Floatx4,
     Str,
     Void,
     Array(Box<Ty>),
@@ -43,6 +46,22 @@ impl Ty {
         match self {
             Ty::Byte | Ty::Int8 | Ty::Int16 | Ty::Int32 => Some(Ty::Int),
             Ty::Float16 => Some(Ty::Float32),
+            _ => None,
+        }
+    }
+    /// What a vector is made of, and how many times.
+    pub fn lanes(&self) -> Option<(Ty, usize)> {
+        match self {
+            Ty::Float32x8 => Some((Ty::Float32, 8)),
+            Ty::Floatx4 => Some((Ty::Float, 4)),
+            _ => None,
+        }
+    }
+    /// The vector of these floats.
+    pub fn vector(&self) -> Option<Ty> {
+        match self {
+            Ty::Float32 => Some(Ty::Float32x8),
+            Ty::Float => Some(Ty::Floatx4),
             _ => None,
         }
     }
@@ -146,6 +165,20 @@ pub enum Builtin {
     /// The lowest and the highest number of an array that is not empty.
     Min,
     Max,
+    /// A vector from one number for all its lanes, or from one for each.
+    Lanes,
+    /// One of them.
+    Lane,
+    LanesSum,
+    LanesMin,
+    LanesMax,
+    LanesSame,
+    /// The lowest and the highest of two vectors, lane by lane.
+    LanesLeast,
+    LanesMost,
+    /// A vector from the elements of an array that start at an index, and back.
+    Load,
+    Store,
     /// `xs.slice(from, to)`, for a builtin that only reads it now: the elements
     /// stay where they are.
     View,
@@ -450,6 +483,8 @@ pub fn ty_name(structs: &[Struct], t: &Ty) -> String {
         Ty::Int16 => "Int16".into(),
         Ty::Int32 => "Int32".into(),
         Ty::Float16 => "Float16".into(),
+        Ty::Float32x8 => "Float32x8".into(),
+        Ty::Floatx4 => "Floatx4".into(),
         Ty::Str => "String".into(),
         Ty::Void => "nothing".into(),
         Ty::Array(t) => format!("{}[]", ty_name(structs, t)),
@@ -475,8 +510,8 @@ pub enum Node<'a> {
     Sets(usize, Span),
     /// The new value of a whole variable.
     Value(usize, &'a TExpr),
-    /// A loop with this counter stops before this number, and has no negative one.
-    Counts(usize, &'a TExpr),
+    /// A loop with this counter goes from a number to the one before another.
+    Counts(usize, &'a TExpr, &'a TExpr),
     /// An element that a statement writes: the array and the index.
     Store(&'a TExpr, &'a TExpr),
     Parallel(&'a Parallel),
@@ -517,8 +552,8 @@ pub fn walk<'a>(b: &'a [TStmt], see: &mut dyn FnMut(Node<'a>)) {
             }
             TStmt::ForRange { var, from, to, inclusive, body } => {
                 see(Node::Sets(*var, from.span));
-                if !inclusive && matches!(from.kind, TKind::Int(n) if n >= 0) {
-                    see(Node::Counts(*var, to));
+                if !inclusive {
+                    see(Node::Counts(*var, from, to));
                 }
                 walk_expr(from, see);
                 walk_expr(to, see);
