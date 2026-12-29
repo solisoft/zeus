@@ -2,7 +2,7 @@
 //! which finds the errors that every call would have. Each call then decides the
 //! types, and a version of the function is compiled for them.
 
-use super::{Checker, Sig, same};
+use super::{Checker, Sig};
 use crate::ast::*;
 use crate::diag::{Diag, Span};
 use crate::ir::*;
@@ -22,17 +22,12 @@ pub struct Version {
 const MOST: usize = 1000;
 
 /// What a call knows of the types so far.
-type Types = Vec<(String, Option<Ty>)>;
+pub type Types = Vec<(String, Option<Ty>)>;
 
 impl<'a> Checker<'a> {
     pub fn generic_names(&mut self, f: &FnDecl) {
-        for (i, (name, span)) in f.generics.iter().enumerate() {
-            let taken = super::TYPES.contains(&name.as_str()) || self.structs.iter().any(|s| s.name == *name);
-            if taken || f.generics[..i].iter().any(|(n, _)| n == name) {
-                self.err(Diag::new("E0207", *span, format!("the type `{name}` already exists")));
-            } else if !name.starts_with(|c: char| c.is_ascii_uppercase()) {
-                self.err(Diag::new("E0207", *span, "the name of a type starts with a capital letter"));
-            } else if !f.params.iter().any(|p| mentions(&p.ty, name)) {
+        for (name, span) in self.type_names(&f.generics, f.outer) {
+            if !f.params.iter().any(|p| mentions(&p.ty, name)) {
                 let msg = format!("no parameter has the type `{name}`, so a call cannot tell what it is");
                 self.err(Diag::new("E0213", *span, msg));
             }
@@ -79,6 +74,12 @@ impl<'a> Checker<'a> {
     pub fn call_function(&mut self, f: usize, name: &str, args: &[&Expr], me: Option<TExpr>, span: Span) -> TExpr {
         let decl = self.fns.get(f).filter(|f| !f.generics.is_empty());
         let mut types: Types = decl.map_or(Vec::new(), |f| f.generics.iter().map(|(n, _)| (n.clone(), None)).collect());
+        // `Stack<Int>` tells what `T` is in its methods.
+        if let Some(Ty::Struct(s)) = me.as_ref().map(|me| &me.ty)
+            && let Some((_, of)) = &self.structs[*s].of
+        {
+            types.iter_mut().zip(of).for_each(|((_, t), of)| *t = Some(of.clone()));
+        }
         let (params, mut ret) = (self.sigs[f].params.clone(), self.sigs[f].packed.clone());
         if decl.is_none() {
             self.calls.push(f);
@@ -137,13 +138,13 @@ impl<'a> Checker<'a> {
     }
 
     /// An argument whose type `t` may depend on the call.
-    fn argument(&mut self, a: &Expr, t: &TypeExpr, types: &mut Types) -> TExpr {
+    pub fn argument(&mut self, a: &Expr, t: &TypeExpr, types: &mut Types) -> TExpr {
         let before = self.diags.len();
         let value = match self.decided(t, types) {
             Some(want) => self.typed(a, &want),
             None => {
                 let value = self.value(a, None);
-                learn(t, &value.ty, types);
+                self.learn(t, &value.ty, types);
                 match self.decided(t, types) {
                     Some(want) => self.coerce(value, &want),
                     None if value.ty == Ty::Error => value,
@@ -178,7 +179,7 @@ impl<'a> Checker<'a> {
             && let Some(v) = self.lookup(n)
             && let Ty::Fn(own, _) = self.vars[v].ty.clone()
         {
-            takes.iter().zip(&own).for_each(|(t, own)| learn(t, own, types));
+            takes.iter().zip(&own).for_each(|(t, own)| self.learn(t, own, types));
         }
         let mut known = Vec::new();
         for t in takes {
@@ -195,8 +196,8 @@ impl<'a> Checker<'a> {
         };
         let (block, gave) = self.closure(name, a, &known, want.as_ref(), reg);
         if let (None, Ty::Fn(_, own)) = (want, &block.ty) {
-            learn(gives, own, types);
-            if self.decided(gives, types).is_none_or(|t| !same(&t, own)) {
+            self.learn(gives, own, types);
+            if self.decided(gives, types).is_none_or(|t| !self.same(&t, own)) {
                 let msg = format!("this block gives {}, and `{}` is needed", self.name(own), self.text(gives.span()));
                 self.err(Diag::new("E0202", a.span, msg));
             }
@@ -204,12 +205,38 @@ impl<'a> Checker<'a> {
         (block, gave)
     }
 
+    /// Finds in the type of a value the types that `t` leaves open.
+    fn learn(&self, t: &TypeExpr, ty: &Ty, types: &mut Types) {
+        match (t, ty) {
+            (TypeExpr::Name(n, _), ty) => {
+                if let Some((_, known)) = types.iter_mut().find(|(m, known)| m == n && known.is_none()) {
+                    *known = Some(ty.clone());
+                }
+            }
+            (TypeExpr::Array(t, _), Ty::Array(ty)) | (TypeExpr::Opt(t, _), Ty::Opt(ty)) => self.learn(t, ty, types),
+            (TypeExpr::Opt(t, _), ty) => self.learn(t, ty, types),
+            (TypeExpr::Hash(k, v, _), Ty::Hash(key, value)) => {
+                self.learn(k, key, types);
+                self.learn(v, value, types);
+            }
+            (TypeExpr::Of(name, _, inside, _), Ty::Struct(s)) => {
+                if let Some((origin, of)) = &self.structs[*s].of
+                    && self.structs[*origin].name == *name
+                {
+                    inside.iter().zip(of).for_each(|(t, ty)| self.learn(t, ty, types));
+                }
+            }
+            _ => {}
+        }
+    }
+
     // ---- versions -----------------------------------------------------------
 
     /// The function `f` for these types. `None` when one of them is not known,
     /// because of an error or because the caller is generic itself.
     fn version(&mut self, f: usize, decl: &FnDecl, types: &Types, call: Span) -> Option<usize> {
-        let types: Vec<Ty> = types.iter().map(|(_, t)| t.clone().filter(|t| !unknown(t))).collect::<Option<_>>()?;
+        let types: Vec<Ty> =
+            types.iter().map(|(_, t)| t.clone().filter(|t| !self.unknown_type(t))).collect::<Option<_>>()?;
         let first = self.sigs.len() - self.versions.len();
         if let Some(i) = self.versions.iter().position(|v| v.of == f && v.types == types) {
             return Some(first + i);
@@ -217,10 +244,19 @@ impl<'a> Checker<'a> {
         let names: Vec<String> = types.iter().map(|t| self.name(t)).collect();
         let known = decl.generics.iter().map(|(n, _)| n.clone()).zip(types.iter().cloned().map(Some)).collect();
         let (params, ret) = self.written(&known, |c| c.shape(decl));
-        let of = &self.sigs[f];
-        let (owner, changes) = (of.owner.clone(), of.changes.clone());
+        let owner = match self.sigs[f].owner {
+            Some(Ty::Struct(s)) => Some(Ty::Struct(self.instance(s, types[..decl.outer].to_vec(), call))),
+            _ => None,
+        };
+        let changes = self.changes_of(f, owner.as_ref());
         // No call can write this name.
-        let name = format!("{}<{}>", of.name, names.join(", "));
+        let mut name = self.sigs[f].name.clone();
+        if let (Some(owner), true) = (&owner, decl.outer > 0) {
+            name = format!("{}.{}", self.name(owner), decl.name);
+        }
+        if names.len() > decl.outer {
+            name = format!("{name}<{}>", names[decl.outer..].join(", "));
+        }
         let packed = self.packed(owner.as_ref(), &changes, &name, &ret, decl.name_span);
         let sig = Sig {
             name,
@@ -290,45 +326,19 @@ impl<'a> Checker<'a> {
     }
 }
 
-fn mentions(t: &TypeExpr, name: &str) -> bool {
+pub fn mentions(t: &TypeExpr, name: &str) -> bool {
     match t {
         TypeExpr::Name(n, _) => n == name,
         TypeExpr::Array(t, _) | TypeExpr::Opt(t, _) => mentions(t, name),
         TypeExpr::Hash(k, v, _) => mentions(k, name) || mentions(v, name),
+        TypeExpr::Of(_, _, types, _) => types.iter().any(|t| mentions(t, name)),
         TypeExpr::Fn(params, ret, _) => params.iter().any(|t| mentions(t, name)) || mentions(ret, name),
-    }
-}
-
-/// Finds in the type of a value the types that `t` leaves open.
-fn learn(t: &TypeExpr, ty: &Ty, types: &mut Types) {
-    match (t, ty) {
-        (TypeExpr::Name(n, _), ty) => {
-            if let Some((_, known)) = types.iter_mut().find(|(m, known)| m == n && known.is_none()) {
-                *known = Some(ty.clone());
-            }
-        }
-        (TypeExpr::Array(t, _), Ty::Array(ty)) | (TypeExpr::Opt(t, _), Ty::Opt(ty)) => learn(t, ty, types),
-        (TypeExpr::Opt(t, _), ty) => learn(t, ty, types),
-        (TypeExpr::Hash(k, v, _), Ty::Hash(key, value)) => {
-            learn(k, key, types);
-            learn(v, value, types);
-        }
-        _ => {}
-    }
-}
-
-pub fn unknown(t: &Ty) -> bool {
-    match t {
-        Ty::Error => true,
-        Ty::Array(t) | Ty::Opt(t) => unknown(t),
-        Ty::Hash(k, v) => unknown(k) || unknown(v),
-        _ => false,
     }
 }
 
 /// How much doubt does it leave about its type? `1` can be a Float, and `[]` or
 /// `nil` anything.
-fn doubt(e: &Expr) -> usize {
+pub fn doubt(e: &Expr) -> usize {
     match &e.kind {
         ExprKind::Nil => 2,
         ExprKind::Int(_) | ExprKind::Float(_) => 1,

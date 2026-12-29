@@ -298,9 +298,9 @@ impl<'a> Gen<'a> {
     fn unit(&self, pieces: &[Piece], ids: &[usize], first: bool, whole: bool) -> String {
         let mut out = String::from(HEADER);
         natives::all().for_each(|n| out.push_str(&n.declaration()));
-        for s in &self.m.structs {
+        for (i, s) in self.m.structs.iter().enumerate().filter(|(_, s)| !s.open) {
             let fields: Vec<String> = s.fields.iter().map(|(_, t)| self.mem(t)).collect();
-            let _ = writeln!(out, "%S.{} = type {{ {} }}", s.name, fields.join(", "));
+            let _ = writeln!(out, "{} = type {{ {} }}", self.struct_name(i), fields.join(", "));
         }
         if first {
             // Where a line number of the program is: see `zs_fail`.
@@ -362,6 +362,11 @@ impl<'a> Gen<'a> {
         out
     }
 
+    fn struct_name(&self, i: usize) -> String {
+        let name = &self.m.structs[i].name;
+        let simple = name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.');
+        if simple { format!("%S.{name}") } else { format!("%\"S.{name}\"") }
+    }
     /// The type of a value in a register.
     fn reg(&self, t: &Ty) -> String {
         match t {
@@ -373,7 +378,7 @@ impl<'a> Gen<'a> {
             Ty::Str => "%str".into(),
             Ty::Array(_) | Ty::Hash(..) => "ptr".into(),
             Ty::Fn(..) => "%fn".into(),
-            Ty::Struct(i) => format!("%S.{}", self.m.structs[*i].name),
+            Ty::Struct(i) => self.struct_name(*i),
             Ty::Opt(t) => format!("{{ i8, {} }}", self.mem(t)),
             Ty::Void | Ty::Error => "void".into(),
         }
@@ -986,7 +991,7 @@ impl<'a> Gen<'a> {
                 continue;
             }
             let Ty::Struct(s) = ty else { break };
-            ptr = self.tmp(&format!("getelementptr %S.{}, ptr {ptr}, i32 0, i32 {i}", self.m.structs[s].name));
+            ptr = self.tmp(&format!("getelementptr {}, ptr {ptr}, i32 0, i32 {i}", self.struct_name(s)));
             ty = self.m.structs[s].fields[i].1.clone();
         }
         (ty, ptr)

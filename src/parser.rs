@@ -166,14 +166,11 @@ impl Parser {
             let key = Box::new(self.ty()?);
             self.op(",")?;
             let value = Box::new(self.ty()?);
-            // Two that close at once were read as a shift.
-            if self.peek() == &Tok::Op(">>") {
-                self.t[self.i].tok = Tok::Op(">");
-                self.t[self.i].span.start += 1;
-            } else {
-                self.op(">")?;
-            }
+            self.shut()?;
             TypeExpr::Hash(key, value, span.to(self.prev()))
+        } else if self.peek() == &Tok::Op("<") {
+            let types = self.types()?;
+            TypeExpr::Of(name, span, types, span.to(self.prev()))
         } else {
             TypeExpr::Name(name, span)
         };
@@ -189,6 +186,43 @@ impl Parser {
         }
     }
 
+    /// The `>` after types.
+    fn shut(&mut self) -> Res<()> {
+        // Two that close at once were read as a shift.
+        if self.peek() == &Tok::Op(">>") {
+            self.t[self.i].tok = Tok::Op(">");
+            self.t[self.i].span.start += 1;
+            return Ok(());
+        }
+        self.op(">")
+    }
+
+    /// `<Int, String>`, where types are used.
+    fn types(&mut self) -> Res<Vec<TypeExpr>> {
+        self.op("<")?;
+        let mut out = vec![self.ty()?];
+        while self.eat_op(",") {
+            out.push(self.ty()?);
+        }
+        self.shut()?;
+        Ok(out)
+    }
+
+    /// `<T, U>`, where they get their names.
+    fn generics(&mut self) -> Res<Vec<(String, Span)>> {
+        let mut out = Vec::new();
+        if self.eat_op("<") {
+            loop {
+                out.push(self.ident("the name of a type, such as `T`")?);
+                if !self.eat_op(",") {
+                    break;
+                }
+            }
+            self.op(">")?;
+        }
+        Ok(out)
+    }
+
     /// A function, or a method of the type `owner`.
     fn function(&mut self, owner: Option<(String, Span)>) -> Res<FnDecl> {
         let start = self.span();
@@ -201,16 +235,7 @@ impl Parser {
             return self.unexpected("`def`");
         }
         let (name, name_span) = if owner.is_some() { self.method_name()? } else { self.ident("a function name")? };
-        let mut generics = Vec::new();
-        if self.eat_op("<") {
-            loop {
-                generics.push(self.ident("the name of a type, such as `T`")?);
-                if !self.eat_op(",") {
-                    break;
-                }
-            }
-            self.op(">")?;
-        }
+        let generics = self.generics()?;
         let mut params = Vec::new();
         if self.eat_op("(") {
             while !self.eat_op(")") {
@@ -236,7 +261,15 @@ impl Parser {
             self.i += 1;
             span = start.to(self.prev());
         }
-        Ok(FnDecl { kind, name, name_span, owner, generics, params, ret, head, body, span })
+        Ok(FnDecl { kind, name, name_span, owner, generics, outer: 0, params, ret, head, body, span })
+    }
+
+    /// A method can use the types of its struct.
+    fn method(&mut self, owner: (String, Span), generics: &[(String, Span)]) -> Res<FnDecl> {
+        let mut f = self.function(Some(owner))?;
+        f.outer = generics.len();
+        f.generics.splice(0..0, generics.iter().cloned());
+        Ok(f)
     }
 
     /// Its methods go with the functions.
@@ -244,6 +277,7 @@ impl Parser {
         let start = self.span();
         self.i += 1;
         let (name, name_span) = self.ident("a struct name")?;
+        let generics = self.generics()?;
         self.end_of_stmt()?;
         self.newlines();
         let mut fields = Vec::new();
@@ -252,7 +286,7 @@ impl Parser {
             match self.peek() {
                 Tok::Kw("end") if !field => break,
                 Tok::Kw("def") if !field => {
-                    fns.push(self.function(Some((name.clone(), name_span)))?);
+                    fns.push(self.method((name.clone(), name_span), &generics)?);
                     self.newlines();
                     continue;
                 }
@@ -269,13 +303,14 @@ impl Parser {
             self.newlines();
         }
         self.i += 1;
-        Ok(StructDecl { name, name_span, fields, variants: None, span: start.to(self.prev()) })
+        Ok(StructDecl { name, name_span, generics, fields, variants: None, span: start.to(self.prev()) })
     }
 
     fn enumeration(&mut self, fns: &mut Vec<FnDecl>) -> Res<StructDecl> {
         let start = self.span();
         self.i += 1;
         let (name, name_span) = self.ident("the name of an enum")?;
+        let generics = self.generics()?;
         self.end_of_stmt()?;
         let mut variants = Vec::new();
         loop {
@@ -283,7 +318,7 @@ impl Parser {
             match self.peek() {
                 Tok::Kw("end") => break,
                 Tok::Kw("def") => {
-                    fns.push(self.function(Some((name.clone(), name_span)))?);
+                    fns.push(self.method((name.clone(), name_span), &generics)?);
                     continue;
                 }
                 Tok::Kw("export") => {
@@ -315,7 +350,7 @@ impl Parser {
         }
         self.i += 1;
         let span = start.to(self.prev());
-        Ok(StructDecl { name, name_span, fields: Vec::new(), variants: Some(variants), span })
+        Ok(StructDecl { name, name_span, generics, fields: Vec::new(), variants: Some(variants), span })
     }
 
     /// Statements up to one of `stops`, which is left for the caller.
@@ -943,6 +978,12 @@ impl Parser {
             }
             Tok::Ident(name) => {
                 self.i += 1;
+                if name.starts_with(|c: char| c.is_ascii_uppercase())
+                    && angles(&self.t[self.i..], |t| *t == Tok::Op("."))
+                {
+                    let types = self.types()?;
+                    return Ok(Expr { kind: ExprKind::Type(name, types), span: start.to(self.prev()) });
+                }
                 if !self.eat_op("(") {
                     return Ok(Expr { kind: ExprKind::Name(name), span: start });
                 }
@@ -1059,4 +1100,23 @@ fn each(e: Expr) -> StmtKind {
         ExprKind::Choice(s) if matches!(s.kind, StmtKind::Try { .. }) => s.kind,
         kind => StmtKind::Expr(Expr { kind, span: e.span }),
     }
+}
+
+/// Do these tokens start with types between `<` and `>`, and not with a
+/// comparison? What comes after them tells: see `after`.
+pub fn angles(tokens: &[Token], after: impl Fn(&Tok) -> bool) -> bool {
+    let mut open = 0;
+    for (i, t) in tokens.iter().enumerate() {
+        match &t.tok {
+            Tok::Op("<") => open += 1,
+            Tok::Op(">") => open -= 1,
+            Tok::Op(">>") => open -= 2,
+            Tok::Ident(_) | Tok::Op("," | "[" | "]" | "?") if open > 0 => {}
+            _ => return false,
+        }
+        if open <= 0 {
+            return open == 0 && tokens.get(i + 1).is_some_and(|t| after(&t.tok));
+        }
+    }
+    false
 }

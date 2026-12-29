@@ -17,6 +17,7 @@ mod keeps;
 mod library;
 mod methods;
 mod parallel;
+mod structs;
 
 const BUILTINS: &[&str] = &[
     "fn", "print", "len", "swap", "clock", "assert", "panic", "int", "float", "exit", "input", "getenv", "hasenv",
@@ -29,6 +30,13 @@ pub fn check(src: &Sources, prog: &Program) -> Result<Module, Vec<Diag>> {
         src,
         fns: &prog.fns,
         generics: HashMap::new(),
+        decls: &prog.structs,
+        made: HashMap::new(),
+        unfilled: BTreeSet::new(),
+        asked: None,
+        wrong: HashMap::new(),
+        endless: BTreeSet::new(),
+        growing: Vec::new(),
         versions: Vec::new(),
         current: None,
         structs: Vec::new(),
@@ -59,6 +67,7 @@ pub fn check(src: &Sources, prog: &Program) -> Result<Module, Vec<Diag>> {
     c.versions(&mut fns);
     c.check_keeps();
     fns.push(main);
+    c.too_many();
     if !c.diags.is_empty() {
         c.diags.sort_by_key(|d| d.span.start);
         return Err(c.diags);
@@ -145,6 +154,19 @@ struct Checker<'a> {
     /// The version being checked.
     current: Option<usize>,
     structs: Vec<Struct>,
+    decls: &'a [StructDecl],
+    /// The structs made for a use, such as `Stack<Int>`, by declaration and
+    /// types.
+    made: HashMap<(usize, Vec<Ty>), usize>,
+    /// Those that have no fields yet.
+    unfilled: BTreeSet<usize>,
+    /// While the declarations are read: the structs that they use, and where.
+    asked: Option<Vec<(usize, Span)>>,
+    /// Why a struct does not work with its types.
+    wrong: HashMap<usize, (String, String)>,
+    /// The declarations that have no end, and those among them that grow.
+    endless: BTreeSet<usize>,
+    growing: Vec<usize>,
     sigs: Vec<Sig>,
     /// The methods of each type, as places in `sigs`.
     methods: HashMap<Ty, HashMap<String, usize>>,
@@ -291,35 +313,13 @@ impl Checker<'_> {
                 let msg = format!("the name of {what} starts with a capital letter");
                 self.err(Diag::new("E0207", s.name_span, msg));
             }
-            let (fields, variants) = (Vec::new(), Vec::new());
-            self.structs.push(Struct { name: s.name.clone(), fields, variants, span: s.span });
+            // The types of `struct Stack<T>` are not known in its declaration.
+            let (name, generics) = (s.name.clone(), s.generics.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>());
+            let (open, types) = (!generics.is_empty(), vec![Ty::Error; generics.len()]);
+            let of = open.then_some((self.structs.len(), types));
+            self.structs.push(Struct { name, generics, of, open, span: s.span, ..Struct::default() });
         }
-        for (i, s) in prog.structs.iter().enumerate() {
-            if let Some(list) = &s.variants {
-                self.variants(i, s, list);
-                continue;
-            }
-            let mut fields: Vec<(String, Ty)> = Vec::new();
-            for f in &s.fields {
-                if fields.iter().any(|(n, _)| *n == f.name) {
-                    self.err(Diag::new("E0207", f.span, format!("the field `{}` is declared twice", f.name)));
-                }
-                fields.push((f.name.clone(), self.ty(&f.ty)));
-            }
-            self.structs[i].fields = fields;
-        }
-        for (i, s) in prog.structs.iter().enumerate() {
-            if self.contains(i, i, 0) {
-                let own = &mut self.structs[i];
-                own.fields.retain(|_| !own.variants.is_empty());
-                let all = own.variants.iter_mut().flat_map(|v| &mut v.fields).chain(own.fields.iter_mut().skip(1));
-                all.for_each(|(_, t)| *t = Ty::Error);
-                self.err(
-                    Diag::new("E0209", s.name_span, format!("`{}` contains itself, so it has no size", s.name))
-                        .help(format!("hold a `{0}[]`, or keep an index into one", s.name)),
-                );
-            }
-        }
+        self.fill_structs();
         for c in &prog.consts {
             let e = self.expr(&c.value, None);
             match fold(&e) {
@@ -385,14 +385,6 @@ impl Checker<'_> {
         }
     }
 
-    fn contains(&self, at: usize, target: usize, depth: usize) -> bool {
-        depth <= self.structs.len()
-            && self.structs[at].fields.iter().any(|(_, t)| match if let Ty::Opt(t) = t { t } else { t } {
-                Ty::Struct(j) => *j == target || self.contains(*j, target, depth + 1),
-                _ => false,
-            })
-    }
-
     /// The types that can cross to C.
     fn c_types(&mut self, f: &FnDecl, params: &[(String, Ty)], ret: &Ty) {
         let scalar = |t: &Ty| matches!(t, Ty::Int | Ty::Float | Ty::Float32 | Ty::Bool | Ty::Byte | Ty::Error);
@@ -428,6 +420,7 @@ impl Checker<'_> {
                 self.key_type(&key, k.span());
                 Ty::Hash(Box::new(key), Box::new(self.ty(v)))
             }
+            TypeExpr::Of(n, at, types, span) => self.applied(n, *at, types, *span),
             TypeExpr::Name(n, span) => match n.as_str() {
                 "Int" => Ty::Int,
                 "Float" => Ty::Float,
@@ -445,7 +438,11 @@ impl Checker<'_> {
                         return t.clone();
                     }
                     if let Some(i) = self.struct_named(n, *span) {
-                        return Ty::Struct(i);
+                        if self.structs[i].generics.is_empty() {
+                            return Ty::Struct(i);
+                        }
+                        self.no_types(i, *span);
+                        return Ty::Error;
                     }
                     self.no_type(n, &TYPES[..6], *span);
                     Ty::Error
@@ -458,7 +455,7 @@ impl Checker<'_> {
         if let Some(s) = self.structs.iter().find(|s| s.name == name) {
             return self.out_of_sight(name, span, s.span, false);
         }
-        let written = |s: &&Struct| !s.name.contains('.') && self.sees(span, s.span, false);
+        let written = |s: &&Struct| !s.name.contains(['.', '<']) && self.sees(span, s.span, false);
         let seen = self.structs.iter().filter(written).map(|s| s.name.clone());
         let near = nearest(name, others.iter().map(|s| s.to_string()).chain(seen));
         self.unknown("E0201", span, format!("there is no type `{name}`"), near);
@@ -1122,8 +1119,27 @@ impl Checker<'_> {
         t
     }
 
+    /// Is it the same type, as far as anyone knows?
+    fn same(&self, a: &Ty, b: &Ty) -> bool {
+        match (a, b) {
+            (Ty::Error, _) | (_, Ty::Error) => true,
+            (Ty::Array(a), Ty::Array(b)) | (Ty::Opt(a), Ty::Opt(b)) => self.same(a, b),
+            (Ty::Hash(k, v), Ty::Hash(l, w)) => self.same(k, l) && self.same(v, w),
+            (Ty::Fn(a, r), Ty::Fn(b, s)) => {
+                a.len() == b.len() && a.iter().zip(b).all(|(a, b)| self.same(a, b)) && self.same(r, s)
+            }
+            (Ty::Struct(a), Ty::Struct(b)) if self.structs[*a].open || self.structs[*b].open => {
+                match (&self.structs[*a].of, &self.structs[*b].of) {
+                    (Some((a, own)), Some((b, other))) => a == b && own.iter().zip(other).all(|(a, b)| self.same(a, b)),
+                    _ => a == b,
+                }
+            }
+            _ => a == b,
+        }
+    }
+
     fn coerce(&mut self, e: TExpr, want: &Ty) -> TExpr {
-        if same(&e.ty, want) {
+        if self.same(&e.ty, want) {
             return e;
         }
         let span = e.span;
@@ -1247,7 +1263,7 @@ impl Checker<'_> {
         if let Some(i) = st.fields.iter().position(|(n, _)| n == name) {
             return Some((i, st.fields[i].1.clone()));
         }
-        let methods = self.methods.get(ty);
+        let methods = self.methods.get(&Ty::Struct(self.origin(*s)));
         if methods.is_some_and(|m| m.contains_key(name)) {
             let msg = format!("`{name}` is a method of {}, and cannot be assigned", st.name);
             self.err(Diag::new("E0207", span, msg));
@@ -1286,6 +1302,10 @@ impl Checker<'_> {
                 self.effects.allocates = true;
                 self.mk(TKind::Concat(out), Ty::Str, self.fresh(), span)
             }
+            ExprKind::Type(..) => {
+                self.err(Diag::new("E0201", span, "a type is not a value"));
+                self.bad(span)
+            }
             ExprKind::Name(n) => {
                 if let Some(v) = self.lookup(n) {
                     let whole = self.read(v, span);
@@ -1304,7 +1324,10 @@ impl Checker<'_> {
                 self.nil_test(x, *op == BinOp::Eq, span)
             }
             ExprKind::Bin(op, l, r) => {
-                let (l, r) = (self.value(l, None), self.value(r, None));
+                let l = self.value(l, None);
+                // `tree == Tree.Leaf`: the left side tells what `T` is.
+                let like = Some(l.ty.clone()).filter(|t| matches!(t, Ty::Struct(_)));
+                let r = self.value(r, like.as_ref());
                 let some = |e: &TExpr| matches!(e.ty, Ty::Opt(_));
                 if matches!(op, BinOp::Eq | BinOp::Ne) && (some(&l) || some(&r)) {
                     return self.same_or_nil(*op, l, r, span);
@@ -1603,7 +1626,10 @@ impl Checker<'_> {
             "print" => {
                 self.effects.prints = true;
                 let open = self.generics.values().any(|t| *t == Ty::Error);
-                for a in out.iter().filter(|a| open || !generics::unknown(&a.ty)) {
+                for a in &out {
+                    if !open && self.unknown_type(&a.ty) {
+                        continue;
+                    }
                     if !matches!(a.ty, Ty::Int | Ty::Float | Ty::Float32 | Ty::Bool | Ty::Byte | Ty::Str | Ty::Error) {
                         let msg = format!("{} cannot be printed", self.name(&a.ty));
                         let help = self.how_to_print(&a.ty);
@@ -1705,6 +1731,16 @@ impl Checker<'_> {
         hint: Option<&Ty>,
         span: Span,
     ) -> TExpr {
+        if let ExprKind::Type(n, types) = &recv.kind {
+            let at = Span::new(recv.span.start, recv.span.start + n.len());
+            return match self.applied(n, at, types, recv.span) {
+                Ty::Struct(s) => self.construct_in(s, (name, name_span), args, span),
+                _ => {
+                    args.iter().for_each(|a| drop(self.expr(&a.value, None)));
+                    self.bad(span)
+                }
+            };
+        }
         if let ExprKind::Name(n) = &recv.kind {
             let is_type = n.starts_with(|c: char| c.is_ascii_uppercase());
             if is_type && self.lookup(n).is_none() && self.constant(n, recv.span).is_none() {
@@ -1726,7 +1762,7 @@ impl Checker<'_> {
             for a in args {
                 self.expr(&a.value, None);
             }
-            return r;
+            return self.bad(span);
         }
         if let Ty::Struct(s) = r.ty {
             let of_enum = self.is_enum(&r.ty).is_some();
@@ -1896,47 +1932,54 @@ impl Checker<'_> {
             self.no_type(ty, &["Array", "File", "System"], ty_span);
             return self.bad(span);
         }
-        if let Some(s) = known.filter(|s| self.is_enum(&Ty::Struct(*s)).is_some()) {
-            return self.variant(s, (method, method_span), args, span);
+        if let Some(s) = known {
+            return match hint {
+                _ if self.structs[s].generics.is_empty() => self.construct_in(s, (method, method_span), args, span),
+                // `let s: Stack<Int> = Stack.new(items: [])`
+                Some(Ty::Struct(h)) if self.origin(*h) == s => self.construct_in(*h, (method, method_span), args, span),
+                _ => self.infer(s, (method, method_span), args, span),
+            };
         }
         if method != "new" {
-            let mut d = Diag::new("E0204", method_span, format!("`{ty}` only has `new`"));
-            if known.is_some_and(|s| self.method_of(&Ty::Struct(s), method).is_some()) {
-                d = d.help(format!("`{method}` is for a value: `x.{method}`"));
-            }
-            self.err(d);
+            self.err(Diag::new("E0204", method_span, "`Array` only has `new`"));
             return self.bad(span);
         }
-        if ty == "Array" {
-            if !self.count("`Array.new`", 2, args.len(), span) {
-                return self.bad(span);
-            }
-            self.effects.allocates = true;
-            let n = self.typed(&args[0].value, &Ty::Int);
-            // `let b: Byte[] = Array.new(n, 0)`: the declared type says what 0 is.
-            let of = match hint {
-                Some(Ty::Array(t)) if matches!(**t, Ty::Byte | Ty::Float | Ty::Float32 | Ty::Opt(_)) => Some(&**t),
-                _ => None,
-            };
-            let v = self.value(&args[1].value, of);
-            let v = if let Some(t) = of { self.coerce(v, t) } else { v };
-            if v.ty == Ty::Error {
-                return v;
-            }
-            if matches!(v.ty, Ty::Array(_)) {
-                self.err(
-                    Diag::new("E0202", v.span, "every element would be this same array")
-                        .help("start with `let rows: Int[][] = []` and push a new array for each row"),
-                );
-                return self.bad(span);
-            }
-            let (t, reg) = (Ty::Array(Box::new(v.ty.clone())), self.fresh().join(v.reg));
-            return self.mk(TKind::ArrayFill(Box::new(n), Box::new(v)), t, reg, span);
+        if !self.count("`Array.new`", 2, args.len(), span) {
+            return self.bad(span);
         }
-        let s = known.unwrap_or(0);
-        let fields = self.fields(s, args, false, span);
-        let reg = fields.iter().fold(Region::NONE, |r, (_, e)| r.join(e.reg));
-        self.mk(TKind::Struct(fields), Ty::Struct(s), reg, span)
+        self.effects.allocates = true;
+        let n = self.typed(&args[0].value, &Ty::Int);
+        // `let b: Byte[] = Array.new(n, 0)`: the declared type says what 0 is.
+        let of = match hint {
+            Some(Ty::Array(t)) if matches!(**t, Ty::Byte | Ty::Float | Ty::Float32 | Ty::Opt(_)) => Some(&**t),
+            _ => None,
+        };
+        let v = self.value(&args[1].value, of);
+        let v = if let Some(t) = of { self.coerce(v, t) } else { v };
+        if v.ty == Ty::Error {
+            return v;
+        }
+        if matches!(v.ty, Ty::Array(_)) {
+            self.err(
+                Diag::new("E0202", v.span, "every element would be this same array")
+                    .help("start with `let rows: Int[][] = []` and push a new array for each row"),
+            );
+            return self.bad(span);
+        }
+        let (t, reg) = (Ty::Array(Box::new(v.ty.clone())), self.fresh().join(v.reg));
+        self.mk(TKind::ArrayFill(Box::new(n), Box::new(v)), t, reg, span)
+    }
+
+    /// `Point.new(…)` or `Shape.Circle(…)`, for a struct whose types are known.
+    fn construct_in(&mut self, s: usize, (method, at): (&str, Span), args: &[Arg], span: Span) -> TExpr {
+        if self.is_enum(&Ty::Struct(s)).is_some() {
+            return self.variant(s, (method, at), args, span);
+        }
+        if method != "new" {
+            return self.only_new(s, method, at, span);
+        }
+        let given = self.fields(s, args, false, span);
+        self.build(s, method, given, span)
     }
 
     /// The arguments of `new` (all fields) or `with` (some, by name).
@@ -1954,55 +1997,18 @@ impl Checker<'_> {
         partial: bool,
         span: Span,
     ) -> Vec<(usize, TExpr)> {
+        let before = self.diags.len();
+        let names: Vec<&str> = all.iter().map(|(n, _)| n.as_str()).collect();
+        let slots = self.slots(&names, what, args, partial);
+        let unknown = self.diags.len() > before;
         let mut out: Vec<(usize, TExpr)> = Vec::new();
-        let mut unknown = false;
-        for (pos, a) in args.iter().enumerate() {
-            let slot = match &a.name {
-                Some((n, sp)) => {
-                    let i = all.iter().position(|(f, _)| f == n);
-                    if i.is_none() {
-                        let near = nearest(n, all.iter().map(|(f, _)| f.clone()));
-                        let of = what.trim_end_matches(".new`").trim_matches('`');
-                        self.unknown("E0204", *sp, format!("{of} has no field `{n}`"), near);
-                        unknown = true;
-                    }
-                    i
-                }
-                None if partial => {
-                    self.err(Diag::new("E0203", a.value.span, "`with` takes named fields: `p.with(x: 1.0)`"));
-                    None
-                }
-                None => Some(pos),
-            };
-            let Some(i) = slot.filter(|i| *i < all.len()) else {
-                self.expr(&a.value, None);
-                continue;
-            };
-            if out.iter().any(|(j, _)| *j == i) {
-                self.err(Diag::new("E0203", a.value.span, format!("the field `{}` is given twice", all[i].0)));
+        for (a, slot) in args.iter().zip(slots) {
+            if let Some(i) = slot {
+                out.push((i, self.typed(&a.value, &all[i].1)));
             }
-            let e = self.typed(&a.value, &all[i].1);
-            out.push((i, e));
         }
         if !partial && !unknown {
-            // A field that accepts nil can be left out.
-            if args.len() <= all.len() {
-                for (i, (_, t)) in all.iter().enumerate() {
-                    if let (Ty::Opt(t), false) = (t, out.iter().any(|(j, _)| *j == i)) {
-                        out.push((i, self.nil(t, span)));
-                    }
-                }
-            }
-            let missing: Vec<String> = (0..all.len())
-                .filter(|i| !out.iter().any(|(j, _)| j == i))
-                .map(|i| format!("`{}`", all[i].0))
-                .collect();
-            if args.len() > all.len() {
-                self.count(what, all.len(), args.len(), span);
-            } else if !missing.is_empty() {
-                let msg = format!("{what} is missing {}", missing.join(", "));
-                self.err(Diag::new("E0203", span, msg));
-            }
+            self.missing(all, what, args.len(), &mut out, span);
         }
         out
     }
@@ -2043,16 +2049,6 @@ fn returns(b: &[TStmt]) -> bool {
 }
 
 /// Are they the same type? One that is unknown is like all the others.
-fn same(a: &Ty, b: &Ty) -> bool {
-    match (a, b) {
-        (Ty::Error, _) | (_, Ty::Error) => true,
-        (Ty::Array(a), Ty::Array(b)) | (Ty::Opt(a), Ty::Opt(b)) => same(a, b),
-        (Ty::Hash(k, v), Ty::Hash(l, w)) => same(k, l) && same(v, w),
-        (Ty::Fn(a, r), Ty::Fn(b, s)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b)) && same(r, s),
-        _ => a == b,
-    }
-}
-
 /// Does every way through these statements meet one that is an `end`?
 fn always(b: &[TStmt], end: &dyn Fn(&TStmt) -> bool) -> bool {
     b.iter().any(|s| match s {

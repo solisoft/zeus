@@ -22,6 +22,9 @@ pub struct Packed {
     ty: Ty,
 }
 
+/// A method called on a field of `self`, or on `self`, and the type it has.
+type Inner = (Option<usize>, usize, Ty);
+
 impl Checker<'_> {
     pub fn owner(&self, f: &FnDecl) -> Option<Ty> {
         let (name, span) = f.owner.as_ref()?;
@@ -47,7 +50,8 @@ impl Checker<'_> {
     }
 
     pub fn method_of(&self, ty: &Ty, name: &str) -> Option<usize> {
-        self.methods.get(ty)?.get(name).copied()
+        let Ty::Struct(s) = ty else { return None };
+        self.methods.get(&Ty::Struct(self.origin(*s)))?.get(name).copied()
     }
 
     // ---- what a method changes ----------------------------------------------
@@ -70,41 +74,58 @@ impl Checker<'_> {
 
     /// Finds the fields that each method writes, itself or with other methods.
     pub fn changes(&mut self, fns: &[FnDecl]) {
-        // The methods called on a field of `self`, or on itself.
-        let mut through: Vec<(usize, Option<usize>, usize)> = Vec::new();
-        for (i, f) in fns.iter().enumerate() {
-            let Some(owner) = self.sigs[i].owner.clone() else { continue };
-            let mut own = BTreeSet::new();
-            visit(&f.body, &mut |part| match part {
-                Part::Target(t) => own.extend(self.inside_self(t, &owner).and_then(|(path, _)| path.first().copied())),
-                Part::Expr(Expr { kind: ExprKind::Method { recv, name, .. }, .. }) => {
-                    if let Some((path, ty)) = self.inside_self(recv, &owner)
-                        && let Some(g) = self.method_of(&present(ty), name)
-                    {
-                        through.push((i, path.first().copied(), g));
-                    }
-                }
-                Part::Expr(_) => {}
-            });
-            self.sigs[i].changes = own;
-        }
-        loop {
-            let mut more = false;
-            for (f, field, g) in &through {
-                let theirs = self.sigs[*g].changes.clone();
-                let mine = &mut self.sigs[*f].changes;
-                let before = mine.len();
-                match field {
-                    Some(i) if !theirs.is_empty() => drop(mine.insert(*i)),
-                    Some(_) => {}
-                    None => mine.extend(theirs),
-                }
-                more |= mine.len() > before;
-            }
-            if !more {
-                return;
+        let mut all = vec![BTreeSet::new(); fns.len()];
+        let mut through = Vec::new();
+        for (i, own) in all.iter_mut().enumerate() {
+            if let Some(owner) = &self.sigs[i].owner {
+                let (writes, calls) = self.writes(&fns[i], owner);
+                *own = writes;
+                through.extend(calls.into_iter().map(|(field, g, _)| (i, field, g)));
             }
         }
+        spread(&mut all, &through);
+        self.sigs.iter_mut().zip(all).for_each(|(s, own)| s.changes = own);
+    }
+
+    /// The fields that a method writes itself, and the methods that it calls on
+    /// one of them, or on the whole value.
+    fn writes(&self, f: &FnDecl, owner: &Ty) -> (BTreeSet<usize>, Vec<Inner>) {
+        let (mut own, mut through) = (BTreeSet::new(), Vec::new());
+        visit(&f.body, &mut |part| match part {
+            Part::Target(t) => own.extend(self.inside_self(t, owner).and_then(|(path, _)| path.first().copied())),
+            Part::Expr(Expr { kind: ExprKind::Method { recv, name, .. }, .. }) => {
+                if let Some((path, ty)) = self.inside_self(recv, owner)
+                    && let Some(g) = self.method_of(&present(ty.clone()), name)
+                {
+                    through.push((path.first().copied(), g, present(ty)));
+                }
+            }
+            Part::Expr(_) => {}
+        });
+        (own, through)
+    }
+
+    /// The fields that the method `f` may change in a value of this type. With
+    /// `T` = Counter, `@value.up` changes the value, and only this tells.
+    pub fn changes_of(&self, f: usize, owner: Option<&Ty>) -> BTreeSet<usize> {
+        let owner = match owner {
+            Some(Ty::Struct(s)) if self.origin(*s) != *s => Ty::Struct(*s),
+            _ => return self.sigs[f].changes.clone(),
+        };
+        let (mut nodes, mut all, mut through) = (vec![(f, owner)], Vec::new(), Vec::new());
+        while let Some((g, ty)) = nodes.get(all.len()).cloned() {
+            let (own, calls) = self.writes(&self.fns[g], &ty);
+            for (field, h, ty) in calls {
+                let to = nodes.iter().position(|n| n.0 == h && n.1 == ty).unwrap_or(nodes.len());
+                if to == nodes.len() {
+                    nodes.push((h, ty));
+                }
+                through.push((all.len(), field, to));
+            }
+            all.push(own);
+        }
+        spread(&mut all, &through);
+        all.swap_remove(0)
     }
 
     /// What the compiled function returns: the fields it changes, then its own
@@ -120,7 +141,8 @@ impl Checker<'_> {
             1 => fields.remove(0).1,
             _ => {
                 // No program can write a name with a dot.
-                self.structs.push(Struct { name: name.to_string(), fields, variants: Vec::new(), span });
+                let (name, open) = (name.to_string(), fields.iter().any(|(_, t)| self.unknown_type(t)));
+                self.structs.push(Struct { name, fields, open, span, ..Struct::default() });
                 Ty::Struct(self.structs.len() - 1)
             }
         }
@@ -187,7 +209,7 @@ impl Checker<'_> {
         }
         let args: Vec<&Expr> = args.iter().map(|a| &a.value).collect();
         let mut out = Vec::new();
-        if self.sigs[f].changes.is_empty() {
+        if self.changes_of(f, Some(&value.ty)).is_empty() {
             // The value is read after the arguments, which can change it.
             let me = if args.is_empty() || is_place(&value) { value } else { self.hold(value, &mut out) };
             let call = self.call_function(f, name, &args, Some(me), span);
@@ -271,7 +293,10 @@ impl Checker<'_> {
         let Some(owner) = self.methods.iter().find(|(_, m)| m.contains_key(name)).map(|(t, _)| t.clone()) else {
             return false;
         };
-        let mine = self.lookup("self").is_some_and(|v| self.vars[v].ty == owner);
+        let mine = match self.lookup("self").map(|v| &self.vars[v].ty) {
+            Some(Ty::Struct(s)) => Ty::Struct(self.origin(*s)) == owner,
+            _ => false,
+        };
         let d = Diag::new("E0201", at, format!("`{name}` is a method of {}", self.name(&owner)));
         self.err(if mine {
             d.help(format!("write `@{name}`")).fix(at, format!("@{name}"), false)
@@ -279,6 +304,27 @@ impl Checker<'_> {
             d.help(format!("call it on a value: `x.{name}`"))
         });
         true
+    }
+}
+
+/// A method also changes what the ones it calls change.
+fn spread(all: &mut [BTreeSet<usize>], through: &[(usize, Option<usize>, usize)]) {
+    loop {
+        let mut more = false;
+        for (f, field, g) in through {
+            let theirs = all[*g].clone();
+            let mine = &mut all[*f];
+            let before = mine.len();
+            match field {
+                Some(i) if !theirs.is_empty() => drop(mine.insert(*i)),
+                Some(_) => {}
+                None => mine.extend(theirs),
+            }
+            more |= mine.len() > before;
+        }
+        if !more {
+            return;
+        }
     }
 }
 

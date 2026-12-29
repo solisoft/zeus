@@ -3,6 +3,7 @@
 
 use crate::diag::Span;
 use crate::lexer::{self, Tok, Token};
+use crate::parser::angles;
 
 #[derive(Default)]
 struct Line {
@@ -92,7 +93,9 @@ pub fn format(src: &str, tokens: &[Token]) -> Option<String> {
 
 fn words<'a>(src: &'a str, tokens: &[Token]) -> Vec<&'a str> {
     let text = |t: &Token| if t.tok == Tok::Newline { "\n" } else { &src[t.span.start..t.span.end] };
-    tokens.iter().map(text).collect()
+    // `Hash<Int, Int[] >` in another type: the two `>` are one word once close.
+    let one = |s: &'a str| if s == ">>" { [">", ">"].to_vec() } else { [s].to_vec() };
+    tokens.iter().map(text).flat_map(one).collect()
 }
 fn comments<'a>(src: &'a str, tokens: &[Token]) -> Vec<&'a str> {
     let mut end = 0;
@@ -177,7 +180,11 @@ impl Layout<'_> {
             _ => false,
         };
         let called = matches!(self.before, Some(Tok::Ident(_)));
-        let angle = op == "<" && (self.named || self.before == Some(Tok::Ident("Hash".into())));
+        let named = matches!(&self.before, Some(Tok::Ident(n)) if n.starts_with(|c: char| c.is_ascii_uppercase()));
+        let ends = |t: &Tok| {
+            matches!(t, Tok::Newline | Tok::Eof | Tok::Op("," | ")" | "=" | "[" | "?" | "." | ">" | ">>" | "->"))
+        };
+        let angle = op == "<" && (self.named || self.angles > 0 || named && angles(tokens, ends));
         let shut = self.angles > 0 && matches!(op, ">" | ">>");
         let tight = match op {
             "}" => !in_block,

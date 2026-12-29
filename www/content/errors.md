@@ -178,7 +178,7 @@ Write `let xs: Int[] = []`, `let h: Hash<String, Int> = {}`, or `let x: Int? = n
 
 ### E0213: a type that a function cannot take
 
-A function [for any type](/docs/language#functions-for-any-type) does something that the type of this call does not allow. The help says where, and what.
+A function or a struct [for any type](/docs/language#functions-for-any-type) does something that the type of this call does not allow. The help says where, and what.
 
 ```zeus E0213
 struct Item
@@ -205,7 +205,24 @@ error[E0213]: `largest` does not work with `T` = Item
    = help: at main.zs:8, `>` does not go with Item and Item
 ```
 
-Here, give the function a block that says what to compare, or call it with an array of numbers. The same code reports a `<T>` that no parameter uses, and a function that calls itself with a new type each time.
+Here, give the function a block that says what to compare, or call it with an array of numbers. The same code reports a `<T>` that no parameter uses, a function that calls itself with a new type each time, and a value that does not tell its type:
+
+```zeus E0213
+struct Stack<T>
+  items: T[]
+end
+
+s = Stack.new([])
+```
+
+```error
+error[E0213]: nothing tells here what `T` is in `Stack`
+ --> main.zs:5:5
+  |
+5 | s = Stack.new([])
+  |     ^^^^^^^^^^^^^
+  = help: write `Stack<Int>.new(…)`, with the type it has
+```
 
 ### E0214: a turn that another one could disturb
 

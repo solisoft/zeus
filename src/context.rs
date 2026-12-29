@@ -13,12 +13,18 @@ fn collect(m: &Module, t: &Ty, out: &mut Vec<usize>) {
             collect(m, k, out);
             collect(m, v, out);
         }
-        Ty::Struct(i) if !out.contains(i) => {
-            // What a method returns with the fields it changes is not written.
-            if !m.structs[*i].name.contains('.') {
-                out.push(*i);
+        Ty::Struct(i) => {
+            // `Stack<Int>` is written as `Stack<T>`.
+            let (i, types) = m.structs[*i].of.as_ref().map_or((*i, &[][..]), |(i, types)| (*i, types));
+            types.iter().for_each(|t| collect(m, t, out));
+            if out.contains(&i) {
+                return;
             }
-            for (_, t) in &m.structs[*i].fields {
+            // What a method returns with the fields it changes is not written.
+            if !m.structs[i].name.contains('.') {
+                out.push(i);
+            }
+            for (_, t) in &m.structs[i].fields {
                 collect(m, t, out);
             }
         }
@@ -41,12 +47,15 @@ pub fn context(m: &Module, src: &Sources, name: &str, json: bool) -> Option<Stri
         v
     };
     let mut e = f.effects;
+    let mut changes = f.method.as_ref().map_or(Vec::new(), |m| m.changes.clone());
     for v in m.fns.iter().filter(|v| v.made_from == Some(i)) {
         e.prints |= v.effects.prints;
         e.allocates |= v.effects.allocates;
         e.calls_c |= v.effects.calls_c;
         e.reads_system |= v.effects.reads_system;
         e.changes_system |= v.effects.changes_system;
+        let more = v.method.iter().flat_map(|m| &m.changes).filter(|c| !changes.contains(c)).cloned();
+        changes.extend(more.collect::<Vec<_>>());
     }
     let signature = |f: &Func| {
         if f.generic { text(f.head).split_whitespace().collect::<Vec<_>>().join(" ") } else { m.signature(f) }
@@ -76,7 +85,7 @@ pub fn context(m: &Module, src: &Sources, name: &str, json: bool) -> Option<Stri
         let cut = |l: &str| l.get(..margin).filter(|m| m.trim().is_empty()).map_or(l, |_| &l[margin..]).to_string();
         text(f.span).split('\n').map(cut).collect::<Vec<_>>().join("\n")
     };
-    let changes: Vec<String> = f.method.iter().flat_map(|m| &m.changes).map(|c| format!("@{c}")).collect();
+    let changes: Vec<String> = changes.iter().map(|c| format!("@{c}")).collect();
     let calls: Vec<String> = callees.map(signature).collect();
     let callers = (0..=last).filter(|&g| m.fns[g].calls.iter().any(|&c| whole(c) == i)).map(whole).collect();
     let callers: Vec<String> = once(callers).into_iter().map(|g| m.fns[g].name.clone()).collect();

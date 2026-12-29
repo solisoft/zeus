@@ -109,14 +109,10 @@ impl Checker<'_> {
         };
         let (what, v) = (format!("`{}.{name}`", decl.name), decl.variants[k].clone());
         let given = self.given(&v.fields, &what, args, false, span);
-        let number = self.plain(TKind::Int(k as i64), Ty::Byte, span);
-        let mut fields = vec![(0, number)];
-        fields.extend(given.into_iter().map(|(i, e)| (v.slots[i], e)));
-        let reg = fields.iter().fold(Region::NONE, |r, (_, e)| r.join(e.reg));
-        self.mk(TKind::Struct(fields), Ty::Struct(s), reg, span)
+        self.build(s, name, given, span)
     }
 
-    fn no_variant(&mut self, s: usize, name: &str, at: Span) {
+    pub fn no_variant(&mut self, s: usize, name: &str, at: Span) {
         let decl = &self.structs[s];
         let msg = format!("`{}` has no variant `{name}`", decl.name);
         if self.method_of(&Ty::Struct(s), name).is_some() {
@@ -133,7 +129,8 @@ impl Checker<'_> {
     /// A field of an enum, which only a `match` can read.
     pub fn no_enum_field(&mut self, s: usize, name: &str, at: Span) {
         let decl = &self.structs[s];
-        let near = nearest(name, self.methods.get(&Ty::Struct(s)).into_iter().flat_map(|m| m.keys().cloned()));
+        let near =
+            nearest(name, self.methods.get(&Ty::Struct(self.origin(s))).into_iter().flat_map(|m| m.keys().cloned()));
         let of = decl.variants.iter().find(|v| v.fields.iter().any(|(n, _)| n == name));
         let Some(v) = of else {
             let msg = format!("{} has no method `{name}`", decl.name);
@@ -396,6 +393,11 @@ impl Checker<'_> {
                 let Some(s) = named else {
                     self.no_type(&owner.0, &[], owner.1);
                     return self.anyway(fields, found);
+                };
+                // `Result.Ok(x)` is a value of `Result<Int>` too.
+                let s = match ty {
+                    Ty::Struct(t) if self.origin(t) == s => t,
+                    _ => s,
                 };
                 if self.structs[s].variants.is_empty() || ty != Ty::Struct(s) {
                     if ty != Ty::Error {

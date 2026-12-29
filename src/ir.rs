@@ -322,9 +322,17 @@ pub struct Method {
     pub ret: Ty,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Struct {
     pub name: String,
+    /// The names of the types that it leaves open, as `T` in `struct Stack<T>`.
+    /// Each use with other types is a struct of its own.
+    pub generics: Vec<String>,
+    /// Which struct it was made from, and with which types.
+    pub of: Option<(usize, Vec<Ty>)>,
+    /// One of these types is not known: only a function that is not compiled
+    /// uses it.
+    pub open: bool,
     pub fields: Vec<(String, Ty)>,
     /// It is an enum: its first field is the number of the variant.
     pub variants: Vec<Variant>,
@@ -378,6 +386,9 @@ pub fn ty_name(structs: &[Struct], t: &Ty) -> String {
         Ty::Void => "nothing".into(),
         Ty::Array(t) => format!("{}[]", ty_name(structs, t)),
         Ty::Hash(k, v) => format!("Hash<{}, {}>", ty_name(structs, k), ty_name(structs, v)),
+        Ty::Struct(i) if !structs[*i].generics.is_empty() => {
+            format!("{}<{}>", structs[*i].name, structs[*i].generics.join(", "))
+        }
         Ty::Struct(i) => structs[*i].name.clone(),
         Ty::Opt(t) => format!("{}?", ty_name(structs, t)),
         Ty::Fn(params, ret) => {

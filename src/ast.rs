@@ -10,6 +10,8 @@ pub enum TypeExpr {
     Opt(Box<TypeExpr>, Span),
     /// `Hash<K, V>`
     Hash(Box<TypeExpr>, Box<TypeExpr>, Span),
+    /// `Stack<Int>`: its name, and the types it is given.
+    Of(String, Span, Vec<TypeExpr>, Span),
     /// `Fn(A, B) -> C`
     Fn(Vec<TypeExpr>, Box<TypeExpr>, Span),
 }
@@ -21,6 +23,7 @@ impl TypeExpr {
             | TypeExpr::Array(_, s)
             | TypeExpr::Opt(_, s)
             | TypeExpr::Hash(_, _, s)
+            | TypeExpr::Of(_, _, _, s)
             | TypeExpr::Fn(_, _, s) => *s,
         }
     }
@@ -96,6 +99,8 @@ pub enum ExprKind {
     Str(String),
     Interp(Vec<Expr>),
     Name(String),
+    /// `Stack<Int>`, before `.new`.
+    Type(String, Vec<TypeExpr>),
     Bin(BinOp, Box<Expr>, Box<Expr>),
     And(Box<Expr>, Box<Expr>),
     Or(Box<Expr>, Box<Expr>),
@@ -251,6 +256,8 @@ pub struct FnDecl {
     pub owner: Option<(String, Span)>,
     /// The names of the types that a call decides: `<T>`.
     pub generics: Vec<(String, Span)>,
+    /// How many of them, at the start, are those of its struct.
+    pub outer: usize,
     pub params: Vec<Param>,
     pub ret: Option<TypeExpr>,
     /// Its first line, from `def` to the type it returns.
@@ -263,6 +270,7 @@ pub struct FnDecl {
 pub struct StructDecl {
     pub name: String,
     pub name_span: Span,
+    pub generics: Vec<(String, Span)>,
     pub fields: Vec<Param>,
     /// It is an enum, and these are its variants with their fields.
     pub variants: Option<Vec<VariantDecl>>,
@@ -378,7 +386,8 @@ impl Expr {
     fn parts(&self) -> Vec<&Expr> {
         match &self.kind {
             ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Str(_) => Vec::new(),
-            ExprKind::Nil | ExprKind::Name(_) | ExprKind::Block(..) | ExprKind::Choice(_) => Vec::new(),
+            ExprKind::Nil | ExprKind::Name(_) | ExprKind::Type(..) => Vec::new(),
+            ExprKind::Block(..) | ExprKind::Choice(_) => Vec::new(),
             ExprKind::Not(a) | ExprKind::Neg(a) => vec![a],
             ExprKind::Bin(_, a, b)
             | ExprKind::And(a, b)

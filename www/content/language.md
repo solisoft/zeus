@@ -487,6 +487,67 @@ print(group([1, 2, 3, 4]) { |n| n % 2 == 0 }.length)
 - The body can do anything with a `T`. If a type does not allow it, the error is [at the call](/docs/errors#e0213).
 - An `export def` has only one version, so it writes its types.
 
+### Structs and enums for any type
+
+A struct can leave types open too, and its methods use them:
+
+```zeus run
+struct Stack<T>
+  items: T[]
+
+  def push(x: T)
+    @items.push(x)
+  end
+
+  def pop -> T?
+    if @items.empty?
+      nil
+    else
+      @items.pop
+    end
+  end
+end
+
+enum Result<T>
+  Ok(value: T)
+  Failed(why: String)
+end
+
+def parse(text: String) -> Result<Int>
+  try
+    Result.Ok(int(text))
+  catch e
+    Result.Failed("#{text} is not a number")
+  end
+end
+
+numbers = Stack.new([1, 2])
+numbers.push(3)
+print(numbers.pop ?? 0, numbers.items.length)
+
+let names: Stack<String> = Stack.new([])
+names.push("Ada")
+print(names.items.join(", "))
+
+for text in ["12", "pear"]
+  match parse(text)
+    Result.Ok(n) => print(n * 2)
+    Result.Failed(why) => print(why)
+  end
+end
+```
+
+```output
+3 2
+Ada
+24
+pear is not a number
+```
+
+- A type names what it holds: `Stack<Int>`, `Pair<String, Float>[]`, `Hash<String, Stack<Int>>`.
+- `Stack.new` finds the types in its values, or in the type that is needed there. When neither tells, write `Stack<Int>.new([])`.
+- Each `Stack<Int>` or `Stack<String>` is a struct of its own, as if you had written it by hand: a `Stack<Byte>` takes one byte for each element.
+
 ## Hashes
 
 ```zeus run
@@ -902,7 +963,7 @@ A program that uses only what the two languages share prints the same thing in b
 - A condition must be a `Bool`. There is no truthiness: write `x != nil`, not `if x`.
 - A value that may be `nil` has a type that says so, and the compiler asks for a test. In Soli, using `nil` stops the program.
 - A variable keeps its type, and one made in a block ends with it.
-- The fields of a struct can be assigned, and a struct can have methods. In Soli, only classes have them.
+- The fields of a struct can be assigned, and a struct can have methods and types such as `<T>`. In Soli, only classes have them.
 - `File.glob` sorts the names and gives them as they were asked, without `./`. `File.read` accepts any bytes. `File.write` and the others that change a file give no value.
 - `Array.new(n, value)`, `exit`, `swap`, `push_copy` and `parallel for` exist only in Zeus.
 - `h[k]` is an error when the key is missing. `h.get(k)` gives `nil`, as in Soli. `delete` gives no value.
@@ -922,4 +983,4 @@ A program that uses only what the two languages share prints the same thing in b
 
 ## Not in the language yet
 
-Structs for any type, threads that live longer than a loop, explicit vectors, GPU code. WebAssembly has [no threads](/docs/browser#what-is-different-there). There are no classes: a struct has [methods](#methods), but no parent. The compiler runs on Linux and macOS, not on Windows.
+Threads that live longer than a loop, explicit vectors, GPU code. WebAssembly has [no threads](/docs/browser#what-is-different-there). There are no classes: a struct has [methods](#methods), but no parent. The compiler runs on Linux and macOS, not on Windows.
