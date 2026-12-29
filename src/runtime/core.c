@@ -639,7 +639,7 @@ void zs_float32_str(ZStr *out, ZArena *a, float v) {
       int64_t stop = whole - i > BLOCK_SUM ? i + BLOCK_SUM : whole; \
       NAME##_v s = {0}, t = {0}; \
       for (; i < stop; i += 2 * N) { \
-        const NAME##_v *x = (const void *)(a + i), *y = (const void *)(b + i); \
+        const NAME##_v *x = (const void *)(a + i), *y = b ? (const void *)(b + i) : NULL; \
         s += b ? x[0] * y[0] : x[0]; \
         t += b ? x[1] * y[1] : x[1]; \
       } \
