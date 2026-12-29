@@ -15,9 +15,21 @@ use crate::ir::*;
 use crate::natives::System;
 use crate::places::Places;
 
+/// What a function does with one of its parameters.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Use {
+    writes: bool,
+    /// It may give back this array, or one that is in it.
+    gives: bool,
+}
+
 /// For each function, whether it may write each of its parameters.
 pub fn written(m: &Module) -> Vec<Vec<bool>> {
-    let mut out: Vec<Vec<bool>> = m.fns.iter().map(|f| vec![false; f.params.len()]).collect();
+    uses(m).iter().map(|f| f.iter().map(|u| u.writes).collect()).collect()
+}
+
+fn uses(m: &Module) -> Vec<Vec<Use>> {
+    let mut out: Vec<Vec<Use>> = m.fns.iter().map(|f| vec![Use::default(); f.params.len()]).collect();
     loop {
         let mut changed = false;
         for (i, f) in m.fns.iter().enumerate() {
@@ -65,19 +77,19 @@ pub fn races(m: &Module) -> Vec<Diag> {
     for f in m.fns.iter().filter(|f| !f.generic) {
         walk(&f.body, &mut |n| {
             if let Node::Parallel(p) = n {
-                race(m, f, p, known.get_or_insert_with(|| written(m)), &mut out);
+                race(m, f, p, known.get_or_insert_with(|| uses(m)), &mut out);
             }
         });
     }
     out
 }
 
-fn race(m: &Module, f: &Func, p: &Parallel, known: &[Vec<bool>], out: &mut Vec<Diag>) {
+fn race(m: &Module, f: &Func, p: &Parallel, known: &[Vec<Use>], out: &mut Vec<Diag>) {
     // The variables from outside are to the loop what its parameters are to a
     // function.
     let alias = (0..f.vars.len()).map(|v| if p.turns.own.contains(&v) { Roots::new() } else { [v].into() }).collect();
     let places = Places::new(p.var, &p.turns.own, &p.turns.body);
-    let mut w = Walk { m, known, alias, hit: vec![None; f.vars.len()], turn: Some((p, places)) };
+    let mut w = Walk { m, known, alias, hit: vec![None; f.vars.len()], back: Roots::new(), turn: Some((p, places)) };
     w.settle(&p.turns.body);
     let turn = &f.vars[p.var].name;
     for (v, (at, how)) in w.hit.iter().enumerate().filter_map(|(v, h)| Some((v, (*h)?))) {
@@ -147,24 +159,26 @@ enum How {
 
 struct Walk<'a> {
     m: &'a Module,
-    known: &'a [Vec<bool>],
+    known: &'a [Vec<Use>],
     /// The parameters whose memory each variable may reach.
     alias: Vec<Roots>,
     /// Where each parameter is written first.
     hit: Vec<Option<(Span, How)>>,
+    /// The parameters that a `return` may give.
+    back: Roots,
     /// The loop to follow: a turn may write the element it counts of an array
     /// from outside, if it names it. `ys = xs` then `ys[i] = 0` hides `xs`.
     turn: Option<(&'a Parallel, Places<'a>)>,
 }
 
-fn function(m: &Module, f: &Func, known: &[Vec<bool>]) -> Vec<bool> {
+fn function(m: &Module, f: &Func, known: &[Vec<Use>]) -> Vec<Use> {
     let mut alias = vec![Roots::new(); f.vars.len()];
     for (i, a) in alias.iter_mut().enumerate().take(f.params.len()) {
         a.insert(i);
     }
-    let mut w = Walk { m, known, alias, hit: vec![None; f.params.len()], turn: None };
+    let mut w = Walk { m, known, alias, hit: vec![None; f.params.len()], back: Roots::new(), turn: None };
     w.settle(&f.body);
-    w.hit.iter().map(Option::is_some).collect()
+    w.hit.iter().enumerate().map(|(i, h)| Use { writes: h.is_some(), gives: w.back.contains(&i) }).collect()
 }
 
 impl<'a> Walk<'a> {
@@ -250,10 +264,12 @@ impl<'a> Walk<'a> {
                         b.params.iter().for_each(|v| self.alias[*v].extend(&given));
                     }
                     let roots = self.expr(a);
-                    if self.known[*f][i] {
+                    if self.known[*f][i].writes {
                         self.write(roots.clone(), e.span, How::Call(*f));
                     }
-                    r.extend(roots);
+                    if self.known[*f][i].gives || matches!(a.kind, TKind::Block(_)) {
+                        r.extend(roots);
+                    }
                 }
             }
             TKind::Builtin(b, args) => {
@@ -333,8 +349,12 @@ impl<'a> Walk<'a> {
                         self.write(inner, value.span, How::Other);
                     }
                 }
-                TStmt::Expr(e) | TStmt::Return(Some(e)) => {
+                TStmt::Expr(e) => {
                     self.expr(e);
+                }
+                TStmt::Return(Some(e)) => {
+                    let r = self.expr(e);
+                    self.back.extend(r);
                 }
                 TStmt::If { cond, then, els } => {
                     self.expr(cond);

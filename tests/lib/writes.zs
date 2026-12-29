@@ -95,3 +95,54 @@ end
 export def left_alone_rr(a: Int[], b: Int[]) -> Int
   a.reduce(fn(s, x) s + x, 0) + b.sort_by { |x| -x }[0]
 end
+
+# What a function gives back can be one of its parameters, or a new array.
+def _scaled(xs: Int[], by: Int) -> Int[]
+  xs.map { |x| x * by }
+end
+
+def _either(xs: Int[], ys: Int[], first: Bool) -> Int[]
+  return xs if first
+  zs = ys
+  zs
+end
+
+def _around(xs: Int[], n: Int) -> Int[]
+  return xs if n == 0
+  _around(xs, n - 1)
+end
+
+struct Sides
+  left: Int[]
+  right: Int[]
+end
+
+def _pair(a: Int[], b: Int[]) -> Sides
+  Sides.new(left: _scaled(a, 1), right: b)
+end
+
+export def of_a_result_r(a: Int[]) -> Int
+  out = _scaled(a, 2)
+  out[0] = 1
+  out.sum
+end
+
+export def of_a_choice_wwr(a: Int[], b: Int[], c: Int[])
+  out = _either(a, b, c.length > 3)
+  out[0] = c[0]
+end
+
+export def of_a_recursion_rw(a: Int[], b: Int[])
+  _around(b, a.length)[0] = 7
+end
+
+export def of_a_struct_w(b: Int[])
+  p = _pair(b, b)
+  p.right[0] = 1
+end
+
+export def of_a_new_part_r(a: Int[]) -> Int
+  p = _pair(a, [1])
+  p.left[0] = 1
+  p.left[0]
+end
