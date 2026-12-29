@@ -111,11 +111,15 @@ function $int(name, value) {
   if (BigInt.asIntN(64, value) !== value) throw new RangeError(`\`${name}\`: ${value} does not fit in 64 bits`);
   return value;
 }
-function $byte(name, value) {
+const $within = (low, high, what) => (name, value) => {
   if (!Number.isInteger(value)) throw $wrong(name, "a whole number", value);
-  if (value < 0 || value > 255) throw new RangeError(`\`${name}\`: ${value} does not fit in a byte`);
+  if (value < low || value > high) throw new RangeError(`\`${name}\`: ${value} does not fit in ${what}`);
   return value;
-}
+};
+const $byte = $within(0, 255, "a byte");
+const $int8 = $within(-128, 127, "8 bits");
+const $int16 = $within(-32768, 32767, "16 bits");
+const $int32 = $within(-2147483648, 2147483647, "32 bits");
 function $bool(name, value) {
   if (typeof value !== "boolean") throw $wrong(name, "true or false", value);
   return value ? 1 : 0;

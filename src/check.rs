@@ -50,7 +50,8 @@ const BUILTINS: &[&str] = &[
     "assert_hash_has_key",
     "assert_raises",
 ];
-const TYPES: &[&str] = &["Int", "Float", "Float32", "Bool", "Byte", "String", "Array", "Hash"];
+const TYPES: &[&str] =
+    &["Int", "Float", "Bool", "String", "Float32", "Byte", "Int8", "Int16", "Int32", "Float16", "Array", "Hash"];
 
 pub fn check(src: &Sources, prog: &Program) -> Result<Module, Vec<Diag>> {
     let mut c = Checker {
@@ -417,14 +418,21 @@ impl Checker<'_> {
 
     /// The types that can cross to C.
     fn c_types(&mut self, f: &FnDecl, params: &[(String, Ty)], ret: &Ty) {
-        let scalar = |t: &Ty| matches!(t, Ty::Int | Ty::Float | Ty::Float32 | Ty::Bool | Ty::Byte | Ty::Error);
+        let scalar = |t: &Ty| t.is_number() && *t != Ty::Float16 || matches!(t, Ty::Bool | Ty::Error);
         let export = f.kind == FnKind::Export;
         for (p, (_, t)) in f.params.iter().zip(params) {
             let ok = scalar(t) || export && (*t == Ty::Str || matches!(t, Ty::Array(t) if scalar(t)));
             if !ok {
                 let what = if export { "numbers, Bool, String and arrays of numbers" } else { "numbers and Bool" };
                 let msg = format!("`{}` cannot cross to C", self.name(t));
-                self.err(Diag::new("E0211", p.ty.span(), msg).help(format!("the types allowed here are {what}")));
+                let help = match t {
+                    Ty::Float16 => "C has no type for it everywhere: take a `Float32`".to_string(),
+                    Ty::Array(t) if **t == Ty::Float16 => {
+                        "C has no type for its items everywhere: take a `Float32[]`".to_string()
+                    }
+                    _ => format!("the types allowed here are {what}"),
+                };
+                self.err(Diag::new("E0211", p.ty.span(), msg).help(help));
             }
         }
         let ok =
@@ -457,6 +465,10 @@ impl Checker<'_> {
                 "Float32" => Ty::Float32,
                 "Bool" => Ty::Bool,
                 "Byte" => Ty::Byte,
+                "Int8" => Ty::Int8,
+                "Int16" => Ty::Int16,
+                "Int32" => Ty::Int32,
+                "Float16" => Ty::Float16,
                 "String" => Ty::Str,
                 "Hash" => {
                     let msg = "a hash says the types of its keys and of its values";
@@ -474,7 +486,7 @@ impl Checker<'_> {
                         self.no_types(i, *span);
                         return Ty::Error;
                     }
-                    self.no_type(n, &TYPES[..6], *span);
+                    self.no_type(n, &TYPES[..10], *span);
                     Ty::Error
                 }
             },
@@ -1193,29 +1205,55 @@ impl Checker<'_> {
         }
         let conv = |c: &Self, b, e: TExpr, t| c.plain(TKind::Builtin(b, vec![e]), t, span);
         match (&e.kind, &e.ty, want) {
-            (TKind::Int(v), _, Ty::Float | Ty::Float32) => {
+            (TKind::Int(v), Ty::Int, _) if want.is_float() => {
                 return self.plain(TKind::Float(*v as f64), want.clone(), span);
             }
-            (TKind::Float(v), Ty::Float, Ty::Float32) => return self.plain(TKind::Float(*v), Ty::Float32, span),
-            (TKind::Int(v), _, Ty::Byte) if (0..256).contains(v) => return self.plain(e.kind, Ty::Byte, span),
+            // A number that is written, or computed from some that are.
+            (_, Ty::Float, Ty::Float32 | Ty::Float16) if let Some(TKind::Float(v)) = fold(&e) => {
+                return self.plain(TKind::Float(v), want.clone(), span);
+            }
+            (TKind::Int(v), Ty::Int, _) if let Some((low, high)) = want.ends() => {
+                if (low..=high).contains(v) {
+                    return self.plain(e.kind, want.clone(), span);
+                }
+                let name = self.name(want);
+                let msg = format!("{v} does not fit in {name}, which goes from {low} to {high}");
+                self.err(Diag::new("E0202", span, msg));
+                return self.bad(span);
+            }
             (_, Ty::Int, Ty::Float | Ty::Float32) => return conv(self, Builtin::IntToFloat, e, want.clone()),
             (_, Ty::Float32, Ty::Float) => return conv(self, Builtin::ToFloat, e, Ty::Float),
-            (_, Ty::Byte, Ty::Int) => return conv(self, Builtin::ByteToInt, e, Ty::Int),
-            (_, Ty::Byte, Ty::Float | Ty::Float32) => {
-                let i = conv(self, Builtin::ByteToInt, e, Ty::Int);
-                return conv(self, Builtin::IntToFloat, i, want.clone());
+            (_, Ty::Float16, Ty::Float | Ty::Float32) => return conv(self, Builtin::ToFloat, e, want.clone()),
+            _ if e.ty.wide() == Some(Ty::Int) => {
+                // One that holds all the numbers of the other.
+                let fits = |a: (i64, i64), b: (i64, i64)| b.0 <= a.0 && a.1 <= b.1;
+                let inside = e.ty.ends().zip(want.ends()).is_some_and(|(a, b)| fits(a, b));
+                if inside || matches!(want, Ty::Int | Ty::Float | Ty::Float32) {
+                    let i = conv(self, Builtin::Widen, e, Ty::Int);
+                    return match want {
+                        Ty::Int => i,
+                        Ty::Float | Ty::Float32 => conv(self, Builtin::IntToFloat, i, want.clone()),
+                        _ => conv(self, Builtin::Narrow, i, want.clone()),
+                    };
+                }
             }
             _ => {}
         }
         let msg = format!("{} is needed here, and this is {}", self.name(want), self.name(&e.ty));
         let mut d = Diag::new("E0202", span, msg);
         let how = match (&e.ty, want) {
-            (Ty::Float | Ty::Float32, Ty::Int) => Some((".to_i", "`.to_i` drops the decimals")),
+            (Ty::Float | Ty::Float32 | Ty::Float16, Ty::Int) => Some((".to_i", "`.to_i` drops the decimals")),
             (Ty::Float, Ty::Float32) => Some((".to_f32", "`.to_f32` keeps about 7 digits")),
-            (Ty::Int, Ty::Byte) => Some((".to_byte", "`.to_byte` keeps the low 8 bits")),
-            (Ty::Int | Ty::Float | Ty::Float32 | Ty::Bool | Ty::Byte, Ty::Str) => {
-                Some((".to_s", "`.to_s` writes it as text"))
+            (t, Ty::Float16) if t.is_number() => Some((".to_f16", "`.to_f16` keeps about 3 digits")),
+            (t, Ty::Byte) if t.is_whole() => Some((".to_byte", "`.to_byte` keeps the low 8 bits")),
+            (t, Ty::Int8) if t.is_whole() => Some((".to_i8", "`.to_i8` stops the program if the number does not fit")),
+            (t, Ty::Int16) if t.is_whole() => {
+                Some((".to_i16", "`.to_i16` stops the program if the number does not fit"))
             }
+            (t, Ty::Int32) if t.is_whole() => {
+                Some((".to_i32", "`.to_i32` stops the program if the number does not fit"))
+            }
+            (t, Ty::Str) if t.is_number() || *t == Ty::Bool => Some((".to_s", "`.to_s` writes it as text")),
             _ => None,
         };
         if let (Ty::Str, Ty::Int | Ty::Float) = (&e.ty, want) {
@@ -1385,7 +1423,7 @@ impl Checker<'_> {
             ExprKind::Neg(x) => {
                 let x = self.value(x, None);
                 let x = self.present(x);
-                let x = if x.ty == Ty::Byte { self.coerce(x, &Ty::Int) } else { x };
+                let x = self.wide(x);
                 match (&x.kind, &x.ty) {
                     (TKind::Int(v), _) => self.plain(TKind::Int(v.wrapping_neg()), Ty::Int, span),
                     (TKind::Float(v), _) => self.plain(TKind::Float(-v), Ty::Float, span),
@@ -1508,16 +1546,45 @@ impl Checker<'_> {
             Some(t) => t,
             None => {
                 let first = items.first()?.ty.clone();
-                let numbers = items.iter().all(|e| matches!(e.ty, Ty::Int | Ty::Float | Ty::Float32 | Ty::Byte));
-                // A literal takes the type of its neighbours.
-                let written = |t: &Ty| items.iter().any(|e| e.ty == *t && !literal_float(e));
-                let widest = [Ty::Float, Ty::Float32].into_iter().find(written);
-                let widest = widest.or_else(|| items.iter().any(literal_float).then_some(Ty::Float));
-                widest.filter(|_| numbers).unwrap_or(first)
+                if items.iter().all(|e| e.ty.is_number()) { self.widest(&items) } else { first }
             }
         };
         let items = items.into_iter().map(|e| self.coerce(e, &elem)).collect();
         Some((elem, items))
+    }
+
+    /// The type for all these numbers. One that is written takes the type of its
+    /// neighbours.
+    fn widest(&self, items: &[TExpr]) -> Ty {
+        let literal = |e: &TExpr| matches!(e.kind, TKind::Int(_)) || literal_float(e);
+        let mut types: Vec<&Ty> = items.iter().filter(|e| !literal(e)).map(|e| &e.ty).collect();
+        types.dedup();
+        let decimals = items.iter().any(literal_float);
+        let fits = |e: &TExpr, t: &Ty| match (&e.kind, t.ends()) {
+            (TKind::Int(v), Some((low, high))) => (low..=high).contains(v),
+            _ => true,
+        };
+        match types[..] {
+            [] => {
+                if decimals {
+                    Ty::Float
+                } else {
+                    Ty::Int
+                }
+            }
+            [t] if (!decimals || t.is_float()) && items.iter().all(|e| fits(e, t)) => t.clone(),
+            _ if types.contains(&&Ty::Float) || !types.iter().any(|t| t.is_float()) && decimals => Ty::Float,
+            _ if types.iter().any(|t| t.is_float()) => Ty::Float32,
+            _ => Ty::Int,
+        }
+    }
+
+    /// The same number, in a type to compute with.
+    fn wide(&mut self, e: TExpr) -> TExpr {
+        match e.ty.wide() {
+            Some(t) => self.coerce(e, &t),
+            None => e,
+        }
     }
 
     fn bin(&mut self, op: BinOp, l: TExpr, r: TExpr, span: Span) -> TExpr {
@@ -1539,8 +1606,7 @@ impl Checker<'_> {
         {
             return self.same_items(op, l, r, span);
         }
-        let widen = |c: &mut Self, e: TExpr| if e.ty == Ty::Byte { c.coerce(e, &Ty::Int) } else { e };
-        let (mut l, mut r) = (widen(self, l), widen(self, r));
+        let (mut l, mut r) = (self.wide(l), self.wide(r));
         // A literal, or arithmetic on literals, takes the type of the other side.
         let to = match (&l.ty, &r.ty) {
             (Ty::Int, Ty::Float | Ty::Float32) => Some(r.ty.clone()),
@@ -1643,8 +1709,12 @@ impl Checker<'_> {
             "print" => {
                 self.effects.prints = true;
                 // Numbers and texts are printed as they are.
-                let out = out.iter_mut().filter(|a| matches!(a.ty, Ty::Array(_) | Ty::Hash(..) | Ty::Struct(_)));
-                out.for_each(|a| *a = self.text_of(a.clone()));
+                for a in &mut out {
+                    *a = match a.ty {
+                        Ty::Array(_) | Ty::Hash(..) | Ty::Struct(_) => self.text_of(a.clone()),
+                        _ => self.wide(a.clone()),
+                    };
+                }
                 (Builtin::Print, Ty::Void)
             }
             "len" => {
@@ -1763,6 +1833,7 @@ impl Checker<'_> {
             return TExpr { span, ..self.inspected(r) };
         }
         let r = self.present(r);
+        let r = self.wide(r);
         if r.ty == Ty::Error {
             for a in args {
                 self.expr(&a.value, None);
@@ -1841,11 +1912,9 @@ impl Checker<'_> {
             (Ty::Hash(k, _), "delete") => (B::HashDelete, vec![(**k).clone()], Ty::Void),
             (Ty::Hash(k, _), "keys") => (B::HashKeys, vec![], Ty::Array(k.clone())),
             (Ty::Hash(_, v), "values") => (B::HashValues, vec![], Ty::Array(v.clone())),
-            (Ty::Array(t), "sum") if matches!(**t, Ty::Int | Ty::Byte | Ty::Float | Ty::Float32) => {
-                (B::Sum, vec![], if matches!(**t, Ty::Int | Ty::Byte) { Ty::Int } else { Ty::Float })
-            }
-            (Ty::Array(t), "dot") if matches!(**t, Ty::Int | Ty::Float | Ty::Float32) => {
-                (B::Dot, vec![r.ty.clone()], if **t == Ty::Int { Ty::Int } else { Ty::Float })
+            (Ty::Array(t), "sum") if t.is_number() => (B::Sum, vec![], if t.is_whole() { Ty::Int } else { Ty::Float }),
+            (Ty::Array(t), "dot") if t.is_number() => {
+                (B::Dot, vec![r.ty.clone()], if t.is_whole() { Ty::Int } else { Ty::Float })
             }
             (t, "to_s") if !matches!(t, Ty::Opt(_)) => {
                 self.count("`to_s`", 0, a.len(), span);
@@ -1854,15 +1923,26 @@ impl Checker<'_> {
                 return s;
             }
             (Ty::Float, "to_f32") if !matches!(r.kind, TKind::Float(_)) => (B::ToFloat, vec![], Ty::Float32),
-            (Ty::Int | Ty::Byte | Ty::Float | Ty::Float32, "to_f32") => {
+            (Ty::Float | Ty::Float32, "to_f16") if !matches!(r.kind, TKind::Float(_)) => {
+                (B::ToFloat, vec![], Ty::Float16)
+            }
+            (Ty::Int | Ty::Float | Ty::Float32, "to_f16") => {
+                self.count("`to_f16`", 0, a.len(), span);
+                let r = if matches!(r.kind, TKind::Int(_)) { r } else { self.coerce(r, &Ty::Float) };
+                if matches!(r.kind, TKind::Int(_) | TKind::Float(_)) {
+                    return TExpr { span, ..self.coerce(r, &Ty::Float16) };
+                }
+                return self.plain(TKind::Builtin(B::ToFloat, vec![r]), Ty::Float16, span);
+            }
+            (Ty::Int | Ty::Float | Ty::Float32, "to_f32") => {
                 self.count("`to_f32`", 0, a.len(), span);
                 return TExpr { span, ..self.coerce(r, &Ty::Float32) };
             }
-            (Ty::Int | Ty::Byte | Ty::Float | Ty::Float32, "to_f") => {
+            (Ty::Int | Ty::Float | Ty::Float32, "to_f") => {
                 self.count("`to_f`", 0, a.len(), span);
                 return TExpr { span, ..self.coerce(r, &Ty::Float) };
             }
-            (Ty::Int | Ty::Byte, "to_i" | "floor" | "ceil" | "round") => {
+            (Ty::Int, "to_i" | "floor" | "ceil" | "round") => {
                 self.count(&format!("`{name}`"), 0, a.len(), span);
                 return TExpr { span, ..self.coerce(r, &Ty::Int) };
             }
@@ -1870,7 +1950,10 @@ impl Checker<'_> {
             (Ty::Float | Ty::Float32, "floor") => (B::Floor, vec![], Ty::Int),
             (Ty::Float | Ty::Float32, "ceil") => (B::Ceil, vec![], Ty::Int),
             (Ty::Float | Ty::Float32, "round") => (B::Round, vec![], Ty::Int),
-            (Ty::Int, "to_byte") => (B::IntToByte, vec![], Ty::Byte),
+            (Ty::Int, "to_byte") => (B::Narrow, vec![], Ty::Byte),
+            (Ty::Int, "to_i8") => (B::Narrow, vec![], Ty::Int8),
+            (Ty::Int, "to_i16") => (B::Narrow, vec![], Ty::Int16),
+            (Ty::Int, "to_i32") => (B::Narrow, vec![], Ty::Int32),
             (Ty::Float32, "sqrt") => (B::Sqrt, vec![], Ty::Float32),
             (Ty::Int | Ty::Float | Ty::Float32, "abs") => (B::Abs, vec![], r.ty.clone()),
             (Ty::Int | Ty::Float, "sqrt") => (B::Sqrt, vec![], Ty::Float),
@@ -1965,7 +2048,7 @@ impl Checker<'_> {
         let n = self.typed(&args[0].value, &Ty::Int);
         // `let b: Byte[] = Array.new(n, 0)`: the declared type says what 0 is.
         let of = match hint {
-            Some(Ty::Array(t)) if matches!(**t, Ty::Byte | Ty::Float | Ty::Float32 | Ty::Opt(_)) => Some(&**t),
+            Some(Ty::Array(t)) if t.is_number() || matches!(**t, Ty::Opt(_)) => Some(&**t),
             _ => None,
         };
         let v = self.value(&args[1].value, of);

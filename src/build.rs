@@ -281,6 +281,9 @@ fn c_scalar(t: &Ty) -> &'static str {
         Ty::Float => "double",
         Ty::Float32 => "float",
         Ty::Bool | Ty::Byte => "uint8_t",
+        Ty::Int8 => "int8_t",
+        Ty::Int16 => "int16_t",
+        Ty::Int32 => "int32_t",
         _ => "int64_t",
     }
 }

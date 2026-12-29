@@ -63,11 +63,12 @@ A file of 50 lines builds in 0.16 s, and one of 10,000 lines in 4. clang does al
 | `Int` | a whole number or a `BigInt` | a number, or a `BigInt` beyond 2<sup>53</sup>, where a number would not be exact |
 | `Float`, `Float32` | a number | a number |
 | `Bool` | `true` or `false` | `true` or `false` |
-| `Byte` | a number from 0 to 255 | a number |
+| `Byte`, `Int8`, `Int16`, `Int32` | a whole number that fits | a number |
 | `String` | a string | a string |
 | `Float[]` | a `Float64Array` or an array of numbers | a `Float64Array` |
 | `Float32[]` | a `Float32Array` or an array of numbers | a `Float32Array` |
 | `Int[]` | a `BigInt64Array` or an array of whole numbers | a `BigInt64Array` |
+| `Int32[]`, `Int16[]`, `Int8[]` | an `Int32Array`, `Int16Array` or `Int8Array`, or an array of numbers | the same typed array |
 | `Byte[]` | a `Uint8Array`, a `Uint8ClampedArray` or an array of numbers | a `Uint8Array` |
 | `Bool[]` | a `Uint8Array` or an array of booleans | an array of booleans |
 

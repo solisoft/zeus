@@ -202,6 +202,10 @@ impl Debug {
             Ty::Float32 => self.shared_node(id, &basic(32, "float")),
             Ty::Bool => self.shared_node(id, &basic(8, "boolean")),
             Ty::Byte => self.shared_node(id, &basic(8, "unsigned")),
+            Ty::Int8 => self.shared_node(id, &basic(8, "signed")),
+            Ty::Int16 => self.shared_node(id, &basic(16, "signed")),
+            Ty::Int32 => self.shared_node(id, &basic(32, "signed")),
+            Ty::Float16 => self.shared_node(id, &basic(16, "float")),
             Ty::Str => {
                 let char = self.new_id();
                 self.shared_node(char, "!DIBasicType(name: \"char\", size: 8, encoding: DW_ATE_signed_char)");
@@ -287,8 +291,9 @@ fn layout(m: &Module, fields: &[(String, Ty)]) -> (Vec<(usize, usize)>, usize, u
     let (mut places, mut end, mut align) = (Vec::new(), 0usize, 1);
     for (_, t) in fields {
         let (size, a) = match t {
-            Ty::Float32 => (4, 4),
-            Ty::Bool | Ty::Byte => (1, 1),
+            Ty::Float32 | Ty::Int32 => (4, 4),
+            Ty::Int16 | Ty::Float16 => (2, 2),
+            Ty::Bool | Ty::Byte | Ty::Int8 => (1, 1),
             Ty::Str => (16, 8),
             Ty::Struct(s) => {
                 let (_, size, a) = layout(m, &m.structs[*s].fields);

@@ -11,12 +11,13 @@ The syntax is Soli's. This page describes what Zeus accepts, and [ends with the 
 | `Float32` | the same in 32 bits, about 7 digits | `2.5.to_f32` |
 | `Bool` | `true` or `false` | `n > 0` |
 | `Byte` | an integer from 0 to 255 | `65.to_byte` |
+| `Int8`, `Int16`, `Int32`, `Float16` | [numbers that take less room](#compact-numbers) | `n.to_i32` |
 | `String` | UTF-8 text that cannot change | `"n = #{n}"` |
 | `T[]` | an array of `T`, which can itself be an array | `[1, 2]`, `[[1], [2]]` |
 | a struct | named fields | `Point.new(1.0, 2.0)` |
 | `T?` | a `T`, or [`nil`](#values-that-can-be-absent) | `let age: Int? = nil` |
 
-An `Int` becomes a `Float` or a `Float32` where one is needed, a `Float32` becomes a `Float`, and a `Byte` becomes an `Int`. Every other conversion is written: `to_i`, `to_f`, `to_f32`, `to_s`, `to_byte`.
+An `Int` becomes a `Float` or a `Float32` where one is needed, and a `Float32` becomes a `Float`. Every other conversion is written: `to_i`, `to_f`, `to_f32`, `to_s`, `to_byte`.
 
 `Byte` is for storage. Arithmetic on bytes gives an `Int`, so storing the result back takes `.to_byte`, which keeps the low 8 bits.
 
@@ -32,6 +33,27 @@ print(weights[0], weights[2], mean.to_f32)
 ```output
 1.5 0.1 0.8666667
 ```
+
+### Compact numbers
+
+`Int8`, `Int16` and `Int32` have 8, 16 and 32 bits with a sign, and `Float16` has 16 bits, about 3 digits. Like `Byte`, they are for storage: the weights of a model, samples of a sound, indexes. Reading one gives an `Int`, or a `Float32` for a `Float16`, and all the arithmetic is on those.
+
+```zeus run
+let weights: Float32[] = [0.52, -1.0, 0.031]
+let small: Int8[] = weights.map { |w| (w * 127.0).round.clamp(-127, 127).to_i8 }
+print(small, small.dot(small), small[0] * 1000)
+let half: Float16 = 0.1
+print(half, half + 1)
+```
+
+```output
+[66, -127, 4] 20501 66000
+0.099975586 1.0999756
+```
+
+- `n.to_i8`, `n.to_i16` and `n.to_i32` stop the program when the number does not fit. After a `clamp` that makes it fit, the test costs nothing. `x.to_f16` gives the nearest number.
+- A number written in the source is checked by the compiler: `let x: Int8 = 200` is an error.
+- `sum` and `dot` compute with these types directly. The `dot` of two `Int8[]` reads 27 billion numbers per second.
 
 ## Variables and constants
 

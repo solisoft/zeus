@@ -23,8 +23,14 @@ impl Checker<'_> {
     pub fn same_items(&mut self, op: BinOp, l: TExpr, r: TExpr, span: Span) -> TExpr {
         let ty = l.ty.clone();
         let same = match &ty {
-            Ty::Array(t) if matches!(**t, Ty::Int | Ty::Bool | Ty::Byte) => {
-                let size = self.plain(TKind::Int(if **t == Ty::Int { 8 } else { 1 }), Ty::Int, span);
+            Ty::Array(t) if t.is_whole() || **t == Ty::Bool => {
+                let size = match **t {
+                    Ty::Int => 8,
+                    Ty::Int32 => 4,
+                    Ty::Int16 => 2,
+                    _ => 1,
+                };
+                let size = self.plain(TKind::Int(size), Ty::Int, span);
                 self.native(&natives::SAME, vec![l, r, size], span)
             }
             Ty::Array(t) => self.own("(same_items)", &[t], vec![l, r], Ty::Bool, span),
@@ -41,7 +47,8 @@ impl Checker<'_> {
         let (ty, span) = (e.ty.clone(), e.span);
         match &ty {
             Ty::Str | Ty::Error => e,
-            Ty::Int | Ty::Float | Ty::Float32 | Ty::Bool | Ty::Byte => {
+            t if is_simple(t) => {
+                let e = self.wide(e);
                 self.effects.allocates = true;
                 self.mk(TKind::Builtin(Builtin::ToStr, vec![e]), Ty::Str, self.fresh(), span)
             }
@@ -57,7 +64,7 @@ impl Checker<'_> {
                 Some(f) => self.call_function(f, "to_s", &[], Some(e), span),
                 None => self.inspected(e),
             },
-            Ty::Void | Ty::Fn(..) => self.bad(span),
+            _ => self.bad(span),
         }
     }
 
@@ -156,5 +163,5 @@ impl Checker<'_> {
 
 /// Has it one text only, with or without quotes?
 fn is_simple(t: &Ty) -> bool {
-    matches!(t, Ty::Int | Ty::Float | Ty::Float32 | Ty::Bool | Ty::Byte)
+    t.is_number() || *t == Ty::Bool
 }

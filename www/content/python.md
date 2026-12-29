@@ -33,11 +33,12 @@ Loading a library runs native code. Never build the path from a request.
 | `Int` | an `int` | an `int` |
 | `Float`, `Float32` | a `float` or an `int` | a `float` |
 | `Bool` | a `bool` | a `bool` |
-| `Byte` | an `int` from 0 to 255 | an `int` |
+| `Byte`, `Int8`, `Int16`, `Int32` | an `int` that fits | an `int` |
 | `String` | a `str` | a `str` |
 | `Float[]` | `array("d")` or a NumPy array of `float64` | an `array("d")` |
 | `Float32[]` | `array("f")` or a NumPy array of `float32` | an `array("f")` |
 | `Int[]` | `array("q")` or a NumPy array of `int64` | an `array("q")` |
+| `Int32[]`, `Int16[]`, `Int8[]` | `array("i")`, `array("h")`, `array("b")`, or a NumPy array | the same `array` |
 | `Byte[]` | `bytes`, `bytearray` or `array("B")` | `bytes` |
 | `Bool[]` | a NumPy array of `bool` | a list of `bool` |
 

@@ -797,15 +797,14 @@ void zs_int_base(ZStr *out, ZArena *a, int64_t v, int64_t base, int32_t line, in
 
 // The items of an array in one text. The numbers are written twice: first to
 // know how long they are.
-enum { TEXTS, INTS, BYTES, BOOLS, FLOATS, FLOATS32 };
 static int item_text(char *b, const ZArray *x, int64_t i, int kind, const char **p) {
   char *end = b + 400;
   switch (kind) {
-    case INTS: return (int)(end - (*p = fmt_int(end, ((const int64_t *)x->data)[i])));
-    case BYTES: return (int)(end - (*p = fmt_int(end, (uint8_t)x->data[i])));
-    case BOOLS: return *p = x->data[i] ? "true" : "false", x->data[i] ? 4 : 5;
-    case FLOATS: return *p = b, fmt_float(b, ((const double *)x->data)[i], 0);
-    default: return *p = b, fmt_float(b, ((const float *)x->data)[i], 1);
+    case KIND_BOOL: return *p = x->data[i] ? "true" : "false", x->data[i] ? 4 : 5;
+    case KIND_FLOAT: return *p = b, fmt_float(b, ((const double *)x->data)[i], 0);
+    case KIND_FLOAT32: return *p = b, fmt_float(b, ((const float *)x->data)[i], 1);
+    case KIND_FLOAT16: return *p = b, fmt_float(b, half_to_float(((const uint16_t *)x->data)[i]), 1);
+    default: return (int)(end - (*p = fmt_int(end, whole_item(x->data, i, kind))));
   }
 }
 _Bool zs_array_same(const ZArray *a, const ZArray *b, int64_t size) {
@@ -820,8 +819,8 @@ void zs_array_text(ZStr *out, ZArena *a, const ZArray *x, const ZStr *by, int64_
   for (int pass = 0; pass < 2; pass++) {
     if (pass) w = room(a, x->len ? x->len - 1 : 0, by->len, len), *out = (ZStr){w, x->len ? len + (x->len - 1) * by->len : 0};
     for (int64_t i = 0; i < x->len; i++) {
-      ZStr s = kind == TEXTS ? ((const ZStr *)x->data)[i] : (ZStr){NULL, 0};
-      if (kind != TEXTS) s.len = item_text(b, x, i, (int)kind, &p), s.ptr = p;
+      ZStr s = kind == KIND_STR ? ((const ZStr *)x->data)[i] : (ZStr){NULL, 0};
+      if (kind != KIND_STR) s.len = item_text(b, x, i, (int)kind, &p), s.ptr = p;
       if (!pass) {
         len += s.len;
         continue;

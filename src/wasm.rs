@@ -411,6 +411,9 @@ pub fn bridge(m: &Module) -> String {
             Ty::Float => "double",
             Ty::Float32 => "float",
             Ty::Bool | Ty::Byte => "i8 zeroext",
+            Ty::Int8 => "i8 signext",
+            Ty::Int16 => "i16 signext",
+            Ty::Int32 => "i32",
             _ => "ptr",
         });
         let types: Vec<&str> = std::iter::once("ptr").chain(types).chain(["ptr"]).collect();
@@ -451,14 +454,27 @@ fn js_array(t: &Ty) -> (&'static str, &'static str) {
         Ty::Float32 => ("Float32Array", "number[]"),
         Ty::Int => ("BigInt64Array", "number[]"),
         Ty::Bool => ("Uint8Array", "boolean[]"),
+        Ty::Int8 => ("Int8Array", "number[]"),
+        Ty::Int16 => ("Int16Array", "number[]"),
+        Ty::Int32 => ("Int32Array", "number[]"),
         _ => ("Uint8Array", "number[]"),
+    }
+}
+/// What checks that a number fits.
+fn small(t: &Ty) -> Option<&'static str> {
+    match t {
+        Ty::Byte => Some("$byte"),
+        Ty::Int8 => Some("$int8"),
+        Ty::Int16 => Some("$int16"),
+        Ty::Int32 => Some("$int32"),
+        _ => None,
     }
 }
 fn js_type(t: &Ty, result: bool, writes: bool) -> String {
     match t {
         Ty::Int => "number | bigint".into(),
-        Ty::Float | Ty::Float32 | Ty::Byte => "number".into(),
         Ty::Bool => "boolean".into(),
+        t if t.is_number() => "number".into(),
         Ty::Str => "string".into(),
         Ty::Array(t) => match (js_array(t), **t == Ty::Bool) {
             ((_, plain), true) if result => plain.into(),
@@ -529,7 +545,7 @@ pub fn module(m: &Module, src: &Sources, name: &str, Linked { wanted, tries, .. 
             args.push_str(&match t {
                 Ty::Float | Ty::Float32 => format!(", $number(\"{p}\", {p})"),
                 Ty::Int => format!(", $int(\"{p}\", {p})"),
-                Ty::Byte => format!(", $byte(\"{p}\", {p})"),
+                t if small(t).is_some() => format!(", {}(\"{p}\", {p})", small(t).unwrap_or_default()),
                 Ty::Bool => format!(", $bool(\"{p}\", {p})"),
                 Ty::Str => format!(", $text($c, \"{p}\", {p})"),
                 Ty::Array(t) => {
@@ -546,9 +562,8 @@ pub fn module(m: &Module, src: &Sources, name: &str, Linked { wanted, tries, .. 
                     } else {
                         let one = match **t {
                             Ty::Int => "$int",
-                            Ty::Byte => "$byte",
                             Ty::Bool => "$bool",
-                            _ => "$number",
+                            _ => small(t).unwrap_or("$number"),
                         };
                         format!(", $given($c, \"{p}\", {p}, {class}, {one})")
                     }
@@ -563,6 +578,9 @@ pub fn module(m: &Module, src: &Sources, name: &str, Linked { wanted, tries, .. 
             Ty::Float => "$view().getFloat64($c, true)",
             Ty::Float32 => "$view().getFloat32($c, true)",
             Ty::Byte => "$view().getUint8($c)",
+            Ty::Int8 => "$view().getInt8($c)",
+            Ty::Int16 => "$view().getInt16($c, true)",
+            Ty::Int32 => "$view().getInt32($c, true)",
             Ty::Bool => "$view().getUint8($c) === 1",
             Ty::Str => "$decode($items($c, Uint8Array))",
             Ty::Array(t) => match **t {

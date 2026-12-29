@@ -128,6 +128,11 @@ _Noreturn __attribute__((cold)) void zs_fail_index(int64_t i, int64_t len, int32
 _Noreturn __attribute__((cold)) void zs_fail_overflow(int32_t line, int32_t col) {
   zs_fail(line, col, "integer overflow: the result does not fit in an Int");
 }
+_Noreturn __attribute__((cold)) void zs_fail_fit(int64_t v, int32_t bits, int32_t line, int32_t col) {
+  ZMessage m = {.len = 0};
+  say_int(&m, v), SAY(&m, " does not fit in Int"), say_int(&m, bits);
+  zs_fail(line, col, m.text);
+}
 _Noreturn __attribute__((cold)) void zs_fail_zero(int32_t line, int32_t col) { zs_fail(line, col, "division by zero"); }
 _Noreturn __attribute__((cold)) void zs_fail_empty(int32_t line, int32_t col) { zs_fail(line, col, "`pop` on an empty array"); }
 _Noreturn __attribute__((cold)) void zs_fail_deep(int32_t line, int32_t col) {
@@ -241,7 +246,31 @@ void zs_array_grow(ZArray *x, int64_t elem) {
 
 // Every key becomes a number that sorts like it, with the place it comes from.
 typedef struct { uint64_t key; int64_t at; } ZKey;
-enum { KEY_INT, KEY_FLOAT, KEY_FLOAT32, KEY_BYTE, KEY_STR };
+// The type of the items of an array: `Ty::kind` gives it.
+enum { KIND_INT, KIND_FLOAT, KIND_FLOAT32, KIND_BYTE, KIND_STR, KIND_BOOL, KIND_INT8, KIND_INT16, KIND_INT32, KIND_FLOAT16 };
+
+// As the code of a program does it: see `HALF`.
+static inline float half_to_float(uint16_t h) {
+  uint32_t rest = h & 0x7fff, wide = rest << 13;
+  uint32_t usual = wide + (112u << 23), endless = wide + (224u << 23), tiny = wide + (113u << 23);
+  float f;
+  memcpy(&f, &tiny, 4);
+  f -= 0x1p-14f;
+  memcpy(&tiny, &f, 4);
+  uint32_t bits = (rest < 0x400 ? tiny : rest >= 0x7c00 ? endless : usual) | (uint32_t)(h & 0x8000) << 16;
+  memcpy(&f, &bits, 4);
+  return f;
+}
+// An item that is a whole number.
+static inline int64_t whole_item(const char *data, int64_t i, int kind) {
+  switch (kind) {
+    case KIND_INT8: return ((const int8_t *)data)[i];
+    case KIND_INT16: return ((const int16_t *)data)[i];
+    case KIND_INT32: return ((const int32_t *)data)[i];
+    case KIND_INT: return ((const int64_t *)data)[i];
+    default: return ((const uint8_t *)data)[i];
+  }
+}
 
 static uint64_t float_key(double x) {
   if (x != x) return UINT64_MAX; // not a number: after all the others
@@ -254,11 +283,11 @@ static void read_keys(ZKey *out, const char *data, int64_t n, int kind) {
   for (int64_t i = 0; i < n; i++) {
     out[i].at = i;
     switch (kind) {
-      case KEY_INT: out[i].key = (uint64_t)((const int64_t *)data)[i] ^ 1ull << 63; break;
-      case KEY_FLOAT: out[i].key = float_key(((const double *)data)[i]); break;
-      case KEY_FLOAT32: out[i].key = float_key((double)((const float *)data)[i]); break;
-      case KEY_BYTE: out[i].key = ((const uint8_t *)data)[i]; break;
-      default: out[i].key = 0; // see `sort_texts`
+      case KIND_FLOAT: out[i].key = float_key(((const double *)data)[i]); break;
+      case KIND_FLOAT32: out[i].key = float_key((double)((const float *)data)[i]); break;
+      case KIND_FLOAT16: out[i].key = float_key((double)half_to_float(((const uint16_t *)data)[i])); break;
+      case KIND_STR: out[i].key = 0; break; // see `sort_texts`
+      default: out[i].key = (uint64_t)whole_item(data, i, kind) ^ 1ull << 63;
     }
   }
 }
@@ -377,7 +406,7 @@ ZArray *zs_sort(ZArena *a, ZArray *x, int64_t size, ZArray *keys, int32_t kind) 
   ZKey *k = zs_alloc(&work, n * (int64_t)sizeof *k);
   read_keys(k, keys->data, n, kind);
   ZKey *other = zs_alloc(&work, n * (int64_t)sizeof *k);
-  if (kind == KEY_STR) sort_texts(k, other, n, (const ZStr *)keys->data, 0);
+  if (kind == KIND_STR) sort_texts(k, other, n, (const ZStr *)keys->data, 0);
   else sort_keys(k, other, n);
   switch (size) { // a copy of a known size is one instruction
     case 1: for (int64_t i = 0; i < n; i++) out->data[i] = x->data[k[i].at]; break;
@@ -618,10 +647,96 @@ double zs_dot_float32(const ZArray *a, const ZArray *b, int32_t line, int32_t co
   same_length(a, b, line, col);
   return sum_float32_any((const float *)a->data, (const float *)b->data, a->len);
 }
-int64_t zs_sum_byte(const ZArray *a) {
+// Small whole numbers. The products of a block are added in 32 bits.
+#define SMALL_SUMS(NAME, T, WIDE) \
+  static int64_t sum_##NAME(const T *a, int64_t n) { \
+    int64_t sum = 0; \
+    for (int64_t i = 0; i < n; i++) sum += a[i]; \
+    return sum; \
+  } \
+  ALWAYS int64_t dots_##NAME(const T *a, const T *b, int64_t n) { \
+    int64_t sum = 0; \
+    for (int64_t i = 0; i < n;) { \
+      int64_t stop = n - i > 32768 ? i + 32768 : n; \
+      WIDE part = 0; \
+      for (; i < stop; i++) part += (WIDE)(a[i] * b[i]); \
+      sum += part; \
+    } \
+    return sum; \
+  } \
+  WIDER_WHOLE(NAME, T) \
+  int64_t zs_sum_##NAME(const ZArray *a) { return sum_##NAME((const T *)a->data, a->len); } \
+  int64_t zs_dot_##NAME(const ZArray *a, const ZArray *b, int32_t line, int32_t col) { \
+    same_length(a, b, line, col); \
+    return dot_##NAME((const T *)a->data, (const T *)b->data, a->len); \
+  }
+#ifdef __x86_64__
+#define WIDER_WHOLE(NAME, T) \
+  __attribute__((target("avx2"))) static int64_t dot_##NAME##_avx2(const T *a, const T *b, int64_t n) { \
+    return dots_##NAME(a, b, n); \
+  } \
+  static int64_t dot_##NAME(const T *a, const T *b, int64_t n) { \
+    return __builtin_cpu_supports("avx2") ? dot_##NAME##_avx2(a, b, n) : dots_##NAME(a, b, n); \
+  }
+#else
+#define WIDER_WHOLE(NAME, T) \
+  static int64_t dot_##NAME(const T *a, const T *b, int64_t n) { return dots_##NAME(a, b, n); }
+#endif
+SMALL_SUMS(byte, uint8_t, uint32_t)
+SMALL_SUMS(int8, int8_t, int32_t)
+SMALL_SUMS(int16, int16_t, int64_t)
+
+int64_t zs_sum_int32(const ZArray *a) {
   int64_t sum = 0;
-  for (int64_t i = 0; i < a->len; i++) sum += (uint8_t)a->data[i];
+  for (int64_t i = 0; i < a->len; i++) sum += ((const int32_t *)a->data)[i];
   return sum;
+}
+// A product fits in 64 bits, and their sum may not: its halves are added apart.
+ALWAYS void halves_of(const int32_t *a, const int32_t *b, int64_t n, int64_t *high, int64_t *low) {
+  int64_t h = 0, l = 0;
+  for (int64_t i = 0; i < n; i++) {
+    int64_t p = (int64_t)a[i] * b[i];
+    h += (int32_t)((uint64_t)p >> 32), l += (uint32_t)p;
+  }
+  *high = h + (l >> 32), *low = (uint32_t)l;
+}
+ALWAYS double add_halves(const uint16_t *a, const uint16_t *b, int64_t n) {
+  float x[BLOCK_SUM], y[BLOCK_SUM];
+  double sum = 0;
+  for (int64_t i = 0; i < n; i += BLOCK_SUM) {
+    int64_t count = n - i > BLOCK_SUM ? BLOCK_SUM : n - i;
+    for (int64_t j = 0; j < count; j++) x[j] = half_to_float(a[i + j]);
+    if (b) for (int64_t j = 0; j < count; j++) y[j] = half_to_float(b[i + j]);
+    sum += sum_float32(x, b ? y : NULL, count);
+  }
+  return sum;
+}
+#ifdef __x86_64__
+__attribute__((target("avx2"))) static void halves_of_avx2(const int32_t *a, const int32_t *b, int64_t n, int64_t *high, int64_t *low) {
+  halves_of(a, b, n, high, low);
+}
+__attribute__((target("avx2"))) static double add_halves_avx2(const uint16_t *a, const uint16_t *b, int64_t n) {
+  return add_halves(a, b, n);
+}
+#define AVX2(CALL, ELSE) (__builtin_cpu_supports("avx2") ? CALL : ELSE)
+#else
+#define AVX2(CALL, ELSE) ELSE
+#endif
+int64_t zs_dot_int32(const ZArray *a, const ZArray *b, _Bool check, int32_t line, int32_t col) {
+  same_length(a, b, line, col);
+  const int32_t *x = (const int32_t *)a->data, *y = (const int32_t *)b->data;
+  int64_t high, low;
+  AVX2(halves_of_avx2(x, y, a->len, &high, &low), halves_of(x, y, a->len, &high, &low));
+  if (check && high != (int32_t)high) zs_fail_overflow(line, col);
+  return (int64_t)((uint64_t)high << 32 | (uint64_t)low);
+}
+static double sum_halves(const uint16_t *a, const uint16_t *b, int64_t n) {
+  return AVX2(add_halves_avx2(a, b, n), add_halves(a, b, n));
+}
+double zs_sum_float16(const ZArray *a) { return sum_halves((const uint16_t *)a->data, NULL, a->len); }
+double zs_dot_float16(const ZArray *a, const ZArray *b, int32_t line, int32_t col) {
+  same_length(a, b, line, col);
+  return sum_halves((const uint16_t *)a->data, (const uint16_t *)b->data, a->len);
 }
 static int64_t sum_int(const int64_t *a, const int64_t *b, int64_t n, _Bool check, int32_t line, int32_t col) {
   uint64_t wrapped = 0;

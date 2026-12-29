@@ -27,7 +27,18 @@ __all__ = ["Error", "Library", "load"]
 ABI = (1, 2)
 # The items of an array: what `array.array` calls them, and the formats a buffer
 # may announce for the same bytes.
-ITEMS = {"Float": ("d", "d"), "Float32": ("f", "f"), "Int": ("q", "ql"), "Byte": ("B", "B"), "Bool": ("B", "?")}
+ITEMS = {
+    "Float": ("d", "d"),
+    "Float32": ("f", "f"),
+    "Int": ("q", "ql"),
+    "Int32": ("i", "il"),
+    "Int16": ("h", "h"),
+    "Int8": ("b", "b"),
+    "Byte": ("B", "B"),
+    "Bool": ("B", "?"),
+}
+# The lowest and the highest whole numbers.
+ENDS = {"Byte": (0, 255)} | {f"Int{n}" if n < 64 else "Int": (-(2 ** (n - 1)), 2 ** (n - 1) - 1) for n in (8, 16, 32, 64)}
 
 
 class Error(RuntimeError):
@@ -58,8 +69,8 @@ def _number(name: str, kind: str, value: Any) -> int:
     try:
         number = operator.index(value)
     except TypeError:
-        raise _wrong(name, f"an {kind}" if kind == "Int" else f"a {kind}", value) from None
-    low, high = (0, 255) if kind == "Byte" else (-(2**63), 2**63 - 1)
+        raise _wrong(name, f"a {kind}" if kind == "Byte" else f"an {kind}", value) from None
+    low, high = ENDS[kind]
     if not low <= number <= high:
         raise OverflowError(f"`{name}`: {number} does not fit in a Zeus {kind}")
     return number & 0xFFFF_FFFF_FFFF_FFFF

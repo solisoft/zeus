@@ -24,6 +24,7 @@ int32_t stats_summary(const double *xs, int64_t xs_len, double *out, int64_t out
 | `Float` | `double` | `double *result` |
 | `Float32` | `float` | `float *result` |
 | `Bool`, `Byte` | `uint8_t` | `uint8_t *result` |
+| `Int8`, `Int16`, `Int32` | `int8_t`, `int16_t`, `int32_t` | `int8_t *result`… |
 | `String` | `const char *`, and its length in bytes | `char **result, int64_t *result_len` |
 | `Float[]`, and the other arrays of numbers and `Bool` | `double *`, and its number of elements | `double **result, int64_t *result_len` |
 

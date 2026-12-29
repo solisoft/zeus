@@ -1,5 +1,6 @@
 // Calls functions of the modules beside this copy, with every type.
 import assert from "node:assert/strict";
+import * as compact from "./compact.js";
 import * as cores from "./cores.js";
 import * as errors from "./errors.js";
 import * as names from "./names.js";
@@ -17,6 +18,17 @@ assert.deepEqual(results.squares(0), new BigInt64Array(0));
 assert.equal(results.squares(200000).length, 200000);
 assert.equal(singles.half(0.1), Math.fround(0.05));
 assert.equal(singles.similarity([1, 2], [3, 4]), 11);
+
+assert.equal(compact.add(-3, -200, -50), -3200050);
+assert.deepEqual([compact.low(-128), compact.middle(-300), compact.high(-(2 ** 31))], [-128, -300, -(2 ** 31)]);
+assert.throws(() => compact.low(128), /128 does not fit in Int8 at .*compact.zs:7:3/);
+assert.throws(() => compact.add(1, 32768, 1), new RangeError("`b`: 32768 does not fit in 16 bits"));
+assert.equal(compact.score(new Int8Array([1, -2, 3]), [4, 5, 6]), 12);
+const small = new Int16Array([1, -2]);
+compact.move(small, -5);
+assert.deepEqual(small, new Int16Array([-4, -7]));
+assert.deepEqual(compact.places(3), new Int32Array([0, -100000, -200000]));
+assert.deepEqual(compact.quantized([0.5, -1, 9], 127), new Int8Array([64, -127, 127]));
 
 // A number when it is exact, and otherwise a BigInt.
 assert.equal(names.same(2 ** 53 - 1), 2 ** 53 - 1);

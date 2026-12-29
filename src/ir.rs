@@ -13,6 +13,12 @@ pub enum Ty {
     Bool,
     /// Storage for one byte. It widens to `Int`, and all arithmetic is on `Int`.
     Byte,
+    /// The same with a sign, on 8, 16 and 32 bits.
+    Int8,
+    Int16,
+    Int32,
+    /// Storage for half a `Float32`, which it widens to.
+    Float16,
     Str,
     Void,
     Array(Box<Ty>),
@@ -31,6 +37,49 @@ impl Ty {
     /// `t?`. One that already accepts nil stays as it is.
     pub fn opt(t: Ty) -> Ty {
         if matches!(t, Ty::Opt(_)) { t } else { Ty::Opt(Box::new(t)) }
+    }
+    /// The type to compute with, for one that only stores.
+    pub fn wide(&self) -> Option<Ty> {
+        match self {
+            Ty::Byte | Ty::Int8 | Ty::Int16 | Ty::Int32 => Some(Ty::Int),
+            Ty::Float16 => Some(Ty::Float32),
+            _ => None,
+        }
+    }
+    pub fn is_whole(&self) -> bool {
+        matches!(self, Ty::Int | Ty::Byte | Ty::Int8 | Ty::Int16 | Ty::Int32)
+    }
+    pub fn is_float(&self) -> bool {
+        matches!(self, Ty::Float | Ty::Float32 | Ty::Float16)
+    }
+    pub fn is_number(&self) -> bool {
+        self.is_whole() || self.is_float()
+    }
+    /// The lowest and the highest number that fits.
+    pub fn ends(&self) -> Option<(i64, i64)> {
+        match self {
+            Ty::Byte => Some((0, 255)),
+            Ty::Int8 => Some((i8::MIN.into(), i8::MAX.into())),
+            Ty::Int16 => Some((i16::MIN.into(), i16::MAX.into())),
+            Ty::Int32 => Some((i32::MIN.into(), i32::MAX.into())),
+            _ => None,
+        }
+    }
+    /// How the runtime calls the type of the items of an array: see `KIND_INT`.
+    pub fn kind(&self) -> i64 {
+        match self {
+            Ty::Int => 0,
+            Ty::Float => 1,
+            Ty::Float32 => 2,
+            Ty::Byte => 3,
+            Ty::Str => 4,
+            Ty::Bool => 5,
+            Ty::Int8 => 6,
+            Ty::Int16 => 7,
+            Ty::Int32 => 8,
+            Ty::Float16 => 9,
+            _ => -1,
+        }
     }
 }
 
@@ -100,8 +149,10 @@ pub enum Builtin {
     HashDelete,
     HashKeys,
     HashValues,
-    ByteToInt,
-    IntToByte,
+    /// A whole number to `Int`.
+    Widen,
+    /// From an `Int`. Only `Byte` takes those that do not fit: it keeps their low bits.
+    Narrow,
     Sort,
     /// The items of an array in the order of the keys of another.
     SortBy,
@@ -389,6 +440,10 @@ pub fn ty_name(structs: &[Struct], t: &Ty) -> String {
         Ty::Float32 => "Float32".into(),
         Ty::Bool => "Bool".into(),
         Ty::Byte => "Byte".into(),
+        Ty::Int8 => "Int8".into(),
+        Ty::Int16 => "Int16".into(),
+        Ty::Int32 => "Int32".into(),
+        Ty::Float16 => "Float16".into(),
         Ty::Str => "String".into(),
         Ty::Void => "nothing".into(),
         Ty::Array(t) => format!("{}[]", ty_name(structs, t)),

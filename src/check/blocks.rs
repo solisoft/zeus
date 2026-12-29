@@ -43,7 +43,7 @@ impl Checker<'_> {
     }
 
     pub fn has_order(&self, t: &Ty) -> bool {
-        matches!(t, Ty::Int | Ty::Byte | Ty::Float | Ty::Float32 | Ty::Bool | Ty::Str | Ty::Error)
+        t.is_number() || matches!(t, Ty::Bool | Ty::Str | Ty::Error)
     }
 
     pub fn no_return(&mut self, body: &[Stmt]) {

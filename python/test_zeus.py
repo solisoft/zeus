@@ -137,6 +137,25 @@ class Difference(unittest.TestCase):
         with self.assertRaisesRegex(TypeError, "`x` must be a Float32, got str"):
             singles.half("0.2")
 
+    def test_whole_numbers_of_8_to_32_bits(self):
+        compact = library("compact")
+        self.assertEqual(compact.add(-3, -200, -50), -3200050)
+        self.assertEqual((compact.low(-128), compact.middle(-300), compact.high(-(2**31))), (-128, -300, -(2**31)))
+        with self.assertRaisesRegex(zeus.Error, "128 does not fit in Int8 at .*compact.zs:7:3"):
+            compact.low(128)
+        with self.assertRaisesRegex(OverflowError, "`b`: 32768 does not fit in a Zeus Int16"):
+            compact.add(1, 32768, 1)
+        with self.assertRaisesRegex(TypeError, "`c` must be an Int32, got float"):
+            compact.add(1, 2, 3.0)
+        self.assertEqual(compact.score(array("b", [1, -2, 3]), [4, 5, 6]), 12)
+        xs = array("h", [1, -2])
+        compact.move(xs, -5)
+        self.assertEqual(xs, array("h", [-4, -7]))
+        self.assertEqual(compact.places(3), array("i", [0, -100000, -200000]))
+        self.assertEqual(compact.quantized([0.5, -1.0, 9.0], 127.0), array("b", [64, -127, 127]))
+        with self.assertRaisesRegex(TypeError, r"`xs` must hold Int16 items \(format 'h'\), got format 'i'"):
+            compact.move(array("i", [1]), 1)
+
     def test_arrays_come_back(self):
         results = library("results")
         self.assertEqual(results.squares(4), array("q", [0, 1, 4, 9]))

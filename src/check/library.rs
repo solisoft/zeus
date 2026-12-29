@@ -121,7 +121,7 @@ pub fn known(t: &Ty) -> Vec<&'static str> {
     let own: &[&str] = match t {
         Ty::Array(t) => {
             let mut all: Vec<_> = ["length", "push", "pop"].to_vec();
-            if matches!(**t, Ty::Int | Ty::Float | Ty::Float32) {
+            if t.is_number() {
                 all.extend(["sum", "dot"]);
             }
             all.extend(["sort", "sort_by", "each", "each_with_index", "map", "filter", "reduce", "find"]);
@@ -138,12 +138,15 @@ pub fn known(t: &Ty) -> Vec<&'static str> {
         }
         Ty::Float | Ty::Float32 => {
             let to = if *t == Ty::Float { "to_f32" } else { "to_f" };
-            let mut all = vec!["to_i", "to_s", to, "floor", "ceil", "round", "clamp", "abs", "sqrt"];
+            let mut all = vec!["to_i", "to_s", to, "to_f16", "floor", "ceil", "round", "clamp", "abs", "sqrt"];
             all.extend(numbers::OF_FLOAT);
             return all;
         }
         Ty::Int => {
-            let mut all = vec!["to_f", "to_f32", "to_s", "to_byte", "chr", "clamp", "abs", "sqrt"];
+            let mut all = vec![
+                "to_f", "to_f32", "to_f16", "to_s", "to_byte", "to_i8", "to_i16", "to_i32", "chr", "clamp", "abs",
+                "sqrt",
+            ];
             all.extend(numbers::OF_INT);
             return all;
         }
@@ -207,10 +210,8 @@ impl Checker<'_> {
                 self.count("`empty?`", 0, given.len(), span);
                 Ok(self.empty(r, span))
             }
-            Ty::Int | Ty::Byte | Ty::Float | Ty::Float32 if NUMBER.contains(&name) => {
-                self.of_number(r, name, &given, span)
-            }
-            Ty::Int | Ty::Byte | Ty::Float | Ty::Float32 => self.of_maths(r, name, &given, span),
+            Ty::Int | Ty::Float | Ty::Float32 if NUMBER.contains(&name) => self.of_number(r, name, &given, span),
+            Ty::Int | Ty::Float | Ty::Float32 => self.of_maths(r, name, &given, span),
             _ => Err(r),
         }
     }
@@ -306,17 +307,13 @@ impl Checker<'_> {
     /// The texts of the items, with `by` between them.
     pub fn join_with(&mut self, r: TExpr, by: TExpr, span: Span) -> TExpr {
         let Ty::Array(t) = r.ty.clone() else { return self.bad(span) };
-        let kind = match &*t {
-            Ty::Str => 0,
-            Ty::Int => 1,
-            Ty::Byte => 2,
-            Ty::Bool => 3,
-            Ty::Float => 4,
-            Ty::Float32 => 5,
-            Ty::Error => return self.bad(span),
-            t => return self.own("(join)", &[t], vec![r, by], Ty::Str, span),
-        };
-        let kind = self.plain(TKind::Int(kind), Ty::Int, span);
+        if *t == Ty::Error {
+            return self.bad(span);
+        }
+        if t.kind() < 0 {
+            return self.own("(join)", &[&t], vec![r, by], Ty::Str, span);
+        }
+        let kind = self.plain(TKind::Int(t.kind()), Ty::Int, span);
         self.native(&natives::JOIN, vec![r, by, kind], span)
     }
 
@@ -355,7 +352,7 @@ impl Checker<'_> {
     }
 
     fn no_order(&mut self, t: &Ty, name: &str, at: Span) -> bool {
-        let ordered = matches!(t, Ty::Int | Ty::Byte | Ty::Float | Ty::Float32 | Ty::Str | Ty::Error);
+        let ordered = t.is_number() || matches!(t, Ty::Str | Ty::Error);
         if !ordered {
             let msg = format!("{} has no order", self.name(t));
             let help = format!("compare what matters: `xs.map {{ |x| … }}.{name}`, or `xs.sort_by {{ |x| … }}.first`");
@@ -422,7 +419,7 @@ impl Checker<'_> {
     fn look_for(&mut self, r: TExpr, t: &Ty, name: &str, what: &Expr, span: Span) -> TExpr {
         let mut out = Vec::new();
         let r = self.hold(r, &mut out);
-        let what = self.typed(what, if *t == Ty::Byte { &Ty::Int } else { t });
+        let what = self.typed(what, &t.wide().unwrap_or(t.clone()));
         if what.ty == Ty::Error {
             return what;
         }
@@ -453,7 +450,7 @@ impl Checker<'_> {
     }
 
     fn of_number(&mut self, r: TExpr, name: &str, args: &[&Expr], span: Span) -> Result<TExpr, TExpr> {
-        let whole = matches!(r.ty, Ty::Int | Ty::Byte);
+        let whole = r.ty == Ty::Int;
         match name {
             "clamp" => {
                 let t = if whole { Ty::Int } else { r.ty.clone() };
@@ -556,7 +553,7 @@ impl Checker<'_> {
     /// `text * 3` and `xs + ys`.
     pub fn library_bin(&mut self, op: BinOp, l: &TExpr, r: &TExpr, span: Span) -> Option<TExpr> {
         match (op, &l.ty, &r.ty) {
-            (BinOp::Mul, Ty::Str, Ty::Int | Ty::Byte) => {
+            (BinOp::Mul, Ty::Str, t) if t.is_whole() => {
                 let n = self.coerce(r.clone(), &Ty::Int);
                 Some(self.native(&natives::REPEAT, vec![l.clone(), n], span))
             }
@@ -577,7 +574,7 @@ impl Checker<'_> {
             Ty::Float | Ty::Float32 if name == "int" => {
                 self.plain(TKind::Builtin(Builtin::FloatToInt, vec![x]), Ty::Int, span)
             }
-            Ty::Int | Ty::Byte | Ty::Float | Ty::Float32 => TExpr { span, ..self.coerce(x, &to) },
+            ref t if t.is_number() => TExpr { span, ..self.coerce(x, &to) },
             _ => {
                 let msg = format!("`{name}` takes a String or a number, and this is {}", self.name(&x.ty));
                 self.err(Diag::new("E0202", x.span, msg));

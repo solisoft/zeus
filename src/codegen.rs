@@ -105,13 +105,21 @@ declare float @llvm.log.f32(float)
 declare float @llvm.log2.f32(float)
 declare float @llvm.log10.f32(float)
 declare float @llvm.pow.f32(float, float)
+declare i64 @zs_sum_int8(ptr) nounwind memory(read)
+declare i64 @zs_sum_int16(ptr) nounwind memory(read)
+declare i64 @zs_sum_int32(ptr) nounwind memory(read)
+declare double @zs_sum_float16(ptr) nounwind memory(read)
+declare i64 @zs_dot_byte(ptr, ptr, i32, i32) nounwind
+declare i64 @zs_dot_int8(ptr, ptr, i32, i32) nounwind
+declare i64 @zs_dot_int16(ptr, ptr, i32, i32) nounwind
+declare i64 @zs_dot_int32(ptr, ptr, i1 zeroext, i32, i32) nounwind
+declare double @zs_dot_float16(ptr, ptr, i32, i32) nounwind
+declare void @zs_fail_fit(i64, i32, i32, i32) cold noreturn nounwind
 declare i64 @zs_power(i64, i64, i1 zeroext, i32, i32) nounwind
-declare double @llvm.floor.f64(double)
-declare double @llvm.ceil.f64(double)
-declare double @llvm.round.f64(double)
-declare float @llvm.floor.f32(float)
-declare float @llvm.ceil.f32(float)
-declare float @llvm.round.f32(float)
+declare double @llvm.copysign.f64(double, double)
+declare float @llvm.copysign.f32(float, float)
+declare i64 @llvm.ssub.sat.i64(i64, i64)
+declare i64 @llvm.sadd.sat.i64(i64, i64)
 ";
 
 /// The functions of `Math` that LLVM knows by itself.
@@ -129,6 +137,73 @@ const OF_C: [(&str, usize); 9] = [
     ("hypot", 2),
 ];
 
+/// Between `Float16` and the others, with whole numbers only: the same everywhere,
+/// and LLVM does several at once.
+const HALF: &str = "
+define internal float @half.to.float(i16 %h) alwaysinline nounwind {
+  %w = zext i16 %h to i32
+  %rest = and i32 %w, 32767
+  %minus = and i32 %w, 32768
+  %sign = shl i32 %minus, 16
+  %wide = shl i32 %rest, 13
+  %usual = add i32 %wide, 939524096
+  %endless = add i32 %wide, 1879048192
+  %tiny = add i32 %wide, 947912704
+  %tiny.f = bitcast i32 %tiny to float
+  %tiny.g = fsub float %tiny.f, 0x3F10000000000000
+  %tiny.i = bitcast float %tiny.g to i32
+  %is.endless = icmp uge i32 %rest, 31744
+  %is.tiny = icmp ult i32 %rest, 1024
+  %a = select i1 %is.endless, i32 %endless, i32 %usual
+  %b = select i1 %is.tiny, i32 %tiny.i, i32 %a
+  %c = or i32 %b, %sign
+  %f = bitcast i32 %c to float
+  ret float %f
+}
+define internal i16 @half.of.float(float %f) alwaysinline nounwind {
+  %w = bitcast float %f to i32
+  %rest = and i32 %w, 2147483647
+  %high = lshr i32 %w, 16
+  %sign = and i32 %high, 32768
+  %no.number = icmp ugt i32 %rest, 2139095040
+  %endless = select i1 %no.number, i32 32256, i32 31744
+  %rest.f = bitcast i32 %rest to float
+  %tiny.f = fadd float %rest.f, 5.0e-1
+  %tiny.i = bitcast float %tiny.f to i32
+  %tiny = sub i32 %tiny.i, 1056964608
+  %last = lshr i32 %rest, 13
+  %odd = and i32 %last, 1
+  %moved = add i32 %rest, -939520001
+  %even = add i32 %moved, %odd
+  %usual = lshr i32 %even, 13
+  %is.endless = icmp uge i32 %rest, 1199570944
+  %is.tiny = icmp ult i32 %rest, 947912704
+  %a = select i1 %is.endless, i32 %endless, i32 %usual
+  %b = select i1 %is.tiny, i32 %tiny, i32 %a
+  %c = or i32 %b, %sign
+  %h = trunc i32 %c to i16
+  ret i16 %h
+}
+; A float between the two would be rounded twice, unless its last bit says that
+; something was lost.
+define internal i16 @half.of.double(double %d) alwaysinline nounwind {
+  %f = fptrunc double %d to float
+  %back = fpext float %f to double
+  %lost = fcmp one double %back, %d
+  %size = call double @llvm.fabs.f64(double %d)
+  %size.f = call double @llvm.fabs.f64(double %back)
+  %more = fcmp ogt double %size.f, %size
+  %bits = bitcast float %f to i32
+  %less = add i32 %bits, -1
+  %cut = select i1 %more, i32 %less, i32 %bits
+  %odd = or i32 %cut, 1
+  %all = select i1 %lost, i32 %odd, i32 %bits
+  %g = bitcast i32 %all to float
+  %h = call i16 @half.of.float(float %g)
+  ret i16 %h
+}
+";
+
 // An array's header is never written by a write to its elements. Telling LLVM
 // so lets it keep the length and the data pointer in registers inside a loop.
 const TBAA: &str = "
@@ -145,6 +220,12 @@ const TBAA: &str = "
 !14 = !{!4, !4, i64 0}
 !15 = !{!5, !5, i64 0}
 !16 = !{!6, !6, i64 0}
+!21 = !{!\"int16\", !2, i64 0}
+!22 = !{!21, !21, i64 0}
+!23 = !{!\"int32\", !2, i64 0}
+!24 = !{!23, !23, i64 0}
+!25 = !{!\"float16\", !2, i64 0}
+!26 = !{!25, !25, i64 0}
 ";
 const HDR: &str = ", !tbaa !11";
 // Fields of `%hash`, which starts like `%arr`.
@@ -412,6 +493,9 @@ impl<'a> Gen<'a> {
                 );
             }
         }
+        if out.contains("@half.") {
+            out.push_str(HALF);
+        }
         out.push_str("@.true = private unnamed_addr constant [4 x i8] c\"true\"\n");
         out.push_str("@.false = private unnamed_addr constant [5 x i8] c\"false\"\n");
         out.push_str(&globals);
@@ -439,7 +523,10 @@ impl<'a> Gen<'a> {
             Ty::Float => "double".into(),
             Ty::Float32 => "float".into(),
             Ty::Bool => "i1".into(),
-            Ty::Byte => "i8".into(),
+            Ty::Byte | Ty::Int8 => "i8".into(),
+            // The bits: the few processors that compute with them are not asked to.
+            Ty::Int16 | Ty::Float16 => "i16".into(),
+            Ty::Int32 => "i32".into(),
             Ty::Str => "%str".into(),
             Ty::Array(_) | Ty::Hash(..) => "ptr".into(),
             Ty::Fn(..) => "%fn".into(),
@@ -460,7 +547,10 @@ impl<'a> Gen<'a> {
             Ty::Int => ", !tbaa !13",
             Ty::Float => ", !tbaa !14",
             Ty::Float32 => ", !tbaa !16",
-            Ty::Bool | Ty::Byte => ", !tbaa !15",
+            Ty::Bool | Ty::Byte | Ty::Int8 => ", !tbaa !15",
+            Ty::Int16 => ", !tbaa !22",
+            Ty::Int32 => ", !tbaa !24",
+            Ty::Float16 => ", !tbaa !26",
             _ => ", !tbaa !12",
         }
     }
@@ -576,8 +666,9 @@ impl<'a> Gen<'a> {
         let types: Vec<String> = f.params.iter().map(|(_, t)| self.reg(t)).collect();
         let ret = self.reg(&f.ret);
         if f.kind == FnKind::Extern {
-            let params: Vec<String> = types.iter().map(|t| c_reg(t)).collect();
-            let lead = if matches!(ret.as_str(), "i1" | "i8") { "zeroext " } else { "" };
+            let params: Vec<String> =
+                f.params.iter().zip(&types).map(|((_, t), r)| format!("{r}{}", extended(t))).collect();
+            let lead = format!("{} ", extended(&f.ret));
             return (format!("declare {lead}{ret} @{}({}) nounwind\n", f.name, params.join(", ")), String::new());
         }
         self.body.clear();
@@ -952,7 +1043,7 @@ impl<'a> Gen<'a> {
                     let _ = writeln!(code, "  %v{i} = icmp ne i8 %a{i}, 0");
                 }
                 _ => {
-                    let _ = write!(p, ", {r}{} %a{i}", if *t == Ty::Byte { " zeroext" } else { "" });
+                    let _ = write!(p, ", {r}{} %a{i}", extended(t));
                 }
             }
             let loaded = matches!(t, Ty::Str | Ty::Bool);
@@ -1557,6 +1648,7 @@ impl<'a> Gen<'a> {
         match &e.kind {
             TKind::Int(v) => v.to_string(),
             // LLVM writes a float as the double of the same value.
+            TKind::Float(v) if e.ty == Ty::Float16 => half(*v).to_string(),
             TKind::Float(v) if e.ty == Ty::Float32 => format!("0x{:016X}", f64::from(*v as f32).to_bits()),
             TKind::Float(v) => format!("0x{:016X}", v.to_bits()),
             TKind::Bool(v) => v.to_string(),
@@ -1621,16 +1713,15 @@ impl<'a> Gen<'a> {
                 }
                 for a in args {
                     let v = self.expr(a);
-                    let t = self.reg(&a.ty);
-                    list.push(format!("{} {v}", if c { c_reg(&t) } else { t }));
+                    list.push(format!("{}{} {v}", self.reg(&a.ty), if c { extended(&a.ty) } else { "" }));
                 }
                 let name = if c { f.name.clone() } else { format!("\"z.{}\"", f.symbol) };
                 let conv = match (c, &f.ret) {
-                    (true, Ty::Bool | Ty::Byte) => "zeroext ",
-                    (true, _) => "",
+                    (true, t) => extended(t).trim_start(),
                     (false, _) => "fastcc ",
                 };
-                let call = format!("call {conv}{} @{name}({})", self.reg(&f.ret), list.join(", "));
+                let space = if conv.is_empty() || conv.ends_with(' ') { "" } else { " " };
+                let call = format!("call {conv}{space}{} @{name}({})", self.reg(&f.ret), list.join(", "));
                 if f.ret == Ty::Void {
                     self.line(&call);
                     return String::new();
@@ -1957,7 +2048,7 @@ impl<'a> Gen<'a> {
         match op {
             // With a number that cannot be negative on the right, WebAssembly
             // needs one comparison less.
-            BinOp::Add if matches!(l.kind, TKind::Builtin(Builtin::ByteToInt, _)) => self.arith("add", &b, &a, span),
+            BinOp::Add if matches!(l.kind, TKind::Builtin(Builtin::Widen, _)) => self.arith("add", &b, &a, span),
             BinOp::Add => self.arith("add", &a, &b, span),
             BinOp::Sub => self.arith("sub", &a, &b, span),
             BinOp::Mul => self.arith("mul", &a, &b, span),
@@ -2074,13 +2165,7 @@ impl<'a> Gen<'a> {
                 let (Ty::Array(t), Some(Ty::Array(key))) = (&args[0].ty, args.last().map(|a| &a.ty)) else {
                     return "null".into();
                 };
-                let kind = match **key {
-                    Ty::Float => 1,
-                    Ty::Float32 => 2,
-                    Ty::Byte | Ty::Bool => 3,
-                    Ty::Str => 4,
-                    _ => 0,
-                };
+                let kind = key.kind();
                 let (keys, size) = (v.last().cloned().unwrap_or_default(), self.size(t));
                 self.tmp(&format!("call ptr @zs_sort(ptr {arena}, ptr {}, i64 {size}, ptr {keys}, i32 {kind})", v[0]))
             }
@@ -2212,15 +2297,26 @@ impl<'a> Gen<'a> {
                 }
                 self.tmp(&format!("call i64 @llvm.abs.i64(i64 {}, i1 false)", v[0]))
             }
-            B::Floor | B::Ceil | B::Round => {
-                let f = match b {
-                    B::Floor => "floor",
-                    B::Ceil => "ceil",
-                    _ => "round",
+            // The oldest processors have no instruction for these, only the one
+            // that drops the decimals.
+            B::Round => {
+                // Just under 0.5, or the number before it would become 1.
+                let (t, size, half) = match args[0].ty {
+                    Ty::Float32 => ("float", "f32", "0x3FDFFFFFE0000000"),
+                    _ => ("double", "f64", "0x3FDFFFFFFFFFFFFF"),
                 };
-                let (t, size) = if args[0].ty == Ty::Float32 { ("float", "f32") } else { ("double", "f64") };
-                let x = self.tmp(&format!("call {t} @llvm.{f}.{size}({t} {})", v[0]));
+                let by = self.tmp(&format!("call {t} @llvm.copysign.{size}({t} {half}, {t} {})", v[0]));
+                let x = self.tmp(&format!("fadd {t} {}, {by}", v[0]));
                 self.whole(&args[0].ty, &x)
+            }
+            B::Floor | B::Ceil => {
+                let (test, op) = if b == B::Floor { ("ogt", "ssub") } else { ("olt", "sadd") };
+                let t = self.reg(&args[0].ty);
+                let n = self.whole(&args[0].ty, &v[0]);
+                let back = self.tmp(&format!("sitofp i64 {n} to {t}"));
+                let far = self.tmp(&format!("fcmp {test} {t} {back}, {}", v[0]));
+                let one = self.tmp(&format!("zext i1 {far} to i64"));
+                self.tmp(&format!("call i64 @llvm.{op}.sat.i64(i64 {n}, i64 {one})"))
             }
             B::ToStr => {
                 let v = &v[0];
@@ -2235,8 +2331,6 @@ impl<'a> Gen<'a> {
                         self.tmp(&format!("load %str, ptr {out}"))
                     }
                     _ => {
-                        let byte = args[0].ty == Ty::Byte;
-                        let v = if byte { self.tmp(&format!("zext i8 {v} to i64")) } else { v.clone() };
                         let out = self.slot("%str");
                         self.line(&format!("call void @zs_int_str(ptr {out}, ptr {arena}, i64 {v})"));
                         self.tmp(&format!("load %str, ptr {out}"))
@@ -2244,8 +2338,7 @@ impl<'a> Gen<'a> {
                 }
             }
             B::IntToFloat => self.tmp(&format!("sitofp i64 {} to {}", v[0], self.reg(&e.ty))),
-            B::ToFloat if e.ty == Ty::Float32 => self.tmp(&format!("fptrunc double {} to float", v[0])),
-            B::ToFloat => self.widen(&args[0], &v[0]),
+            B::ToFloat => self.resize(&args[0].ty, &e.ty, &v[0]),
             B::FloatToInt => self.whole(&args[0].ty, &v[0]),
             B::Sum | B::Dot => {
                 let Ty::Array(t) = &args[0].ty else { return "undef".into() };
@@ -2253,7 +2346,11 @@ impl<'a> Gen<'a> {
                 let (name, ret, check) = match **t {
                     Ty::Int => ("int", "i64", check.as_str()),
                     Ty::Byte => ("byte", "i64", ""),
+                    Ty::Int8 => ("int8", "i64", ""),
+                    Ty::Int16 => ("int16", "i64", ""),
+                    Ty::Int32 => ("int32", "i64", if b == B::Dot { check.as_str() } else { "" }),
                     Ty::Float32 => ("float32", "double", ""),
+                    Ty::Float16 => ("float16", "double", ""),
                     _ => ("float", "double", ""),
                 };
                 let call = if b == B::Dot {
@@ -2265,15 +2362,38 @@ impl<'a> Gen<'a> {
                 };
                 self.tmp(&format!("call {ret} {call}"))
             }
-            B::ByteToInt => self.tmp(&format!("zext i8 {} to i64", v[0])),
-            B::IntToByte => self.tmp(&format!("trunc i64 {} to i8", v[0])),
+            B::Widen => {
+                let how = if args[0].ty == Ty::Byte { "zext" } else { "sext" };
+                self.tmp(&format!("{how} {} {} to i64", self.reg(&args[0].ty), v[0]))
+            }
+            B::Narrow => {
+                let t = self.reg(&e.ty);
+                let small = self.tmp(&format!("trunc i64 {} to {t}", v[0]));
+                if e.ty != Ty::Byte && self.opts.overflow {
+                    let back = self.tmp(&format!("sext {t} {small} to i64"));
+                    let ok = self.tmp(&format!("icmp eq i64 {back}, {}", v[0]));
+                    self.guard(&ok, &format!("@zs_fail_fit(i64 {}, i32 {}, {at})", v[0], &t[1..]));
+                }
+                small
+            }
             B::Native(n) => self.native(n, args, &v, &at, &e.ty),
         }
     }
 
-    /// A float of any size, as a double.
-    fn widen(&mut self, a: &TExpr, v: &str) -> String {
-        if a.ty == Ty::Float32 { self.tmp(&format!("fpext float {v} to double")) } else { v.to_string() }
+    /// A float in another size.
+    fn resize(&mut self, from: &Ty, to: &Ty, v: &str) -> String {
+        match (from, to) {
+            (Ty::Float, Ty::Float32) => self.tmp(&format!("fptrunc double {v} to float")),
+            (Ty::Float32, Ty::Float) => self.tmp(&format!("fpext float {v} to double")),
+            (Ty::Float, Ty::Float16) => self.tmp(&format!("call i16 @half.of.double(double {v})")),
+            (Ty::Float32, Ty::Float16) => self.tmp(&format!("call i16 @half.of.float(float {v})")),
+            (Ty::Float16, Ty::Float32) => self.tmp(&format!("call float @half.to.float(i16 {v})")),
+            (Ty::Float16, Ty::Float) => {
+                let x = self.resize(from, &Ty::Float32, v);
+                self.resize(&Ty::Float32, to, &x)
+            }
+            _ => v.to_string(),
+        }
     }
 
     /// The whole number of a float. A float too large for it gives the largest one.
@@ -2296,10 +2416,6 @@ impl<'a> Gen<'a> {
             }
             Ty::Float => self.line(&format!("call void @zs_print_float(double {v})")),
             Ty::Float32 => self.line(&format!("call void @zs_print_float32(float {v})")),
-            Ty::Byte => {
-                let v = self.tmp(&format!("zext i8 {v} to i64"));
-                self.line(&format!("call void @zs_print_int(i64 {v})"));
-            }
             Ty::Bool => {
                 let s =
                     self.tmp(&format!("select i1 {v}, %str {{ ptr @.true, i64 4 }}, %str {{ ptr @.false, i64 5 }}"));
@@ -2309,6 +2425,34 @@ impl<'a> Gen<'a> {
             _ => self.line(&format!("call void @zs_print_int(i64 {v})")),
         }
     }
+}
+
+/// How C passes a small value: the rest of its register is filled.
+fn extended(t: &Ty) -> &'static str {
+    match t {
+        Ty::Bool | Ty::Byte => " zeroext",
+        Ty::Int8 | Ty::Int16 => " signext",
+        _ => "",
+    }
+}
+
+/// The bits of the `Float16` that is the nearest to a number.
+fn half(x: f64) -> u16 {
+    let sign = if x.is_sign_negative() { 0x8000 } else { 0 };
+    let x = x.abs();
+    if x.is_nan() {
+        return 0x7e00;
+    }
+    if x >= 65520.0 {
+        return sign | 0x7c00;
+    }
+    // The smallest ones are 2^-24 apart, and the others have 11 bits.
+    let power = ((x.to_bits() >> 52) as i32 - 1023).max(-14);
+    let steps = x * 2f64.powi(10 - power); // exact
+    let whole = steps.floor();
+    let up = steps - whole > 0.5 || steps - whole == 0.5 && whole % 2.0 == 1.0;
+    let bits = (((power + 14) as i64) << 10) + whole as i64 + i64::from(up);
+    sign | bits as u16
 }
 
 /// Where a statement is, from the first thing it computes.
@@ -2453,11 +2597,6 @@ fn copies(body: &str, me: &str) -> usize {
     let (lines, calls) = (body.lines().count(), body.matches(me).count());
     let size = |n: u32| (0..=n).map(|i| lines * calls.pow(i)).sum::<usize>();
     if calls == 0 { 0 } else { (0..=2).rev().find(|&n| size(n) <= 300).unwrap_or(0) as usize }
-}
-
-/// C passes a bool or a byte with the rest of its register cleared.
-fn c_reg(t: &str) -> String {
-    if matches!(t, "i1" | "i8") { format!("{t} zeroext") } else { t.to_string() }
 }
 
 fn int_cmp(op: BinOp) -> &'static str {

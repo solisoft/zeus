@@ -85,9 +85,10 @@ impl Checker<'_> {
         }
         // The small ones first, next to the number of the variant.
         let size = |t: &Ty| match t {
-            Ty::Bool | Ty::Byte => 0,
-            Ty::Float32 => 1,
-            _ => 2,
+            Ty::Bool | Ty::Byte | Ty::Int8 => 0,
+            Ty::Int16 | Ty::Float16 => 1,
+            Ty::Int32 | Ty::Float32 => 2,
+            _ => 3,
         };
         let mut order: Vec<usize> = (0..slots.len()).collect();
         order.sort_by_key(|k| size(&slots[*k].1));
@@ -162,7 +163,7 @@ impl Checker<'_> {
 
     pub fn is_variant(&self, e: &TExpr, k: usize, span: Span) -> TExpr {
         let number = self.plain(TKind::Field(Box::new(e.clone()), 0), Ty::Byte, span);
-        let number = self.plain(TKind::Builtin(Builtin::ByteToInt, vec![number]), Ty::Int, span);
+        let number = self.plain(TKind::Builtin(Builtin::Widen, vec![number]), Ty::Int, span);
         let k = self.plain(TKind::Int(k as i64), Ty::Int, span);
         self.plain(TKind::Bin(BinOp::Eq, Box::new(number), Box::new(k)), Ty::Bool, span)
     }

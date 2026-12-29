@@ -38,6 +38,8 @@ Loading a library runs native code with the rights of the application. Never bui
 | `Float[]`, `Float32[]` | an array, or a [`Floats`](#floats) | an array |
 | `Byte[]` | an array, or a string or `Bytes` that the function only reads | `Bytes` |
 
+`Int8`, `Int16`, `Int32` and `Float16` do not cross: Soli has no array of them to give.
+
 An array that a function returns is a new one, even when it returns one of its arguments. Structs, hashes, arrays of arrays and values that may be `nil` do not cross.
 
 An argument of the wrong type is an error that names it, such as `` Stats.summary: `xs[1]` must be a Float, got string ``.

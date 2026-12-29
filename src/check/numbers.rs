@@ -34,6 +34,7 @@ impl Checker<'_> {
             return self.no_maths((name, at), args, span);
         }
         let values: Vec<TExpr> = args.iter().map(|a| self.value(&a.value, None)).collect();
+        let values: Vec<TExpr> = values.into_iter().map(|v| self.wide(v)).collect();
         let wanted = if TWO.contains(&name) { 2 } else { known.is_some() as usize };
         if !self.count(&format!("`Math.{name}`"), wanted, values.len(), span) {
             return self.bad(span);
@@ -47,7 +48,7 @@ impl Checker<'_> {
 
     /// Calls a function on floats, all of the same type.
     fn floats(&mut self, f: &'static &'static str, args: Vec<TExpr>, span: Span) -> TExpr {
-        if let Some(a) = args.iter().find(|a| !matches!(a.ty, Ty::Int | Ty::Byte | Ty::Float | Ty::Float32)) {
+        if let Some(a) = args.iter().find(|a| !a.ty.is_number()) {
             if a.ty != Ty::Error {
                 let what = if *f == "pow" { "`pow`".to_string() } else { format!("`Math.{f}`") };
                 let msg = format!("{what} takes numbers, and got {}", self.name(&a.ty));
@@ -68,8 +69,7 @@ impl Checker<'_> {
 
     /// `x.exp`, which is `Math.exp(x)`.
     pub fn in_maths(&self, t: &Ty, x: Span, name: &str, alone: bool) -> Option<String> {
-        let number = matches!(t, Ty::Int | Ty::Byte | Ty::Float | Ty::Float32);
-        let there = number && alone && ONE.contains(&name);
+        let there = t.is_number() && alone && ONE.contains(&name);
         there.then(|| format!("Math.{name}({})", &self.src.text[x.start..x.end]))
     }
 
@@ -110,7 +110,7 @@ impl Checker<'_> {
 
     /// The methods of numbers that are listed above.
     pub fn of_maths(&mut self, r: TExpr, name: &str, args: &[&Expr], span: Span) -> Result<TExpr, TExpr> {
-        let whole = matches!(r.ty, Ty::Int | Ty::Byte);
+        let whole = r.ty == Ty::Int;
         let all = if whole { OF_INT } else { OF_FLOAT };
         let Some(name) = all.iter().find(|n| **n == name) else { return Err(r) };
         let wanted = match *name {
@@ -123,12 +123,12 @@ impl Checker<'_> {
             self.count(&format!("`{name}`"), wanted, args.len(), span);
             return Ok(self.bad(span));
         }
-        let r = if r.ty == Ty::Byte { self.coerce(r, &Ty::Int) } else { r };
         let int = |c: &Self, n| c.plain(TKind::Int(n), Ty::Int, span);
         Ok(match *name {
             "pow" => {
                 let by = self.value(args[0], None);
-                if whole && matches!(by.ty, Ty::Int | Ty::Byte) {
+                let by = self.wide(by);
+                if whole && by.ty.is_whole() {
                     let by = self.coerce(by, &Ty::Int);
                     return Ok(self.plain(TKind::Builtin(Builtin::Power, vec![r, by]), Ty::Int, span));
                 }
