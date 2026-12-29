@@ -18,7 +18,7 @@ Not released yet.
 
 **Libraries**
 
-- An `export def` can return an array of numbers or of `Bool`: Python receives an `array.array`, and C an address and a length. [From C](/docs/c#the-header), [from Python](/docs/python#what-crosses)
+- An `export def` can return an array of numbers or of `Bool`: Soli receives an array, Python an `array.array`, and C an address and a length. [From Soli](/docs/soli#what-crosses), [from Python](/docs/python#what-crosses), [from C](/docs/c#the-header)
 
 **Speed**
 

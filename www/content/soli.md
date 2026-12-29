@@ -30,13 +30,14 @@ Loading a library runs native code with the rights of the application. Never bui
 |---|---|---|
 | `Int` | an integer | an integer |
 | `Float` | a float or an integer | a float |
+| `Float32` | the same, rounded to 32 bits | a float |
 | `Bool` | a boolean | a boolean |
 | `Byte` | an integer from 0 to 255 | an integer |
 | `String` | a string | a string |
-| `Int[]`, `Float[]`, `Bool[]` | an array | |
-| `Byte[]` | an array, or a string or `Bytes` that the function only reads | |
+| `Int[]`, `Float[]`, `Float32[]`, `Bool[]` | an array | an array |
+| `Byte[]` | an array, or a string or `Bytes` that the function only reads | `Bytes` |
 
-`Float32` and arrays as results do not cross yet: Soli refuses a library with a function that has one.
+An array that a function returns is a new one, even when it returns one of its arguments. Structs, hashes, arrays of arrays and values that may be `nil` do not cross.
 
 An argument of the wrong type is an error that names it, such as `` Stats.summary: `xs[1]` must be a Float, got string ``.
 
