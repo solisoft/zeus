@@ -38,15 +38,22 @@ static char *fmt_int(char *end, int64_t v) {
 
 // ---- failure ---------------------------------------------------------------
 
-// The files of the program, and how many lines come before each: a line number
-// counts from the first line of the first file. A null name ends the table.
-typedef struct { const char *name; int32_t before; } ZFile;
-extern const ZFile zs_files[] __attribute__((visibility("hidden")));
+// Where each function starts, in the order of their numbers. The first one is
+// for a failure without a place.
+typedef struct { const char *file; uint32_t function; int32_t line; } ZStart;
+extern const ZStart zs_starts[] __attribute__((visibility("hidden")));
+extern const int64_t zs_start_count __attribute__((visibility("hidden")));
 
-static const ZFile *file_of(int32_t line) {
-  const ZFile *file = zs_files;
-  while (file[1].name && line > file[1].before) file++;
-  return file;
+typedef struct { const char *file; int32_t line, col; } ZPlace;
+
+static ZPlace place_of(ZAt at) {
+  int64_t first = 0, after = zs_start_count;
+  while (after - first > 1) {
+    int64_t half = (first + after) / 2;
+    if (zs_starts[half].function <= at >> 32) first = half; else after = half;
+  }
+  const ZStart *s = &zs_starts[first];
+  return (ZPlace){s->file, s->line + (int32_t)(at >> 16 & 0xffff), (int32_t)(at & 0xffff)};
 }
 
 _Thread_local ZArena *z_top;
@@ -87,12 +94,12 @@ __attribute__((cold)) static void caught(ZGuard *g, ZFailure f) {
     // Without memory for the text there is a new failure, which comes here and
     // finds this one.
     g->to = NULL;
-    *to = (ZFailure){{"out of memory", 13}, f.line, f.col, 0};
+    *to = (ZFailure){{"out of memory", 13}, f.at, 0};
     ZMessage place = {.len = 0};
-    if (g->shown && !f.thrown && f.line) {
-      const ZFile *file = file_of(f.line);
-      SAY(&place, " at "), say(&place, file->name, length(file->name));
-      SAY(&place, ":"), say_int(&place, f.line - file->before), SAY(&place, ":"), say_int(&place, f.col);
+    if (g->shown && !f.thrown && f.at) {
+      ZPlace p = place_of(f.at);
+      SAY(&place, " at "), say(&place, p.file, length(p.file));
+      SAY(&place, ":"), say_int(&place, p.line), SAY(&place, ":"), say_int(&place, p.col);
     }
     char *text = zs_alloc(g->arena, f.message.len + (int64_t)place.len);
     memcpy(text, f.message.ptr, (size_t)f.message.len);
@@ -107,11 +114,11 @@ _Noreturn __attribute__((cold)) static void fail(ZFailure f) {
   if (z_guard && z_guard->caught) z_guard->caught(z_guard, f);
   leave(&f);
 }
-_Noreturn __attribute__((cold)) void zs_fail(int32_t line, int32_t col, const char *msg) {
-  fail((ZFailure){{msg, (int64_t)length(msg)}, line, col, 0});
+_Noreturn __attribute__((cold)) void zs_fail(ZAt at, const char *msg) {
+  fail((ZFailure){{msg, (int64_t)length(msg)}, at, 0});
 }
-_Noreturn __attribute__((cold)) void zs_fail_user(const ZStr *s, int32_t line, int32_t col) {
-  fail((ZFailure){*s, line, col, 1});
+_Noreturn __attribute__((cold)) void zs_fail_user(const ZStr *s, ZAt at) {
+  fail((ZFailure){*s, at, 1});
 }
 // After a `finally`.
 _Noreturn __attribute__((cold)) void zs_fail_again(const ZFailure *f) { fail(*f); }
@@ -120,51 +127,51 @@ _Noreturn __attribute__((cold)) void zs_fail_again(const ZFailure *f) { fail(*f)
 typedef int32_t ZBody(void *env);
 enum { FAILED = -1 };
 
-_Noreturn __attribute__((cold)) void zs_fail_index(int64_t i, int64_t len, int32_t line, int32_t col) {
+_Noreturn __attribute__((cold)) void zs_fail_index(int64_t i, int64_t len, ZAt at) {
   ZMessage m = {.len = 0};
   SAY(&m, "index "), say_int(&m, i), SAY(&m, " is out of bounds (length "), say_int(&m, len), SAY(&m, ")");
-  zs_fail(line, col, m.text);
+  zs_fail(at, m.text);
 }
 // `count` elements from `i` on, for a vector.
-_Noreturn __attribute__((cold)) void zs_fail_lanes(int64_t i, int64_t count, int64_t len, int32_t line, int32_t col) {
+_Noreturn __attribute__((cold)) void zs_fail_lanes(int64_t i, int64_t count, int64_t len, ZAt at) {
   ZMessage m = {.len = 0};
   say_int(&m, count), SAY(&m, " elements from index "), say_int(&m, i);
   SAY(&m, " are out of bounds (length "), say_int(&m, len), SAY(&m, ")");
-  zs_fail(line, col, m.text);
+  zs_fail(at, m.text);
 }
-_Noreturn __attribute__((cold)) void zs_fail_overflow(int32_t line, int32_t col) {
-  zs_fail(line, col, "integer overflow: the result does not fit in an Int");
+_Noreturn __attribute__((cold)) void zs_fail_overflow(ZAt at) {
+  zs_fail(at, "integer overflow: the result does not fit in an Int");
 }
-_Noreturn __attribute__((cold)) void zs_fail_fit(int64_t v, int32_t bits, int32_t line, int32_t col) {
+_Noreturn __attribute__((cold)) void zs_fail_fit(int64_t v, int32_t bits, ZAt at) {
   ZMessage m = {.len = 0};
   say_int(&m, v), SAY(&m, " does not fit in Int"), say_int(&m, bits);
-  zs_fail(line, col, m.text);
+  zs_fail(at, m.text);
 }
-_Noreturn __attribute__((cold)) void zs_fail_zero(int32_t line, int32_t col) { zs_fail(line, col, "division by zero"); }
-_Noreturn __attribute__((cold)) void zs_fail_empty(int32_t line, int32_t col) { zs_fail(line, col, "`pop` on an empty array"); }
-_Noreturn __attribute__((cold)) void zs_fail_deep(int32_t line, int32_t col) {
-  zs_fail(line, col, "too many nested calls: this function calls itself too deeply, or without end");
+_Noreturn __attribute__((cold)) void zs_fail_zero(ZAt at) { zs_fail(at, "division by zero"); }
+_Noreturn __attribute__((cold)) void zs_fail_empty(ZAt at) { zs_fail(at, "`pop` on an empty array"); }
+_Noreturn __attribute__((cold)) void zs_fail_deep(ZAt at) {
+  zs_fail(at, "too many nested calls: this function calls itself too deeply, or without end");
 }
-_Noreturn __attribute__((cold)) void zs_fail_assert(int32_t line, int32_t col) { zs_fail(line, col, "assertion failed"); }
-_Noreturn __attribute__((cold)) void zs_fail_key_int(int64_t key, int32_t line, int32_t col) {
+_Noreturn __attribute__((cold)) void zs_fail_assert(ZAt at) { zs_fail(at, "assertion failed"); }
+_Noreturn __attribute__((cold)) void zs_fail_key_int(int64_t key, ZAt at) {
   ZMessage m = {.len = 0};
   SAY(&m, "the key "), say_int(&m, key), SAY(&m, " is not in the hash");
-  zs_fail(line, col, m.text);
+  zs_fail(at, m.text);
 }
-_Noreturn __attribute__((cold)) void zs_fail_key_str(const ZStr *key, int32_t line, int32_t col) {
+_Noreturn __attribute__((cold)) void zs_fail_key_str(const ZStr *key, ZAt at) {
   ZMessage m = {.len = 0};
   SAY(&m, "the key \""), say(&m, key->ptr, key->len > 60 ? 60 : (size_t)key->len);
   if (key->len > 60) SAY(&m, "…");
   SAY(&m, "\" is not in the hash");
-  zs_fail(line, col, m.text);
+  zs_fail(at, m.text);
 }
-_Noreturn __attribute__((cold)) static void fail_power(int64_t n, int32_t line, int32_t col) {
+_Noreturn __attribute__((cold)) static void fail_power(int64_t n, ZAt at) {
   ZMessage m = {.len = 0};
   SAY(&m, "an Int has no power "), say_int(&m, n), SAY(&m, ": start from a Float, as in `n.to_f.pow("), say_int(&m, n), SAY(&m, ")`");
-  zs_fail(line, col, m.text);
+  zs_fail(at, m.text);
 }
-_Noreturn __attribute__((cold)) void zs_fail_walk(int32_t line, int32_t col) {
-  zs_fail(line, col, "a key was added to the hash during a loop over it");
+_Noreturn __attribute__((cold)) void zs_fail_walk(ZAt at) {
+  zs_fail(at, "a key was added to the hash during a loop over it");
 }
 
 // ---- arenas ----------------------------------------------------------------
@@ -214,7 +221,7 @@ __attribute__((noinline, cold)) static void *alloc_slow(ZArena *a, size_t size) 
 }
 
 void *zs_alloc(ZArena *a, int64_t bytes) {
-  if (sizeof(size_t) < 8 && bytes > INT32_MAX) zs_fail(0, 0, "out of memory");
+  if (sizeof(size_t) < 8 && bytes > INT32_MAX) zs_fail(0, "out of memory");
   size_t size = ((size_t)bytes + 15) & ~(size_t)15;
   if ((size_t)(a->end - a->ptr) >= size && a->ptr) {
     void *p = a->ptr;
@@ -224,10 +231,10 @@ void *zs_alloc(ZArena *a, int64_t bytes) {
   return alloc_slow(a, size);
 }
 
-ZArray *zs_array_new(ZArena *a, int64_t n, int64_t elem, int32_t line, int32_t col) {
+ZArray *zs_array_new(ZArena *a, int64_t n, int64_t elem, ZAt at) {
   int64_t bytes;
-  if (n < 0) zs_fail(line, col, "an array cannot have a negative length");
-  if (__builtin_mul_overflow(n, elem, &bytes) || bytes > INT64_MAX / 2) zs_fail(line, col, "this array is too large");
+  if (n < 0) zs_fail(at, "an array cannot have a negative length");
+  if (__builtin_mul_overflow(n, elem, &bytes) || bytes > INT64_MAX / 2) zs_fail(at, "this array is too large");
   ZArray *x = zs_alloc(a, sizeof *x);
   x->data = zs_alloc(a, bytes);
   x->len = x->cap = n;
@@ -406,7 +413,7 @@ static void sort_texts(ZKey *x, ZKey *other, int64_t n, const ZStr *texts, int64
 // The items of `x` in a new array, in the order of their keys.
 ZArray *zs_sort(ZArena *a, ZArray *x, int64_t size, ZArray *keys, int32_t kind) {
   int64_t n = x->len < keys->len ? x->len : keys->len;
-  ZArray *out = zs_array_new(a, n, size, 0, 0);
+  ZArray *out = zs_array_new(a, n, size, 0);
   if (n == 0) return out;
   ZArena work;
   zs_arena_open(&work);
@@ -530,7 +537,7 @@ __attribute__((noinline, cold)) static void hash_grow(ZHash *h, int64_t size) {
   char *from = h->entries;
   if (h->live > h->cap / 4 * 3 || !h->cap) {
     int64_t slots = h->cap ? (h->mask + 1) * 2 : 16;
-    if (slots > (int64_t)1 << 32) zs_fail(0, 0, "this hash is too large");
+    if (slots > (int64_t)1 << 32) zs_fail(0, "this hash is too large");
     // Both first: without memory, the hash stays as it was.
     uint64_t *index = zs_alloc(h->arena, slots * 8);
     h->entries = zs_alloc(h->arena, slots / 8 * 5 * size);
@@ -581,7 +588,7 @@ void zs_hash_delete(ZHash *h, IntEntry *e) {
 }
 // The keys or the values, which are at `from` in each pair.
 ZArray *zs_hash_list(ZArena *a, const ZHash *h, int64_t size, int64_t from, int64_t bytes) {
-  ZArray *x = zs_array_new(a, h->live, bytes, 0, 0);
+  ZArray *x = zs_array_new(a, h->live, bytes, 0);
   char *to = x->data;
   for (int64_t i = 0; i < h->len; i++) {
     char *e = h->entries + i * size;
@@ -637,21 +644,21 @@ SUMS(sum_float32, float, 16)
 WIDER(sum_float, double)
 WIDER(sum_float32, float)
 
-static void same_length(const ZArray *a, const ZArray *b, int32_t line, int32_t col) {
+static void same_length(const ZArray *a, const ZArray *b, ZAt at) {
   if (a->len == b->len) return;
   ZMessage m = {.len = 0};
   SAY(&m, "`dot` needs two arrays of the same length, and these have "), say_int(&m, a->len);
   SAY(&m, " and "), say_int(&m, b->len);
-  zs_fail(line, col, m.text);
+  zs_fail(at, m.text);
 }
 double zs_sum_float(const ZArray *a) { return sum_float_any((const double *)a->data, NULL, a->len); }
 double zs_sum_float32(const ZArray *a) { return sum_float32_any((const float *)a->data, NULL, a->len); }
-double zs_dot_float(const ZArray *a, const ZArray *b, int32_t line, int32_t col) {
-  same_length(a, b, line, col);
+double zs_dot_float(const ZArray *a, const ZArray *b, ZAt at) {
+  same_length(a, b, at);
   return sum_float_any((const double *)a->data, (const double *)b->data, a->len);
 }
-double zs_dot_float32(const ZArray *a, const ZArray *b, int32_t line, int32_t col) {
-  same_length(a, b, line, col);
+double zs_dot_float32(const ZArray *a, const ZArray *b, ZAt at) {
+  same_length(a, b, at);
   return sum_float32_any((const float *)a->data, (const float *)b->data, a->len);
 }
 // The lowest or the highest of `n` numbers, one or more. It is the one that a loop
@@ -715,8 +722,8 @@ EXTREME_ANY(max_int, int64_t, 16, >)
   } \
   WIDER_WHOLE(NAME, T) \
   int64_t zs_sum_##NAME(const ZArray *a) { return sum_##NAME((const T *)a->data, a->len); } \
-  int64_t zs_dot_##NAME(const ZArray *a, const ZArray *b, int32_t line, int32_t col) { \
-    same_length(a, b, line, col); \
+  int64_t zs_dot_##NAME(const ZArray *a, const ZArray *b, ZAt at) { \
+    same_length(a, b, at); \
     return dot_##NAME((const T *)a->data, (const T *)b->data, a->len); \
   }
 #ifdef __x86_64__
@@ -771,23 +778,23 @@ __attribute__((target("avx2"))) static double add_halves_avx2(const uint16_t *a,
 #else
 #define AVX2(CALL, ELSE) ELSE
 #endif
-int64_t zs_dot_int32(const ZArray *a, const ZArray *b, _Bool check, int32_t line, int32_t col) {
-  same_length(a, b, line, col);
+int64_t zs_dot_int32(const ZArray *a, const ZArray *b, _Bool check, ZAt at) {
+  same_length(a, b, at);
   const int32_t *x = (const int32_t *)a->data, *y = (const int32_t *)b->data;
   int64_t high, low;
   AVX2(halves_of_avx2(x, y, a->len, &high, &low), halves_of(x, y, a->len, &high, &low));
-  if (check && high != (int32_t)high) zs_fail_overflow(line, col);
+  if (check && high != (int32_t)high) zs_fail_overflow(at);
   return (int64_t)((uint64_t)high << 32 | (uint64_t)low);
 }
 static double sum_halves(const uint16_t *a, const uint16_t *b, int64_t n) {
   return AVX2(add_halves_avx2(a, b, n), add_halves(a, b, n));
 }
 double zs_sum_float16(const ZArray *a) { return sum_halves((const uint16_t *)a->data, NULL, a->len); }
-double zs_dot_float16(const ZArray *a, const ZArray *b, int32_t line, int32_t col) {
-  same_length(a, b, line, col);
+double zs_dot_float16(const ZArray *a, const ZArray *b, ZAt at) {
+  same_length(a, b, at);
   return sum_halves((const uint16_t *)a->data, (const uint16_t *)b->data, a->len);
 }
-static int64_t sum_int(const int64_t *a, const int64_t *b, int64_t n, _Bool check, int32_t line, int32_t col) {
+static int64_t sum_int(const int64_t *a, const int64_t *b, int64_t n, _Bool check, ZAt at) {
   uint64_t wrapped = 0;
   if (!check) {
     for (int64_t i = 0; i < n; i++) wrapped += (uint64_t)a[i] * (b ? (uint64_t)b[i] : 1);
@@ -796,16 +803,16 @@ static int64_t sum_int(const int64_t *a, const int64_t *b, int64_t n, _Bool chec
   int64_t sum = 0;
   for (int64_t i = 0; i < n; i++) {
     int64_t x = a[i];
-    if (__builtin_expect((b && __builtin_mul_overflow(x, b[i], &x)) || __builtin_add_overflow(sum, x, &sum), 0)) zs_fail_overflow(line, col);
+    if (__builtin_expect((b && __builtin_mul_overflow(x, b[i], &x)) || __builtin_add_overflow(sum, x, &sum), 0)) zs_fail_overflow(at);
   }
   return sum;
 }
-int64_t zs_sum_int(const ZArray *a, _Bool check, int32_t line, int32_t col) {
-  return sum_int((const int64_t *)a->data, NULL, a->len, check, line, col);
+int64_t zs_sum_int(const ZArray *a, _Bool check, ZAt at) {
+  return sum_int((const int64_t *)a->data, NULL, a->len, check, at);
 }
-int64_t zs_dot_int(const ZArray *a, const ZArray *b, _Bool check, int32_t line, int32_t col) {
-  same_length(a, b, line, col);
-  return sum_int((const int64_t *)a->data, (const int64_t *)b->data, a->len, check, line, col);
+int64_t zs_dot_int(const ZArray *a, const ZArray *b, _Bool check, ZAt at) {
+  same_length(a, b, at);
+  return sum_int((const int64_t *)a->data, (const int64_t *)b->data, a->len, check, at);
 }
 
 // ---- output ----------------------------------------------------------------
@@ -830,8 +837,8 @@ void zs_print_char(int32_t c) {
 
 // ---- mathematics -----------------------------------------------------------
 
-int64_t zs_power(int64_t x, int64_t n, _Bool checked, int32_t line, int32_t col) {
-  if (n < 0) fail_power(n, line, col);
+int64_t zs_power(int64_t x, int64_t n, _Bool checked, ZAt at) {
+  if (n < 0) fail_power(n, at);
   int64_t out = 1;
   _Bool over = 0;
   for (;;) {
@@ -839,21 +846,21 @@ int64_t zs_power(int64_t x, int64_t n, _Bool checked, int32_t line, int32_t col)
     if (!(n >>= 1)) break;
     over |= __builtin_mul_overflow(x, x, &x);
   }
-  if (over && checked) zs_fail_overflow(line, col);
+  if (over && checked) zs_fail_overflow(at);
   return out;
 }
 
 static uint64_t distance(int64_t x) { return x < 0 ? -(uint64_t)x : (uint64_t)x; }
-int64_t zs_gcd(int64_t a, int64_t b, int32_t line, int32_t col) {
+int64_t zs_gcd(int64_t a, int64_t b, ZAt at) {
   uint64_t x = distance(a), y = distance(b);
   while (y) {
     uint64_t left = x % y;
     x = y, y = left;
   }
-  if (x > INT64_MAX) zs_fail_overflow(line, col);
+  if (x > INT64_MAX) zs_fail_overflow(at);
   return (int64_t)x;
 }
-int64_t zs_lcm(int64_t a, int64_t b, int32_t line, int32_t col) {
+int64_t zs_lcm(int64_t a, int64_t b, ZAt at) {
   if (!a || !b) return 0;
   uint64_t x = distance(a), y = distance(b), part = x, left = y;
   while (left) {
@@ -861,7 +868,7 @@ int64_t zs_lcm(int64_t a, int64_t b, int32_t line, int32_t col) {
     part = left, left = next;
   }
   int64_t out;
-  if (__builtin_mul_overflow(x / part, y, &out)) zs_fail_overflow(line, col);
+  if (__builtin_mul_overflow(x / part, y, &out)) zs_fail_overflow(at);
   return out;
 }
 

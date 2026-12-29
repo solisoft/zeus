@@ -10,6 +10,7 @@ Not released yet.
 
 - `zeus lsp`, a language server for editors: errors while you write, types, definitions, uses, completion, parameters, another name for anything, layout, outline and colors. The repository has a plugin for Neovim and an extension for VS Code. [Editors](/docs/editors) shows them.
 - `zeus check` reports all the syntax errors of a file at once, and no longer only the first. A missing `end` is reported at the block that lacks it, and an open quote on its line, not at the end of the file.
+- Only what changed is compiled again. A program that did not change builds in 2 ms instead of 60 to 80, and one function changed in a library of 10,000 lines takes 0.37 s instead of 0.93 with 16 threads, and instead of 3.4 with 2.
 - `zeus test` does not follow links to other folders, which could go round.
 
 **Repairs**

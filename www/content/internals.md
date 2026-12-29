@@ -24,7 +24,8 @@ zeus build file.zs --emit-ir | less
 Almost all the time of a build goes into clang, so Zeus gives it less to do and more processors to do it on:
 
 - A program of more than 5,000 lines of IR, about 500 lines of source, is cut into units that are compiled at the same time. A unit carries a copy of the small functions it calls from another one, so LLVM can still inline them. The cut depends on the program only, and every machine produces the same file.
-- The runtime is compiled once and kept in `~/.cache/zeus`, or in `$XDG_CACHE_HOME/zeus`. A new version of Zeus or of clang makes a new one. The folder can be deleted at any time.
+- What clang makes is kept: the runtime, each unit, and the program itself. Its name in `~/.cache/zeus`, or in `$XDG_CACHE_HOME/zeus`, is a number of 128 bits made of all it depends on: the text given to clang, the options, the version of clang. So there is nothing to compare and nothing to clean by hand: the same text has the same name. What no build used for a week goes away, and the folder can be deleted at any time.
+- A change in one function has to leave the text of the other units as it was. So a unit ends at a function chosen by its name and size, not by what comes before; it only has the structs that it uses; and an error says "line 3 of this function", with a small table apart that tells where each function starts.
 
 ## How an editor gets its answers
 

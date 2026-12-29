@@ -13,6 +13,7 @@
 //! - `units/`: files of tests for `zeus test`. Those of `passes.zs` pass in Soli
 //!   too, and `more/fails.out` is what the command says of the others.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -311,6 +312,80 @@ fn builds_a_long_program_in_units() {
         "{}",
         text(&out.stderr)
     );
+}
+
+/// What did not change is not compiled again, and still says the right line.
+#[test]
+fn compiles_only_what_changed() {
+    let tmp = Temp::new("again");
+    let cache = tmp.0.join("cache");
+    let names =
+        || -> HashSet<PathBuf> { std::fs::read_dir(cache.join("zeus")).unwrap().map(|e| e.unwrap().path()).collect() };
+    let f = tmp.file("large.zs");
+    let run = |src: &str, options: &[&str]| {
+        std::fs::write(&f, src).unwrap();
+        let mut args = vec!["run"];
+        args.extend(options);
+        args.push(&f);
+        let out = compiler().env("XDG_CACHE_HOME", &cache).args(&args).output().unwrap();
+        (text(&out.stdout), text(&out.stderr))
+    };
+    // How many files a run adds, where one is the program.
+    let adds = |src: &str| {
+        let before = names();
+        let (said, error) = run(src, &[]);
+        let after = names();
+        assert!(before.is_subset(&after));
+        (after.len() - before.len(), said, error)
+    };
+    let mut src = String::from("struct Unit\n  a: Int\nend\n\n");
+    for k in 0..300 {
+        src += &format!(
+            "def step{k}(xs: Int[], at: Int) -> Int\n  u = Unit.new(a: {k})\n  for x in xs\n    u.a += x * {k} if x > at\n    \
+             u.a -= xs[at] / (x + 1)\n  end\n  u.a\nend\n\n"
+        );
+    }
+    let calls: String = (0..300).map(|k| format!("t += step{k}(xs, 1)\n")).collect();
+    src += &format!("xs = [1, 2, 3]\nt = 0\n{calls}print(t)\nprint(step150(xs, 3))\n");
+    let total: i64 = (0..300).map(|k| k + 5 * k - 1).sum();
+    let place = |src: &str| {
+        let line = src.lines().position(|l| l.starts_with("def step150(")).unwrap() + 5;
+        format!("error: index 3 is out of bounds (length 3)\n  --> {f}:{line}:15\n")
+    };
+    let (said, error) = run(&src, &[]);
+    assert_eq!((said, error), (format!("{total}\n"), place(&src)));
+    assert!(names().len() > 8, "it is not cut: {:?}", names());
+
+    // The same program is the same file.
+    assert_eq!(adds(&src), (0, format!("{total}\n"), place(&src)));
+    // A line at the top moves all the others.
+    let moved = format!("# A comment.\n\n{src}");
+    assert_eq!(adds(&moved), (2, format!("{total}\n"), place(&moved)));
+    // One function: its unit and the program.
+    let changed = src.replace("x * 150 if", "x * 151 if");
+    let (added, said, _) = adds(&changed);
+    assert_eq!((added, said), (2, format!("{}\n", total + 5)));
+    // One more before it: where the functions start too.
+    let more = src.replace("def step100(", "def extra(a: Int) -> Int\n  a * 2\nend\n\ndef step100(");
+    assert_eq!(adds(&more), (3, format!("{total}\n"), place(&more)));
+
+    // The options make other files, even if the program prints the same.
+    for option in ["--wrap", "-O0", "-g", "--native"] {
+        assert_eq!(run(&src, &[option]), (format!("{total}\n"), place(&src)), "{option}");
+    }
+    // A file that is not used for a week goes away, and the others stay.
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(8 * 24 * 60 * 60);
+    let date = |p: &Path| std::fs::File::options().write(true).open(p).unwrap().set_modified(old).unwrap();
+    let unused = cache.join("zeus/runtime-0123.o");
+    std::fs::write(&unused, "").unwrap();
+    for name in names() {
+        date(&name);
+    }
+    assert_eq!(run(&src, &[]).0, format!("{total}\n"));
+    assert!(unused.exists(), "nothing was made, so nothing is cleaned");
+    assert_eq!(run("print(1)\n", &[]), ("1\n".into(), "".into()));
+    assert!(!unused.exists());
+    assert_eq!(adds(&src).0, 0, "it was used a moment ago");
 }
 
 /// clang drops what it does not accept with a warning, and gdb shows the rest.

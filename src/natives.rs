@@ -82,7 +82,7 @@ impl Native {
             params.push("i64");
         }
         if self.fails {
-            params.extend(["i32", "i32"]);
+            params.push("i64");
         }
         let ret = match self.ret {
             Str | Perhaps | Nothing => "void",

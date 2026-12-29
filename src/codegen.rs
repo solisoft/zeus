@@ -1,7 +1,7 @@
 //! The typed tree to LLVM IR, as text. Variables are stack slots, which LLVM
 //! turns into registers.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 
 use crate::ast::{BinOp, FnKind};
@@ -25,19 +25,19 @@ const HEADER: &str = "%str = type { ptr, i64 }
 %arr = type { ptr, i64, i64, ptr }
 %arena = type { ptr, ptr, ptr, ptr, ptr }
 %fn = type { ptr, ptr }
-%failure = type { %str, i32, i32, i32 }
+%failure = type { %str, i64, i32 }
 %hash = type { ptr, i64, i64, ptr, ptr, i64, i64, i64 }
 
 declare void @zs_arena_open(ptr) nounwind
 declare void @zs_arena_close(ptr) nounwind
-declare noalias nonnull ptr @zs_array_new(ptr, i64, i64, i32, i32) nounwind
+declare noalias nonnull ptr @zs_array_new(ptr, i64, i64, i64) nounwind
 declare void @zs_array_grow(ptr, i64) nounwind
 declare void @zs_concat(ptr, ptr, ptr, i64) nounwind
 declare i32 @zs_str_cmp(ptr, ptr) nounwind memory(read)
 declare i32 @memcmp(ptr nocapture, ptr nocapture, i64) nounwind willreturn memory(argmem: read)
 declare i64 @zs_str_chars(ptr) nounwind memory(read)
 declare i64 @zs_char_end(ptr, i64) cold nounwind memory(read)
-declare void @zs_str_slice(ptr, ptr, i64, i64, i32, i32) nounwind
+declare void @zs_str_slice(ptr, ptr, i64, i64, i64) nounwind
 declare noalias nonnull ptr @zs_str_bytes(ptr, ptr) nounwind
 declare void @zs_bytes_str(ptr, ptr, ptr) nounwind
 declare void @zs_int_str(ptr, ptr, i64) nounwind
@@ -60,10 +60,10 @@ declare i64 @llvm.smin.i64(i64, i64)
 declare i64 @zs_max_int(ptr) nounwind memory(read)
 declare double @zs_sum_float32(ptr) nounwind memory(read)
 declare i64 @zs_sum_byte(ptr) nounwind memory(read)
-declare i64 @zs_sum_int(ptr, i1 zeroext, i32, i32) nounwind
-declare double @zs_dot_float(ptr, ptr, i32, i32) nounwind
-declare double @zs_dot_float32(ptr, ptr, i32, i32) nounwind
-declare i64 @zs_dot_int(ptr, ptr, i1 zeroext, i32, i32) nounwind
+declare i64 @zs_sum_int(ptr, i1 zeroext, i64) nounwind
+declare double @zs_dot_float(ptr, ptr, i64) nounwind
+declare double @zs_dot_float32(ptr, ptr, i64) nounwind
+declare i64 @zs_dot_int(ptr, ptr, i1 zeroext, i64) nounwind
 declare noalias nonnull ptr @zs_hash_new(ptr) nounwind
 declare ptr @zs_hash_find_int(ptr, i64, i64) nounwind memory(read)
 declare ptr @zs_hash_find_str(ptr, ptr, i64) nounwind memory(read)
@@ -77,17 +77,17 @@ declare void @zs_fail_again(ptr) cold noreturn nounwind
 declare void @zs_parallel(ptr, ptr, i64, i64, i32) nounwind
 declare noalias nonnull ptr @zs_sort(ptr, ptr, i64, ptr, i32) nounwind
 declare noalias nonnull ptr @zs_hash_list(ptr, ptr, i64, i64, i64) nounwind
-declare void @zs_fail_key_int(i64, i32, i32) cold noreturn nounwind
-declare void @zs_fail_key_str(ptr, i32, i32) cold noreturn nounwind
-declare void @zs_fail_walk(i32, i32) cold noreturn nounwind
-declare void @zs_fail_index(i64, i64, i32, i32) cold noreturn nounwind
-declare void @zs_fail_overflow(i32, i32) cold noreturn nounwind
-declare void @zs_fail_zero(i32, i32) cold noreturn nounwind
-declare void @zs_fail_empty(i32, i32) cold noreturn nounwind
-declare void @zs_fail_deep(i32, i32) cold noreturn nounwind
-declare void @zs_fail_assert(i32, i32) cold noreturn nounwind
-declare void @zs_fail_user(ptr, i32, i32) cold noreturn nounwind
-declare void @zs_exit(i64, i32, i32) cold noreturn nounwind
+declare void @zs_fail_key_int(i64, i64) cold noreturn nounwind
+declare void @zs_fail_key_str(ptr, i64) cold noreturn nounwind
+declare void @zs_fail_walk(i64) cold noreturn nounwind
+declare void @zs_fail_index(i64, i64, i64) cold noreturn nounwind
+declare void @zs_fail_overflow(i64) cold noreturn nounwind
+declare void @zs_fail_zero(i64) cold noreturn nounwind
+declare void @zs_fail_empty(i64) cold noreturn nounwind
+declare void @zs_fail_deep(i64) cold noreturn nounwind
+declare void @zs_fail_assert(i64) cold noreturn nounwind
+declare void @zs_fail_user(ptr, i64) cold noreturn nounwind
+declare void @zs_exit(i64, i64) cold noreturn nounwind
 declare {i64, i1} @llvm.sadd.with.overflow.i64(i64, i64)
 declare {i64, i1} @llvm.ssub.with.overflow.i64(i64, i64)
 declare {i64, i1} @llvm.smul.with.overflow.i64(i64, i64)
@@ -105,8 +105,8 @@ declare <4 x double> @llvm.sqrt.v4f64(<4 x double>)
 declare <8 x float> @llvm.fabs.v8f32(<8 x float>)
 declare <4 x double> @llvm.fabs.v4f64(<4 x double>)
 declare i64 @llvm.usub.sat.i64(i64, i64)
-declare ptr @zs_array_recast(ptr, ptr, i64, i64, i32, i32)
-declare void @zs_fail_lanes(i64, i64, i64, i32, i32) cold noreturn
+declare ptr @zs_array_recast(ptr, ptr, i64, i64, i64)
+declare void @zs_fail_lanes(i64, i64, i64, i64) cold noreturn
 declare double @llvm.sin.f64(double)
 declare double @llvm.cos.f64(double)
 declare double @llvm.exp.f64(double)
@@ -125,13 +125,13 @@ declare i64 @zs_sum_int8(ptr) nounwind memory(read)
 declare i64 @zs_sum_int16(ptr) nounwind memory(read)
 declare i64 @zs_sum_int32(ptr) nounwind memory(read)
 declare double @zs_sum_float16(ptr) nounwind memory(read)
-declare i64 @zs_dot_byte(ptr, ptr, i32, i32) nounwind
-declare i64 @zs_dot_int8(ptr, ptr, i32, i32) nounwind
-declare i64 @zs_dot_int16(ptr, ptr, i32, i32) nounwind
-declare i64 @zs_dot_int32(ptr, ptr, i1 zeroext, i32, i32) nounwind
-declare double @zs_dot_float16(ptr, ptr, i32, i32) nounwind
-declare void @zs_fail_fit(i64, i32, i32, i32) cold noreturn nounwind
-declare i64 @zs_power(i64, i64, i1 zeroext, i32, i32) nounwind
+declare i64 @zs_dot_byte(ptr, ptr, i64) nounwind
+declare i64 @zs_dot_int8(ptr, ptr, i64) nounwind
+declare i64 @zs_dot_int16(ptr, ptr, i64) nounwind
+declare i64 @zs_dot_int32(ptr, ptr, i1 zeroext, i64) nounwind
+declare double @zs_dot_float16(ptr, ptr, i64) nounwind
+declare void @zs_fail_fit(i64, i32, i64) cold noreturn nounwind
+declare i64 @zs_power(i64, i64, i1 zeroext, i64) nounwind
 declare double @llvm.copysign.f64(double, double)
 declare float @llvm.copysign.f32(float, float)
 declare i64 @llvm.ssub.sat.i64(i64, i64)
@@ -248,8 +248,12 @@ const HDR: &str = ", !tbaa !11";
 const LIVE: usize = 6;
 const ADDED: usize = 7;
 
-/// A unit has at least this many lines, which clang takes about 0.15 s for.
-const UNIT: usize = 5000;
+/// A program with fewer lines is one module, which clang takes about 0.15 s for.
+const WHOLE: usize = 5000;
+/// A unit has at least this many lines, about `MORE` more, and stops at `MOST`.
+const LEAST: usize = 2500;
+const MORE: u64 = 1000;
+const MOST: usize = 6000;
 /// LLVM may want to inline a function up to this size into another unit.
 const SMALL: usize = 100;
 /// The same for a function that takes a block, which is always worth it.
@@ -290,6 +294,16 @@ struct Inside {
     used: [bool; 4],
 }
 
+/// How the code says a place: see `ZAt` in the runtime.
+#[derive(Clone, Copy, PartialEq)]
+enum Places {
+    /// By the number of the file: they are short.
+    InFile,
+    /// By a number for the function, made of its name and a salt: its code does
+    /// not change when what comes before it does.
+    InFunction(u64),
+}
+
 /// One function as text, with its blocks and the constants it uses.
 struct Piece {
     code: String,
@@ -299,42 +313,71 @@ struct Piece {
     lines: usize,
 }
 
+/// Every function as text, or nothing when there are more lines than `most`.
+fn pieces<'a>(
+    m: &'a Module,
+    src: &'a Sources,
+    opts: &'a Options,
+    places: Places,
+    most: usize,
+) -> Option<(Gen<'a>, Vec<Piece>)> {
+    let mut g = Gen::new(m, src, opts, places);
+    let (mut all, mut size) = (Vec::with_capacity(m.fns.len()), 0);
+    for id in 0..m.fns.len() {
+        let (code, bridge) = g.function(id);
+        let lines = code.lines().count();
+        size += lines;
+        if size > most {
+            return None;
+        }
+        all.push(Piece { code, bridge, globals: g.taken(), lines });
+    }
+    Some((g, all))
+}
+
 /// The program as LLVM modules, for as many clangs at once. The cut depends on
 /// the program only, so every machine makes the same file. A short program is
 /// one module.
+///
+/// A change in a function changes its unit, and those with a copy of it. The
+/// name and the size of a function decide whether a unit ends there, and not
+/// what comes before: so after a change, the next cuts are where they were.
 pub fn units(m: &Module, src: &Sources, opts: &Options) -> Vec<String> {
-    let mut g = Gen::new(m, src, opts);
-    let pieces: Vec<Piece> = (0..m.fns.len())
-        .map(|id| {
-            let (code, bridge) = g.function(id);
-            Piece { lines: code.lines().count(), code, bridge, globals: g.taken() }
-        })
-        .collect();
+    if let Some((g, pieces)) = pieces(m, src, opts, Places::InFile, WHOLE) {
+        return vec![g.unit(&pieces, &(0..pieces.len()).collect::<Vec<_>>(), true)];
+    }
+    // Two functions have the same number about once in 10,000 programs of 1,000
+    // functions. Another salt then gives other numbers.
+    let mut all = (0..).filter_map(|salt| pieces(m, src, opts, Places::InFunction(salt), usize::MAX));
+    let (g, pieces) = all.find(|(g, _)| !g.clash).expect("one of them");
     let mut cuts: Vec<Vec<usize>> = vec![Vec::new()];
     let mut size = 0;
     for (id, p) in pieces.iter().enumerate() {
-        if size >= UNIT {
+        size += p.lines;
+        cuts.last_mut().expect("never empty").push(id);
+        let ends = mix(0, &m.fns[id].symbol) % MORE < p.lines as u64;
+        if id + 1 < pieces.len() && (size >= MOST || size >= LEAST && ends) {
             cuts.push(Vec::new());
             size = 0;
         }
-        size += p.lines;
-        cuts.last_mut().expect("never empty").push(id);
     }
-    let whole = cuts.len() == 1;
-    cuts.iter().enumerate().map(|(i, ids)| g.unit(&pieces, ids, i == 0, whole)).collect()
+    let units = cuts.iter().map(|ids| g.unit(&pieces, ids, false));
+    // What moves with the lines is apart, and quick to compile.
+    units.chain([g.starts()]).collect()
 }
 
 /// The whole program as one module, to read.
 pub fn generate(m: &Module, src: &Sources, opts: &Options) -> String {
-    let mut g = Gen::new(m, src, opts);
-    let pieces: Vec<Piece> = (0..m.fns.len())
-        .map(|id| {
-            let (code, bridge) = g.function(id);
-            Piece { code, bridge, globals: g.taken(), lines: 0 }
-        })
-        .collect();
-    let all: Vec<usize> = (0..pieces.len()).collect();
-    g.unit(&pieces, &all, true, true)
+    let Some((g, pieces)) = pieces(m, src, opts, Places::InFile, usize::MAX) else { return String::new() };
+    g.unit(&pieces, &(0..pieces.len()).collect::<Vec<_>>(), true)
+}
+
+/// A number for a text, the same on every machine (FNV-1a).
+fn mix(from: u64, text: &str) -> u64 {
+    let start = 0xcbf2_9ce4_8422_2325 ^ from.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    let all = text.bytes().fold(start, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+    // Its low bits are weaker.
+    all ^ all >> 32
 }
 
 fn bytes(s: &str, zero: bool) -> String {
@@ -378,6 +421,8 @@ struct Gen<'a> {
     here: Option<usize>,
     // The function being written.
     id: usize,
+    /// The file it is in, and its first line in it.
+    home: (usize, usize),
     globals: String,
     strings: usize,
     body: String,
@@ -396,10 +441,15 @@ struct Gen<'a> {
     exit: Option<Exit>,
     /// The blocks of the function, each as a function.
     blocks: String,
+    /// Where each function starts, by its number: a file, and a line in it.
+    starts: BTreeMap<u32, (usize, i64)>,
+    places: Places,
+    /// Two functions have the same number.
+    clash: bool,
 }
 
 impl<'a> Gen<'a> {
-    fn new(m: &'a Module, src: &'a Sources, opts: &'a Options) -> Self {
+    fn new(m: &'a Module, src: &'a Sources, opts: &'a Options, places: Places) -> Self {
         Gen {
             m,
             src,
@@ -407,6 +457,7 @@ impl<'a> Gen<'a> {
             debug: opts.debug.then(|| Debug::new(src)),
             here: None,
             id: 0,
+            home: (0, 0),
             globals: String::new(),
             strings: 0,
             body: String::new(),
@@ -421,6 +472,9 @@ impl<'a> Gen<'a> {
             ret: Ty::Void,
             exit: None,
             blocks: String::new(),
+            starts: BTreeMap::new(),
+            places,
+            clash: false,
         }
     }
 
@@ -436,8 +490,8 @@ impl<'a> Gen<'a> {
     /// The functions `ids` as a module. Unless it is the `whole` program, it
     /// also declares what it calls elsewhere, and carries a copy of the small
     /// ones for LLVM to inline.
-    fn unit(&self, pieces: &[Piece], ids: &[usize], first: bool, whole: bool) -> String {
-        let mut out = String::from(HEADER);
+    fn unit(&self, pieces: &[Piece], ids: &[usize], whole: bool) -> String {
+        let mut out = String::new();
         natives::all().for_each(|n| out.push_str(&n.declaration()));
         // A program can declare them too, with `extern def`. Then its line is the one.
         let declared = |n: &str| self.m.fns.iter().position(|f| f.kind == FnKind::Extern && f.name == n);
@@ -454,25 +508,6 @@ impl<'a> Gen<'a> {
         let of_c = |f: &Func| {
             f.kind == FnKind::Extern && OF_C.iter().any(|(n, _)| f.name.strip_suffix('f').unwrap_or(&f.name) == *n)
         };
-        for (i, s) in self.m.structs.iter().enumerate().filter(|(_, s)| !s.open) {
-            let fields: Vec<String> = s.fields.iter().map(|(_, t)| self.mem(t)).collect();
-            let _ = writeln!(out, "{} = type {{ {} }}", self.struct_name(i), fields.join(", "));
-        }
-        if first {
-            // Where a line number of the program is: see `zs_fail`.
-            let mut table = Vec::new();
-            // The functions that come with the compiler are not in every program.
-            let own = |f: &Func| !f.generic && self.src.files[self.src.file(f.span.start)].own;
-            let used = self.m.fns.iter().any(own);
-            for (i, f) in self.src.files.iter().enumerate().filter(|(_, f)| used || !f.own) {
-                let (len, text) = (f.path.len() + 1, bytes(&f.path, true));
-                let _ = writeln!(out, "@zs_file{i} = private unnamed_addr constant [{len} x i8] {text}");
-                table.push(format!("{{ ptr, i32 }} {{ ptr @zs_file{i}, i32 {} }}", f.line));
-            }
-            table.push("{ ptr, i32 } zeroinitializer".into());
-            let (n, table) = (table.len(), table.join(", "));
-            let _ = writeln!(out, "@zs_files = hidden constant [{n} x {{ ptr, i32 }}] [{table}]");
-        }
         let mut seen = vec![false; pieces.len()];
         ids.iter().for_each(|&id| seen[id] = true);
         let mut next: Vec<usize> = Vec::new();
@@ -530,7 +565,63 @@ impl<'a> Gen<'a> {
             out.push_str("declare void @llvm.dbg.declare(metadata, metadata, metadata)\n");
             out.push_str(d.shared());
         }
+        if whole {
+            out.push_str(&self.starts());
+        }
+        format!("{HEADER}{}{out}", self.struct_types(&out))
+    }
+
+    /// Where each function starts: see `ZStart` in the runtime.
+    fn starts(&self) -> String {
+        let mut out = String::new();
+        // The first one is for a failure without a place.
+        let mut starts = self.starts.clone();
+        starts.entry(0).or_insert((0, 0));
+        let files: BTreeSet<usize> = starts.values().map(|(file, _)| *file).collect();
+        for i in files {
+            let path = &self.src.files[i].path;
+            let (len, text) = (path.len() + 1, bytes(path, true));
+            let _ = writeln!(out, "@zs_file{i} = private unnamed_addr constant [{len} x i8] {text}");
+        }
+        let table: Vec<String> = starts
+            .iter()
+            .map(|(n, (file, line))| format!("{{ ptr, i32, i32 }} {{ ptr @zs_file{file}, i32 {n}, i32 {line} }}"))
+            .collect();
+        let (n, table) = (table.len(), table.join(", "));
+        let _ = writeln!(out, "@zs_starts = hidden constant [{n} x {{ ptr, i32, i32 }}] [{table}]");
+        let _ = writeln!(out, "@zs_start_count = hidden constant i64 {n}");
         out
+    }
+
+    /// The structs that a text uses, and those that are in them. The others are
+    /// left out: they may change, and this text does not.
+    fn struct_types(&self, text: &str) -> String {
+        let names: HashMap<String, usize> =
+            (0..self.m.structs.len()).filter(|i| !self.m.structs[*i].open).map(|i| (self.struct_name(i), i)).collect();
+        let used = |text: &str| -> Vec<usize> {
+            let end = |at: usize| match text[at..].strip_prefix("%\"S.") {
+                Some(rest) => rest.find('"').map_or(text.len(), |n| at + 4 + n + 1),
+                None => {
+                    let rest = &text[at + 1..];
+                    let part = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'.';
+                    at + 1 + rest.bytes().position(|b| !part(b)).unwrap_or(rest.len())
+                }
+            };
+            let all = text.match_indices("%S.").chain(text.match_indices("%\"S."));
+            all.filter_map(|(at, _)| names.get(&text[at..end(at)]).copied()).collect()
+        };
+        let mut found = BTreeMap::new();
+        let mut next = used(text);
+        while let Some(i) = next.pop() {
+            if found.contains_key(&i) {
+                continue;
+            }
+            let fields: Vec<String> = self.m.structs[i].fields.iter().map(|(_, t)| self.mem(t)).collect();
+            let line = format!("{} = type {{ {} }}\n", self.struct_name(i), fields.join(", "));
+            next.extend(used(&line));
+            found.insert(i, line);
+        }
+        found.into_values().collect()
     }
 
     fn struct_name(&self, i: usize) -> String {
@@ -650,9 +741,27 @@ impl<'a> Gen<'a> {
         self.line(&format!("br i1 {cond}, label %{yes}, label %{no}"));
         self.done = true;
     }
-    fn at(&self, s: Span) -> String {
-        let (l, c) = self.src.place(s.start);
-        format!("i32 {l}, i32 {c}")
+    /// A place as the runtime takes it: see `ZAt` there.
+    fn at(&mut self, s: Span) -> String {
+        const LINES: i64 = 1 << 16;
+        let (line, column) = self.src.place(s.start);
+        let file = self.src.file(s.start);
+        let line = (line - self.src.files[file].line) as i64;
+        let (home, first) = self.home;
+        let first = if file == home && self.places != Places::InFile { first as i64 } else { 0 };
+        // What is longer than that has several numbers.
+        let part = (line - first).div_euclid(LINES);
+        let from = first + part * LINES;
+        let number = match self.places {
+            Places::InFile => file as u32 + part as u32 * self.src.files.len() as u32,
+            Places::InFunction(salt) => {
+                let elsewhere = if file == home { 0 } else { file + 1 };
+                mix(salt, &format!("{} {part} {elsewhere}", self.m.fns[self.id].symbol)) as u32
+            }
+        };
+        let known = *self.starts.entry(number).or_insert((file, from));
+        self.clash |= known != (file, from) || number == 0 && self.places != Places::InFile;
+        format!("i64 {}", u64::from(number) << 32 | ((line - from) as u64) << 16 | column.min(0xffff) as u64)
     }
     // ---- for the debugger ---------------------------------------------------
 
@@ -733,6 +842,9 @@ impl<'a> Gen<'a> {
         self.body.clear();
         self.slots.clear();
         self.next = 0;
+        self.strings = 0;
+        let home = self.src.file(f.span.start);
+        self.home = (home, self.src.place(f.span.start).0 - self.src.files[home].line);
         self.done = false;
         self.arenas.clear();
         self.ret = f.ret.clone();
@@ -1704,6 +1816,12 @@ impl<'a> Gen<'a> {
         format!("{} {value}", self.mem(&e.ty))
     }
 
+    /// A name for a constant of this function.
+    fn constant(&mut self) -> String {
+        self.strings += 1;
+        format!("@\"s.{}.{}\"", self.m.fns[self.id].symbol, self.strings)
+    }
+
     fn eval(&mut self, e: &TExpr) -> String {
         match &e.kind {
             TKind::Int(v) => v.to_string(),
@@ -1713,15 +1831,9 @@ impl<'a> Gen<'a> {
             TKind::Float(v) => format!("0x{:016X}", v.to_bits()),
             TKind::Bool(v) => v.to_string(),
             TKind::Str(s) => {
-                self.strings += 1;
-                let n = self.strings;
-                let _ = writeln!(
-                    self.globals,
-                    "@.s{n} = private unnamed_addr constant [{} x i8] {}",
-                    s.len(),
-                    bytes(s, false)
-                );
-                format!("{{ ptr @.s{n}, i64 {} }}", s.len())
+                let (name, text) = (self.constant(), bytes(s, false));
+                let _ = writeln!(self.globals, "{name} = private unnamed_addr constant [{} x i8] {text}", s.len());
+                format!("{{ ptr {name}, i64 {} }}", s.len())
             }
             TKind::Var(_) | TKind::Index(..) => {
                 let Some((p, heap)) = self.addr(e) else { return "undef".into() };
@@ -1794,9 +1906,8 @@ impl<'a> Gen<'a> {
                 // one, LLVM needs a time that grows with the cube of its length.
                 if items.len() >= 16 && items.iter().all(is_constant) {
                     let vals: Vec<String> = items.iter().map(|x| self.in_table(x)).collect();
-                    self.strings += 1;
                     let (n, list) = (vals.len(), format!("[{} x {}]", vals.len(), self.mem(t)));
-                    let name = format!("@.s{}", self.strings);
+                    let name = self.constant();
                     let _ =
                         writeln!(self.globals, "{name} = private unnamed_addr constant {list} [{}]", vals.join(", "));
                     let a = self.new_array(&n.to_string(), t, e.span);

@@ -7,6 +7,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc;
+use std::time::Duration;
 
 use crate::diag::{Diag, Span};
 use crate::editor::{self, Color, Entry, Look, Spot};
@@ -68,9 +69,14 @@ fn run() {
         let mut input = std::io::stdin().lock();
         while let Some(m) = read(&mut input) {
             if send.send(m).is_err() {
-                break;
+                return;
             }
         }
+        // The editor is gone, without a word if it crashed. What it asked last
+        // may take some time, and nothing after that.
+        drop(send);
+        std::thread::sleep(Duration::from_secs(10));
+        std::process::exit(1);
     });
     let mut server = Server::default();
     loop {

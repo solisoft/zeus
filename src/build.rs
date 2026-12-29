@@ -1,12 +1,12 @@
 //! From a checked module to a file on disk: writes the IR and the C around it,
 //! and hands both to clang.
 
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::ast::FnKind;
+use crate::cache::Cache;
 use crate::codegen;
 use crate::ir::*;
 use crate::json::json_str;
@@ -103,29 +103,21 @@ const WASM_TARGET: [&str; 6] = [
 /// So that the linker can leave out the functions that a program does not use.
 const SECTIONS: [&str; 2] = ["-ffunction-sections", "-fdata-sections"];
 
-/// Where the compiled runtime is kept for the next program: it takes longer to
-/// compile than most of them. The name stands for all it depends on, and the
-/// clang that made it is part of that.
-fn kept_runtime(kind: &str) -> Option<PathBuf> {
-    let clang = std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join("clang")).find(|p| p.is_file())?;
-    let clang = clang.canonicalize().ok()?;
-    let about = std::fs::metadata(&clang).ok()?;
-    let mut key = DefaultHasher::new();
-    (NATIVE, WASM, SHARED, SECTIONS, kind, clang, about.len(), about.modified().ok()?).hash(&mut key);
-    let absolute = |name| std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute());
-    let cache = absolute("XDG_CACHE_HOME").or_else(|| Some(absolute("HOME")?.join(".cache")))?;
-    Some(cache.join("zeus").join(format!("runtime-{:016x}.o", key.finish())))
+/// The processor that `--native` compiles for, or `None` when nothing says it.
+fn processor() -> Option<String> {
+    const SAYS: [&str; 7] = ["vendor_id", "cpu family", "model", "flags", "Features", "CPU ", "isa"];
+    let all = std::fs::read_to_string("/proc/cpuinfo").ok()?;
+    let one = all.split("\n\n").next()?.lines().filter(|l| SAYS.iter().any(|s| l.starts_with(s)));
+    Some(one.collect::<Vec<_>>().join("\n")).filter(|p| !p.is_empty())
 }
 
-/// Only saves time, so a failure is not one of the build. The file appears in
-/// one move: another compiler never reads half of it.
-fn keep(made: &Path, kept: &Path) {
-    let part = kept.with_extension(format!("{}.tmp", std::process::id()));
-    let copied =
-        kept.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::copy(made, &part).is_ok();
-    if copied && std::fs::rename(&part, kept).is_err() {
-        let _ = std::fs::remove_file(&part);
-    }
+/// A file for clang, and the object it becomes.
+struct Part {
+    file: String,
+    text: String,
+    args: Vec<&'static str>,
+    /// Where the object is kept, if it is.
+    kept: Option<PathBuf>,
 }
 
 /// Does `work` on every item, on all the processors.
@@ -159,26 +151,52 @@ pub fn compile_wasm(m: &Module, src: &Sources, out: &Path, opts: &Options) -> Re
         ));
     }
     let dir = Scratch::new()?;
-    let file = |name: &str| dir.0.join(name);
+    let cache = Cache::open((SHARED, WASM, WASM_TARGET));
+    let program = codegen::generate(m, src, &opts.codegen(true)) + &wasm::bridge(m);
+    let object = cache.as_ref().map(|c| c.path(("wasm", &program, opts.fast)));
+    let object = match object.clone().filter(|p| cache.as_ref().is_some_and(|c| c.has(p))) {
+        Some(p) => p,
+        None => {
+            let made = wasm_object(&dir.0, &program, cache.as_ref(), opts)?;
+            if let (Some(cache), Some(kept)) = (&cache, object) {
+                cache.keep(&made, &kept);
+                cache.clean();
+            }
+            made
+        }
+    };
+    let object = std::fs::read(object).map_err(|e| format!("cannot read what clang wrote: {e}"))?;
+    let linked = wasm::link(&object, opts.debug)
+        .map_err(|e| format!("cannot make a module of what clang wrote. This is a bug in Zeus.\n{e}"))?;
+    let name = out.file_stem().unwrap_or_default().to_string_lossy();
+    let js = wasm::module(m, src, &name, &linked)?;
+    let beside = out.with_extension("wasm");
+    std::fs::write(&beside, linked.module).map_err(|e| format!("cannot write {}: {e}", beside.display()))?;
+    write(out, &js)
+}
+
+/// The program with what it uses of the runtime, in one object.
+fn wasm_object(dir: &Path, program: &str, cache: Option<&Cache>, opts: &Options) -> Result<PathBuf, String> {
+    let file = |name: &str| dir.join(name);
     let clang_with = |args: &[&str], from: &str, to: &str| {
         let mut cmd = Command::new("clang");
         clang(cmd.args(WASM_TARGET).args(args).arg("-c").arg(file(from)).arg("-o").arg(file(to)))
     };
-    let kept = kept_runtime("wasm");
-    let runtime = match kept.clone().filter(|p| p.exists()) {
+    let kept = cache.map(|c| c.path("wasm.c"));
+    let runtime = match kept.clone().filter(|p| cache.is_some_and(|c| c.has(p))) {
         Some(p) => p,
         None => {
             for (name, text) in SHARED.iter().chain([&("wasm.c", WASM)]) {
                 write(&file(name), text)?;
             }
             clang_with(&["-O2", "-ffreestanding", "-emit-llvm"], "wasm.c", "wasm.bc")?;
-            if let Some(kept) = kept {
-                keep(&file("wasm.bc"), &kept);
+            if let (Some(cache), Some(kept)) = (cache, kept) {
+                cache.keep(&file("wasm.bc"), &kept);
             }
             file("wasm.bc")
         }
     };
-    write(&file("program.ll"), &(codegen::generate(m, src, &opts.codegen(true)) + &wasm::bridge(m)))?;
+    write(&file("program.ll"), program)?;
     clang_with(&["-emit-llvm", "-O0", "-Wno-override-module"], "program.ll", "program.bc")?;
     // clang links nothing for WebAssembly, but adds bitcode to the C that it
     // compiles, here none. Only what the program uses of the runtime goes in,
@@ -192,82 +210,120 @@ pub fn compile_wasm(m: &Module, src: &Sources, out: &Path, opts: &Options) -> Re
     let all = std::fs::read_to_string(file("all.ll")).map_err(|e| format!("cannot read what clang wrote: {e}"))?;
     write(&file("last.ll"), &wasm::quick_products(&all))?;
     clang_with(&[link[0], "-Wno-override-module"], "last.ll", "program.o")?;
-    let object = std::fs::read(file("program.o")).map_err(|e| format!("cannot read what clang wrote: {e}"))?;
-    let linked = wasm::link(&object, opts.debug)
-        .map_err(|e| format!("cannot make a module of what clang wrote. This is a bug in Zeus.\n{e}"))?;
-    let name = out.file_stem().unwrap_or_default().to_string_lossy();
-    let js = wasm::module(m, src, &name, &linked)?;
-    let beside = out.with_extension("wasm");
-    std::fs::write(&beside, linked.module).map_err(|e| format!("cannot write {}: {e}", beside.display()))?;
-    write(out, &js)
+    Ok(file("program.o"))
 }
 
-pub fn compile(m: &Module, src: &Sources, path: &Path, out: &Path, opts: &Options) -> Result<(), String> {
-    let dir = Scratch::new()?;
+/// Makes an executable or a library at `out`.
+pub fn compile_to(m: &Module, src: &Sources, path: &Path, out: &Path, opts: &Options) -> Result<(), String> {
+    let made = compile(m, src, path, out, opts)?;
+    if made == out {
+        return Ok(());
+    }
+    let failed = |e| format!("cannot write {}: {e}", out.display());
+    if std::fs::metadata(out).is_ok_and(|m| !m.is_file()) {
+        return std::fs::copy(made, out).map(|_| ()).map_err(failed);
+    }
+    // A program that uses the old one keeps it: the new file takes its name.
+    let name = out.file_name().unwrap_or_default().to_string_lossy();
+    let part = out.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
+    let done = std::fs::copy(made, &part).and_then(|_| std::fs::rename(&part, out));
+    done.inspect_err(|_| drop(std::fs::remove_file(&part))).map_err(failed)
+}
+
+/// Makes an executable or a library, and gives its path: `out`, or a place in
+/// the cache if the same one was made before.
+pub fn compile(m: &Module, src: &Sources, path: &Path, out: &Path, opts: &Options) -> Result<PathBuf, String> {
     let name = module_name(path);
-    let mut parts: Vec<PathBuf> = Vec::new();
-    let mut part = |file: String, text: &str| {
-        parts.push(dir.0.join(file));
-        write(&parts[parts.len() - 1], text)
+    let runtime: Vec<&str> = ["-O2"].into_iter().chain(SECTIONS).collect();
+    let mut parts = vec![("native.c".to_string(), NATIVE.to_string(), runtime)];
+    let mut own = vec![if opts.fast { "-O2" } else { "-O0" }];
+    if opts.native {
+        own.push("-march=native");
+    }
+    if opts.lib {
+        let all = wrappers(m, src, &name).into_iter().enumerate();
+        parts.extend(all.map(|(i, text)| (format!("library{i}.c"), text, own.clone())));
+    }
+    let all = codegen::units(m, src, &opts.codegen(false)).into_iter().enumerate();
+    parts.extend(all.map(|(i, text)| (format!("unit{i}.ll"), text, own.clone())));
+
+    let processor = if opts.native { processor() } else { Some(String::new()) };
+    let cache = Cache::open(SHARED);
+    let place = |file: &str, text: &str, args: &[&str]| {
+        let processor = if args.contains(&"-march=native") { processor.as_deref()? } else { "" };
+        // The extension says to clang what it is, and nothing else counts.
+        let kind = Path::new(file).extension().map(|e| e.to_os_string());
+        Some(cache.as_ref()?.path((kind, text, args, opts.lib, processor)))
     };
-    for (name, text) in SHARED {
-        write(&dir.0.join(name), text)?;
-    }
-    let kept = kept_runtime(if opts.lib { "library" } else { "program" });
-    let runtime = kept.clone().filter(|p| p.exists());
-    if runtime.is_none() {
-        part("native.c".into(), NATIVE)?;
-    }
+    let parts: Vec<Part> = parts
+        .into_iter()
+        .map(|(file, text, args)| Part { kept: place(&file, &text, &args), file, text, args })
+        .collect();
+
+    let mut link = Vec::new();
     if opts.lib {
-        for (i, text) in wrappers(m, src, &name).iter().enumerate() {
-            part(format!("library{i}.c"), text)?;
-        }
-    }
-    for (i, unit) in codegen::units(m, src, &opts.codegen(false)).iter().enumerate() {
-        part(format!("unit{i}.ll"), unit)?;
-    }
-    each(&parts, |part| {
-        let mut cmd = Command::new("clang");
-        let runtime = part.ends_with("native.c");
-        cmd.args([if opts.fast || runtime { "-O2" } else { "-O0" }, "-Wno-override-module", "-c"]);
-        if runtime {
-            cmd.args(SECTIONS);
-        }
-        if opts.native && !runtime {
-            cmd.arg("-march=native");
-        }
-        if opts.lib {
-            cmd.args(["-DZS_LIB", "-fPIC", "-fvisibility=hidden"]);
-        }
-        clang(cmd.arg(part).arg("-o").arg(part.with_extension("o")))
-    })?;
-    let mut link = Command::new("clang");
-    if opts.lib {
-        link.arg("-shared");
+        link.push("-shared".to_string());
         if cfg!(target_os = "macos") {
             // Without it, a C program would look for the library where it was built.
             let file = out.file_name().unwrap_or_default().to_string_lossy();
-            link.arg(format!("-Wl,-install_name,@rpath/{file}"));
+            link.push(format!("-Wl,-install_name,@rpath/{file}"));
         }
     }
-    link.args(parts.iter().map(|p| p.with_extension("o"))).args(&runtime);
-    link.arg(if cfg!(target_os = "macos") { "-Wl,-dead_strip" } else { "-Wl,--gc-sections" });
-    clang(link.arg("-o").arg(out).args(["-lm", "-lpthread"]))?;
-    if opts.debug && cfg!(target_os = "macos") {
+    link.push(if cfg!(target_os = "macos") { "-Wl,-dead_strip" } else { "-Wl,--gc-sections" }.into());
+
+    // On a Mac, what a debugger needs is not in the file: it is made beside it.
+    let beside = opts.debug && cfg!(target_os = "macos");
+    let all: Option<Vec<&PathBuf>> = parts.iter().map(|p| p.kept.as_ref()).collect();
+    let kept = all.filter(|_| !beside).and_then(|all| Some(cache.as_ref()?.path((all, &link))));
+    let has = |p: &Option<PathBuf>| p.as_ref().is_some_and(|p| cache.as_ref().is_some_and(|c| c.has(p)));
+    if opts.lib {
+        write(&out.with_file_name(format!("{name}.h")), &header(m, &name))?;
+        write(&out.with_file_name(format!("{name}.json")), &manifest(m, src, &name))?;
+    }
+    if let Some(kept) = kept.clone().filter(|_| has(&kept)) {
+        return Ok(kept);
+    }
+
+    let dir = Scratch::new()?;
+    for (name, text) in SHARED {
+        write(&dir.0.join(name), text)?;
+    }
+    let made = |p: &Part| dir.0.join(&p.file).with_extension("o");
+    let missing: Vec<&Part> = parts.iter().filter(|p| !has(&p.kept)).collect();
+    each(&missing, |part| {
+        let file = dir.0.join(&part.file);
+        write(&file, &part.text)?;
+        let mut cmd = Command::new("clang");
+        cmd.args(&part.args).args(["-Wno-override-module", "-c"]);
+        if opts.lib {
+            cmd.args(["-DZS_LIB", "-fPIC", "-fvisibility=hidden"]);
+        }
+        clang(cmd.arg(file).arg("-o").arg(made(part)))?;
+        if let (Some(cache), Some(kept)) = (&cache, &part.kept) {
+            cache.keep(&made(part), kept);
+        }
+        Ok(())
+    })?;
+    // What was just made is there for sure.
+    let objects = parts.iter().map(|p| match &p.kept {
+        Some(kept) if !missing.iter().any(|m| std::ptr::eq(*m, p)) => kept.clone(),
+        _ => made(p),
+    });
+    let mut cmd = Command::new("clang");
+    cmd.args(objects).args(&link).arg("-o").arg(out).args(["-lm", "-lpthread"]);
+    clang(&mut cmd)?;
+    if beside {
         // The linker leaves the lines in the objects, which are about to go.
         let done = Command::new("dsymutil").arg(out).output().map_err(|e| format!("cannot run dsymutil: {e}"))?;
         if !done.status.success() {
             return Err(format!("dsymutil failed: {}", String::from_utf8_lossy(&done.stderr)));
         }
     }
-    if let (None, Some(kept)) = (runtime, kept) {
-        keep(&dir.0.join("native.o"), &kept);
+    if let (Some(cache), Some(kept)) = (&cache, kept) {
+        cache.keep(out, &kept);
+        cache.clean();
     }
-    if opts.lib {
-        write(&out.with_file_name(format!("{name}.h")), &header(m, &name))?;
-        write(&out.with_file_name(format!("{name}.json")), &manifest(m, src, &name))?;
-    }
-    Ok(())
+    Ok(out.to_path_buf())
 }
 
 /// The exported functions, each with the array parameters it may write.

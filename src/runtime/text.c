@@ -31,15 +31,15 @@ int32_t zs_str_cmp(const ZStr *a, const ZStr *b) {
   return c ? c : (a->len > b->len) - (a->len < b->len);
 }
 
-void zs_str_slice(ZStr *out, const ZStr *s, int64_t from, int64_t count, int32_t line, int32_t col) {
-  if (from < 0 || from > s->len) zs_fail_index(from, s->len, line, col);
-  if (count < 0) zs_fail(line, col, "`byteslice` needs a count of 0 or more");
+void zs_str_slice(ZStr *out, const ZStr *s, int64_t from, int64_t count, ZAt at) {
+  if (from < 0 || from > s->len) zs_fail_index(from, s->len, at);
+  if (count < 0) zs_fail(at, "`byteslice` needs a count of 0 or more");
   int64_t left = s->len - from;
   *out = (ZStr){s->ptr + from, count < left ? count : left};
 }
 
 ZArray *zs_str_bytes(ZArena *a, const ZStr *s) {
-  ZArray *x = zs_array_new(a, s->len, 1, 0, 0);
+  ZArray *x = zs_array_new(a, s->len, 1, 0);
   memcpy(x->data, s->ptr, (size_t)s->len);
   return x;
 }
@@ -87,7 +87,7 @@ static int64_t char_place(const ZStr *s, int64_t n) {
 static ZStr part(const ZStr *s, int64_t from, int64_t to) { return (ZStr){s->ptr + from, to - from}; }
 
 ZArray *zs_str_list(ZArena *a, const ZStr *s) {
-  ZArray *x = zs_array_new(a, zs_str_chars(s), sizeof(ZStr), 0, 0);
+  ZArray *x = zs_array_new(a, zs_str_chars(s), sizeof(ZStr), 0);
   ZStr *out = (ZStr *)x->data;
   for (int64_t at = 0, end; at < s->len; at = end) *out++ = part(s, at, end = zs_char_end(s, at + 1));
   return x;
@@ -164,18 +164,18 @@ static int encode(char *w, uint32_t c) {
   return w[3] = (char)(0x80 | (c & 63)), 4;
 }
 
-int64_t zs_str_ord(const ZStr *s, int32_t line, int32_t col) {
+int64_t zs_str_ord(const ZStr *s, ZAt at) {
   int size;
-  if (!s->len) zs_fail(line, col, "`ord` needs a character, and this text is empty");
+  if (!s->len) zs_fail(at, "`ord` needs a character, and this text is empty");
   uint32_t c = decode(s, 0, &size);
-  if (c == NONE) zs_fail(line, col, "`ord` needs a character, and this text starts with bytes that make none");
+  if (c == NONE) zs_fail(at, "`ord` needs a character, and this text starts with bytes that make none");
   return c;
 }
-void zs_int_chr(ZStr *out, ZArena *a, int64_t c, int32_t line, int32_t col) {
+void zs_int_chr(ZStr *out, ZArena *a, int64_t c, ZAt at) {
   if (c < 0 || c >= NONE || (c >= 0xD800 && c < 0xE000)) {
     ZMessage m = {.len = 0};
     say_int(&m, c), SAY(&m, " is not the number of a character");
-    zs_fail(line, col, m.text);
+    zs_fail(at, m.text);
   }
   char *p = zs_alloc(a, 4);
   *out = (ZStr){p, encode(p, (uint32_t)c)};
@@ -294,7 +294,7 @@ static ZArray *parts_of(ZArena *a, const ZStr *s, const ZStr *by, int lines) {
   enum { SHORT = 256 };
   ZStr few[SHORT + 1];
   int64_t n = s->len <= SHORT ? separate(few, s, by, lines) : zs_str_count(s, by) + (!lines || s->ptr[s->len - 1] != '\n');
-  ZArray *x = zs_array_new(a, n, sizeof(ZStr), 0, 0);
+  ZArray *x = zs_array_new(a, n, sizeof(ZStr), 0);
   if (s->len <= SHORT) memcpy(x->data, few, (size_t)n * sizeof(ZStr));
   else separate((ZStr *)x->data, s, by, lines);
   return x;
@@ -348,19 +348,19 @@ static void fill(char *w, const char *text, int64_t n, int64_t whole) {
   memcpy(w, text, (size_t)n);
   for (int64_t done = n; done < whole; done *= 2) memcpy(w + done, w, (size_t)(done < whole - done ? done : whole - done));
 }
-void zs_str_repeat(ZStr *out, ZArena *a, const ZStr *s, int64_t n, int32_t line, int32_t col) {
+void zs_str_repeat(ZStr *out, ZArena *a, const ZStr *s, int64_t n, ZAt at) {
   if (n < 0) {
     ZMessage m = {.len = 0};
     SAY(&m, "a text cannot be repeated "), say_int(&m, n), SAY(&m, " times");
-    zs_fail(line, col, m.text);
+    zs_fail(at, m.text);
   }
   char *p = room(a, n, s->len, 0);
   fill(p, s->ptr, s->len, n * s->len);
   *out = (ZStr){p, n * s->len};
 }
 // Only the first character of `with` is used, as in Soli.
-static void pad(ZStr *out, ZArena *a, const ZStr *s, int64_t width, const ZStr *with, int left, int32_t line, int32_t col) {
-  if (width < 0) zs_fail(line, col, left ? "`lpad` needs a width of 0 or more" : "`rpad` needs a width of 0 or more");
+static void pad(ZStr *out, ZArena *a, const ZStr *s, int64_t width, const ZStr *with, int left, ZAt at) {
+  if (width < 0) zs_fail(at, left ? "`lpad` needs a width of 0 or more" : "`rpad` needs a width of 0 or more");
   ZStr one = {" ", 1};
   if (with && with->len) one = part(with, 0, zs_char_end(with, 1));
   int64_t more = width - zs_str_chars(s);
@@ -370,11 +370,11 @@ static void pad(ZStr *out, ZArena *a, const ZStr *s, int64_t width, const ZStr *
   memcpy(left ? p + more * one.len : p, s->ptr, (size_t)s->len);
   *out = (ZStr){p, more * one.len + s->len};
 }
-void zs_str_lpad(ZStr *out, ZArena *a, const ZStr *s, int64_t width, const ZStr *with, int32_t line, int32_t col) {
-  pad(out, a, s, width, with, 1, line, col);
+void zs_str_lpad(ZStr *out, ZArena *a, const ZStr *s, int64_t width, const ZStr *with, ZAt at) {
+  pad(out, a, s, width, with, 1, at);
 }
-void zs_str_rpad(ZStr *out, ZArena *a, const ZStr *s, int64_t width, const ZStr *with, int32_t line, int32_t col) {
-  pad(out, a, s, width, with, 0, line, col);
+void zs_str_rpad(ZStr *out, ZArena *a, const ZStr *s, int64_t width, const ZStr *with, ZAt at) {
+  pad(out, a, s, width, with, 0, at);
 }
 
 // ---- capitals and small letters --------------------------------------------
@@ -639,13 +639,13 @@ int64_t zs_str_to_i(const ZStr *s) {
   if (read_float(t, 1, &x) != NUMBER) return 0;
   return x >= 0x1p63 ? INT64_MAX : x < -0x1p63 ? INT64_MIN : (int64_t)x;
 }
-_Noreturn __attribute__((cold)) static void fail_base(const char *what, int64_t base, int32_t line, int32_t col) {
+_Noreturn __attribute__((cold)) static void fail_base(const char *what, int64_t base, ZAt at) {
   ZMessage m = {.len = 0};
   SAY(&m, "the base of `"), say(&m, what, 4), SAY(&m, "` goes from 2 to 36, and this one is "), say_int(&m, base);
-  zs_fail(line, col, m.text);
+  zs_fail(at, m.text);
 }
-int64_t zs_str_to_i_base(const ZStr *s, int64_t base, int32_t line, int32_t col) {
-  if (base < 2 || base > 36) fail_base("to_i", base, line, col);
+int64_t zs_str_to_i_base(const ZStr *s, int64_t base, ZAt at) {
+  if (base < 2 || base > 36) fail_base("to_i", base, at);
   if (base == 10) return zs_str_to_i(s);
   ZStr t = trim(s, 1, 1);
   int minus = t.len && t.ptr[0] == '-', large = 0;
@@ -658,26 +658,26 @@ int64_t zs_str_to_i_base(const ZStr *s, int64_t base, int32_t line, int32_t col)
     if (d >= (uint64_t)base) return 0;
     large |= __builtin_mul_overflow(v, base, &v) || __builtin_sub_overflow(v, d, &v);
   }
-  if (large || (!minus && v == INT64_MIN)) zs_fail_overflow(line, col);
+  if (large || (!minus && v == INT64_MIN)) zs_fail_overflow(at);
   return minus ? v : -v;
 }
 
-_Noreturn __attribute__((cold)) static void fail_read(const ZStr *s, const char *to, int32_t line, int32_t col) {
+_Noreturn __attribute__((cold)) static void fail_read(const ZStr *s, const char *to, ZAt at) {
   ZMessage m = {.len = 0};
   ZStr start = part(s, 0, char_place(s, 60));
   SAY(&m, "cannot convert '"), say(&m, start.ptr, (size_t)start.len);
   if (start.len < s->len) SAY(&m, "…");
   SAY(&m, "' to "), say(&m, to, length(to));
-  zs_fail(line, col, m.text);
+  zs_fail(at, m.text);
 }
-int64_t zs_str_int(const ZStr *s, int32_t line, int32_t col) {
+int64_t zs_str_int(const ZStr *s, ZAt at) {
   int64_t v;
-  if (!read_int(*s, &v)) fail_read(s, "int", line, col);
+  if (!read_int(*s, &v)) fail_read(s, "int", at);
   return v;
 }
-double zs_str_float(const ZStr *s, int32_t line, int32_t col) {
+double zs_str_float(const ZStr *s, ZAt at) {
   double v;
-  if (!read_float(*s, 0, &v)) fail_read(s, "float", line, col);
+  if (!read_float(*s, 0, &v)) fail_read(s, "float", at);
   return v;
 }
 
@@ -786,8 +786,8 @@ void zs_float32_str(ZStr *out, ZArena *a, float v) {
   char b[400];
   *out = copy(a, b, fmt_float(b, v, 1));
 }
-void zs_int_base(ZStr *out, ZArena *a, int64_t v, int64_t base, int32_t line, int32_t col) {
-  if (base < 2 || base > 36) fail_base("to_s", base, line, col);
+void zs_int_base(ZStr *out, ZArena *a, int64_t v, int64_t base, ZAt at) {
+  if (base < 2 || base > 36) fail_base("to_s", base, at);
   char b[65], *end = b + 65, *p = end;
   uint64_t u = v < 0 ? 0 - (uint64_t)v : (uint64_t)v;
   do *--p = "0123456789abcdefghijklmnopqrstuvwxyz"[u % (uint64_t)base]; while (u /= (uint64_t)base);
@@ -834,27 +834,27 @@ void zs_array_text(ZStr *out, ZArena *a, const ZArray *x, const ZStr *by, int64_
 // ---- parts of arrays -------------------------------------------------------
 
 static ZArray *array_part(ZArena *a, const ZArray *x, int64_t from, int64_t to, int64_t size) {
-  ZArray *y = zs_array_new(a, to - from, size, 0, 0);
+  ZArray *y = zs_array_new(a, to - from, size, 0);
   memcpy(y->data, x->data + from * size, (size_t)((to - from) * size));
   return y;
 }
-ZArray *zs_array_take(ZArena *a, const ZArray *x, int64_t n, int64_t size, int32_t line, int32_t col) {
-  if (n < 0) zs_fail(line, col, "`take` needs a count of 0 or more");
+ZArray *zs_array_take(ZArena *a, const ZArray *x, int64_t n, int64_t size, ZAt at) {
+  if (n < 0) zs_fail(at, "`take` needs a count of 0 or more");
   return array_part(a, x, 0, n < x->len ? n : x->len, size);
 }
-ZArray *zs_array_drop(ZArena *a, const ZArray *x, int64_t n, int64_t size, int32_t line, int32_t col) {
-  if (n < 0) zs_fail(line, col, "`drop` needs a count of 0 or more");
+ZArray *zs_array_drop(ZArena *a, const ZArray *x, int64_t n, int64_t size, ZAt at) {
+  if (n < 0) zs_fail(at, "`drop` needs a count of 0 or more");
   return array_part(a, x, n < x->len ? n : x->len, x->len, size);
 }
 // The same bytes, as items of another size.
-ZArray *zs_array_recast(ZArena *a, const ZArray *x, int64_t from, int64_t to, int32_t line, int32_t col) {
+ZArray *zs_array_recast(ZArena *a, const ZArray *x, int64_t from, int64_t to, ZAt at) {
   int64_t bytes = x->len * from;
   if (bytes % to != 0) {
     ZMessage m = {.len = 0};
     say_int(&m, bytes), SAY(&m, " bytes do not make a whole count of numbers of "), say_int(&m, to), SAY(&m, " bytes");
-    zs_fail(line, col, m.text);
+    zs_fail(at, m.text);
   }
-  ZArray *z = zs_array_new(a, bytes / to, to, line, col);
+  ZArray *z = zs_array_new(a, bytes / to, to, at);
   if (bytes > 0) memcpy(z->data, x->data, (size_t)bytes);
   return z;
 }
@@ -869,13 +869,13 @@ ZArray *zs_array_slice(ZArena *a, const ZArray *x, int64_t from, int64_t to, int
   return array_part(a, x, from, to < from ? from : to, size);
 }
 ZArray *zs_array_add(ZArena *a, const ZArray *x, const ZArray *y, int64_t size) {
-  ZArray *z = zs_array_new(a, x->len + y->len, size, 0, 0);
+  ZArray *z = zs_array_new(a, x->len + y->len, size, 0);
   memcpy(z->data, x->data, (size_t)(x->len * size));
   memcpy(z->data + x->len * size, y->data, (size_t)(y->len * size));
   return z;
 }
 ZArray *zs_array_reverse(ZArena *a, const ZArray *x, int64_t size) {
-  ZArray *y = zs_array_new(a, x->len, size, 0, 0);
+  ZArray *y = zs_array_new(a, x->len, size, 0);
   const char *from = x->data + x->len * size;
   switch (size) {
     case 1: for (int64_t i = 0; i < x->len; i++) y->data[i] = *--from; break;

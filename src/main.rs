@@ -1,6 +1,7 @@
 mod ast;
 mod build;
 mod builtins;
+mod cache;
 mod check;
 mod codegen;
 mod context;
@@ -262,7 +263,7 @@ fn run() -> Result<ExitCode, String> {
         "run" => {
             let dir = build::Scratch::new()?;
             let exe = dir.0.join("program");
-            build::compile(&module, &src, path, &exe, &build::Options { lib: false, ..opts })?;
+            let exe = build::compile(&module, &src, path, &exe, &build::Options { lib: false, ..opts })?;
             let status =
                 std::process::Command::new(&exe).args(&given).status().map_err(|e| format!("cannot run it: {e}"))?;
             return Ok(match status.code() {
@@ -286,7 +287,7 @@ fn run() -> Result<ExitCode, String> {
             if wasm {
                 build::compile_wasm(&module, &src, &out, &opts)?;
             } else {
-                build::compile(&module, &src, path, &out, &opts)?;
+                build::compile_to(&module, &src, path, &out, &opts)?;
             }
             println!("{}", out.display());
         }

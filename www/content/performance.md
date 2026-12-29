@@ -64,23 +64,33 @@ A small transformer in Zeus writes [as fast as the same one in C](/docs/model#co
 
 ## How long it takes to compile
 
-The best of 15 runs. The last column is the same program in C, with `clang -O2`.
+The best of 15 runs. "Again" is the same build once more, and the last column is the same program in C, with `clang -O2`.
 
-| Program | Lines | `zeus check`, ms | `zeus build`, ms | C, ms |
-|---|---:|---:|---:|---:|
-| `fib` | 7 | 0.8 | 59 | 59 |
-| `sieve` | 19 | 0.9 | 60 | 65 |
-| `dot` | 22 | 0.9 | 69 | 68 |
-| `words` | 34 | 0.9 | 66 | 66 |
-| `nbody` | 87 | 1.0 | 76 | 75 |
+| Program | Lines | `zeus check`, ms | `zeus build`, ms | Again, ms | C, ms |
+|---|---:|---:|---:|---:|---:|
+| `fib` | 7 | 1.1 | 61 | 1.4 | 60 |
+| `sieve` | 19 | 1.2 | 63 | 1.4 | 62 |
+| `dot` | 22 | 1.2 | 70 | 1.6 | 66 |
+| `words` | 34 | 1.2 | 65 | 1.6 | 67 |
+| `nbody` | 87 | 1.3 | 77 | 2.4 | 75 |
 
-Zeus itself takes about a millisecond, to find the types and the lifetimes. The rest is clang and the linker. The runtime, which is C, is compiled once and kept in `~/.cache/zeus`, so the first build on a machine takes about 250 ms.
+Zeus itself takes about a millisecond, to find the types and the lifetimes. The rest is clang and the linker. What they make is kept in `~/.cache/zeus`, so `zeus run` starts a program that did not change at once. The runtime, which is C, is compiled for the first program on a machine, which takes about 250 ms.
 
 ```bash
 cd bench && ./compile.sh
 ```
 
-A library of 10,000 lines and 834 functions, generated for this test, takes 24 ms to check. Zeus cuts it into parts and compiles them at the same time, so the build depends on the processor: 0.65 s with 16 threads, 1.3 s with 4, 2.4 s with 2.
+A program of more than about 500 lines is cut into parts, and only the parts that change are compiled again. This is for a library of 10,000 lines and 834 functions, generated for this test, with 16, 4 and 2 threads:
+
+| What changed | 16 threads, ms | 4 threads, ms | 2 threads, ms |
+|---|---:|---:|---:|
+| All: the first build | 930 | 1,900 | 3,360 |
+| One function | 360 | 370 | 380 |
+| A new function in the middle | 310 | 310 | 320 |
+| A comment at the top | 110 | 120 | 120 |
+| Nothing | 54 | 52 | 53 |
+
+With `-g`, every part has the numbers of its lines, so a new line at the top compiles them all again.
 
 ## Writing fast code
 

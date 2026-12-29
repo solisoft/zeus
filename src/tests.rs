@@ -196,7 +196,7 @@ fn compile(path: &str, program: PathBuf, filter: Option<&str>, opts: &build::Opt
     }
     only_tests(&mut prog);
     match check::check(&src, &prog) {
-        Ok(m) => build::compile(&m, &src, Path::new(path), &suite.program, opts)?,
+        Ok(m) => suite.program = build::compile(&m, &src, Path::new(path), &suite.program, opts)?,
         Err(d) => suite.broken = broken(&src, &d),
     }
     Ok(suite)

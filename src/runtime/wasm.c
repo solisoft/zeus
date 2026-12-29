@@ -75,7 +75,7 @@ void *zs_memory(size_t size) {
     size_t pages = (size - 1) / PAGE + 1;
     if (pages < LEAST) pages = LEAST;
     size_t from = __builtin_wasm_memory_grow(0, pages);
-    if (from == (size_t)-1) zs_fail(0, 0, "out of memory");
+    if (from == (size_t)-1) zs_fail(0, "out of memory");
     ZPiece *more = (ZPiece *)(from * PAGE);
     more->size = pages * PAGE;
     free(more + 1);
@@ -93,8 +93,8 @@ static char *stack_limit(void) { return NULL; }
 // The exception goes through the functions that are running, and the one that
 // was called from outside is then closed: see `zs_close`.
 _Noreturn static void leave(const ZFailure *f) {
-  const ZFile *file = file_of(f->line);
-  js_fail(f->message.ptr, (size_t)f->message.len, file->name, f->line - file->before, f->col);
+  ZPlace p = place_of(f->at);
+  js_fail(f->message.ptr, (size_t)f->message.len, p.file, p.line, p.col);
 }
 _Noreturn static void jump(ZGuard *g) {
   (void)g; // it is the last one, and JavaScript comes back to it
@@ -110,7 +110,7 @@ int32_t zs_try(ZBody *body, void *env, ZArena *arena, ZFailure *to, int32_t show
   if (end != FULL) return end;
   close_to(guard.top);
   const char *text = "too many nested calls: a function calls itself too deeply, or without end";
-  if (to) *to = (ZFailure){{text, (int64_t)length(text)}, 0, 0, 0};
+  if (to) *to = (ZFailure){{text, (int64_t)length(text)}, 0, 0};
   return FAILED;
 }
 
@@ -140,4 +140,4 @@ void zs_close(ZCall *c) {
   free(c);
   flush();
 }
-ZArray *zs_given(ZCall *c, int32_t n, int32_t size) { return zs_array_new(&c->arena, n, size, 0, 0); }
+ZArray *zs_given(ZCall *c, int32_t n, int32_t size) { return zs_array_new(&c->arena, n, size, 0); }

@@ -36,9 +36,14 @@ typedef struct {
 
 extern _Thread_local ZArena *z_top;
 
+// A place in the program: 32 bits for a function, 16 for a line in it and 16 for
+// a column. It stays the same when what comes before the function changes, and
+// so does the code of the function. 0 is no place.
+typedef uint64_t ZAt;
+
 // What went wrong. The program chose the text if it is `thrown`: it is then
 // shown as it is, and otherwise with its place.
-typedef struct { ZStr message; int32_t line, col, thrown; } ZFailure;
+typedef struct { ZStr message; ZAt at; int32_t thrown; } ZFailure;
 
 // A library call and a `try` set a guard, and a failure goes back to it:
 // everything that was allocated since is in arenas, so closing them leaves
@@ -62,7 +67,7 @@ extern _Thread_local ZGuard *z_guard;
 extern _Thread_local char z_error[512];
 #endif
 
-_Noreturn void zs_fail(int32_t line, int32_t col, const char *msg);
+_Noreturn void zs_fail(ZAt at, const char *msg);
 void *zs_memory(size_t size);
 void *zs_alloc(ZArena *a, int64_t bytes);
 void zs_arena_open(ZArena *a);

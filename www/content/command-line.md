@@ -34,6 +34,8 @@ Options of run, build and test:
 
 Every command exits with 0 when all went well and 1 otherwise. `zeus run` exits with the program's own code.
 
+What was compiled is kept in `~/.cache/zeus`, so [only what changed](/docs/performance#how-long-it-takes-to-compile) is compiled again. The folder can be deleted at any time.
+
 What follows the file of `zeus run` is for the program, which finds it in [`System.argv`](/docs/language#files-input-and-arguments). The options of `zeus` go before, and `--` ends them:
 
 ```bash

@@ -73,7 +73,7 @@ static char *stack_limit(void) {
 // block, ask for pages of 2 MB. It is a wish, and the memory is as good without.
 void *zs_memory(size_t size) {
   char *p = malloc(size);
-  if (!p) zs_fail(0, 0, "out of memory");
+  if (!p) zs_fail(0, "out of memory");
 #ifdef __linux__
   size_t huge = 2 << 20;
   if (size >= 2 * huge) {
@@ -106,15 +106,14 @@ _Noreturn static void leave(const ZFailure *f) {
   if (z_failure) {
     int size = cut(s, sizeof z_error);
     memcpy(z_error, s.ptr, (size_t)size);
-    *z_failure = (ZFailure){{z_error, size}, f->line, f->col, f->thrown};
+    *z_failure = (ZFailure){{z_error, size}, f->at, f->thrown};
     close_to(z_guard->top);
     jump(z_guard);
   }
-  const ZFile *file = file_of(f->line);
-  int32_t line = f->line - file->before;
+  ZPlace p = place_of(f->at);
   if (z_guard) {
     char place[128];
-    int size = snprintf(place, sizeof place, " at %s:%d:%d", file->name, line, f->col);
+    int size = snprintf(place, sizeof place, " at %s:%d:%d", p.file, p.line, p.col);
     if (size >= (int)sizeof place) size = sizeof place - 1;
     snprintf(z_error, sizeof z_error, "%.*s%s", cut(s, (int)sizeof z_error - 1 - size), s.ptr, place);
     close_to(z_guard->top);
@@ -123,7 +122,7 @@ _Noreturn static void leave(const ZFailure *f) {
   fflush(stdout);
   fputs("error: ", stderr);
   fwrite(s.ptr, 1, (size_t)s.len, stderr);
-  fprintf(stderr, "\n  --> %s:%d:%d\n", file->name, line, f->col);
+  fprintf(stderr, "\n  --> %s:%d:%d\n", p.file, p.line, p.col);
   exit(1);
 }
 
@@ -355,7 +354,7 @@ void zs_parallel(ZTurns *run, void **env, int64_t from, int64_t to, int32_t incl
 
   int own = atomic_exchange(&team_works, 1);
   ZTeam *t = own ? malloc(sizeof *t) : &z_team;
-  if (!t) zs_fail(0, 0, "out of memory");
+  if (!t) zs_fail(0, "out of memory");
   if (own) gather(t);
   ZLoop *l = &t->loop;
   l->lock = &t->lock;
@@ -402,7 +401,7 @@ void zs_parallel(ZTurns *run, void **env, int64_t from, int64_t to, int32_t incl
 
 // ---- files -----------------------------------------------------------------
 
-_Noreturn __attribute__((cold)) static void fail_file(const char *what, const ZStr *path, int32_t line, int32_t col) {
+_Noreturn __attribute__((cold)) static void fail_file(const char *what, const ZStr *path, ZAt at) {
   const char *why = strerror(errno);
   ZMessage m = {.len = 0};
   ZStr start = part(path, 0, char_place(path, 100));
@@ -410,7 +409,7 @@ _Noreturn __attribute__((cold)) static void fail_file(const char *what, const ZS
   SAY(&m, "cannot "), say(&m, what, length(what)), SAY(&m, " '"), say(&m, start.ptr, (size_t)start.len);
   if (start.len < path->len) SAY(&m, "…");
   SAY(&m, "': "), say(&m, why, length(why));
-  zs_fail(line, col, m.text);
+  zs_fail(at, m.text);
 }
 
 // A path as C wants it. One that no file can have finds none.
@@ -455,17 +454,17 @@ static int close_after(int fd, int bad) {
   return bad || end;
 }
 
-void zs_file_read(ZStr *out, ZArena *a, const ZStr *path, int32_t line, int32_t col) {
+void zs_file_read(ZStr *out, ZArena *a, const ZStr *path, ZAt at) {
   ZPath name;
   struct stat about = {0};
   const char *p = c_path(&name, path);
   int fd = strcmp(p, "/dev/stdin") ? open_file(p, O_RDONLY, 0) : INPUT;
-  if (fd != INPUT && (fd < 0 || fstat(fd, &about))) close_after(fd, 1), fail_file("read", path, line, col);
+  if (fd != INPUT && (fd < 0 || fstat(fd, &about))) close_after(fd, 1), fail_file("read", path, at);
   // One more byte than there should be, to see the end without more room.
   int64_t len = 0, size = about.st_size > 0 ? about.st_size + 1 : BLOCK / 2;
   char *text = zs_alloc(a, size);
   for (ssize_t n; (n = read_some(fd, text + len, (size_t)(size - len)));) {
-    if (n < 0) close_after(fd, 1), fail_file("read", path, line, col);
+    if (n < 0) close_after(fd, 1), fail_file("read", path, at);
     if ((len += n) < size) continue;
     char *more = zs_alloc(a, size * 2);
     memcpy(more, text, (size_t)len);
@@ -474,17 +473,17 @@ void zs_file_read(ZStr *out, ZArena *a, const ZStr *path, int32_t line, int32_t 
   close_after(fd, 0);
   *out = (ZStr){text, len};
 }
-static void write_file(const ZStr *path, const char *from, int64_t size, int how, int32_t line, int32_t col) {
+static void write_file(const ZStr *path, const char *from, int64_t size, int how, ZAt at) {
   ZPath name;
   const char *p = c_path(&name, path);
   if (!strncmp(p, "/dev/", 5)) fflush(stdout); // it may be the same place
   int fd = open_file(p, O_WRONLY | O_CREAT | how, 0666);
-  if (close_after(fd, fd < 0 || write_all(fd, from, (size_t)size))) fail_file("write", path, line, col);
+  if (close_after(fd, fd < 0 || write_all(fd, from, (size_t)size))) fail_file("write", path, at);
 }
-void zs_file_write(const ZStr *path, const ZStr *s, int32_t line, int32_t col) { write_file(path, s->ptr, s->len, O_TRUNC, line, col); }
-void zs_file_append(const ZStr *path, const ZStr *s, int32_t line, int32_t col) { write_file(path, s->ptr, s->len, O_APPEND, line, col); }
-void zs_file_write_bytes(const ZStr *path, const ZArray *x, int32_t line, int32_t col) { write_file(path, x->data, x->len, O_TRUNC, line, col); }
-void zs_file_append_bytes(const ZStr *path, const ZArray *x, int32_t line, int32_t col) { write_file(path, x->data, x->len, O_APPEND, line, col); }
+void zs_file_write(const ZStr *path, const ZStr *s, ZAt at) { write_file(path, s->ptr, s->len, O_TRUNC, at); }
+void zs_file_append(const ZStr *path, const ZStr *s, ZAt at) { write_file(path, s->ptr, s->len, O_APPEND, at); }
+void zs_file_write_bytes(const ZStr *path, const ZArray *x, ZAt at) { write_file(path, x->data, x->len, O_TRUNC, at); }
+void zs_file_append_bytes(const ZStr *path, const ZArray *x, ZAt at) { write_file(path, x->data, x->len, O_APPEND, at); }
 
 static int about_file(const ZStr *path, struct stat *about) {
   ZPath name;
@@ -502,58 +501,58 @@ _Bool zs_file_is_dir(const ZStr *path) {
   struct stat about;
   return !about_file(path, &about) && S_ISDIR(about.st_mode);
 }
-int64_t zs_file_size(const ZStr *path, int32_t line, int32_t col) {
+int64_t zs_file_size(const ZStr *path, ZAt at) {
   struct stat about;
-  if (about_file(path, &about)) fail_file("read", path, line, col);
+  if (about_file(path, &about)) fail_file("read", path, at);
   return about.st_size;
 }
-void zs_file_delete(const ZStr *path, int32_t line, int32_t col) {
+void zs_file_delete(const ZStr *path, ZAt at) {
   ZPath name;
-  if (unlink(c_path(&name, path))) fail_file("delete", path, line, col);
+  if (unlink(c_path(&name, path))) fail_file("delete", path, at);
 }
-void zs_file_rename(const ZStr *path, const ZStr *to, int32_t line, int32_t col) {
+void zs_file_rename(const ZStr *path, const ZStr *to, ZAt at) {
   ZPath name, other;
-  if (rename(c_path(&name, path), c_path(&other, to))) fail_file("rename", path, line, col);
+  if (rename(c_path(&name, path), c_path(&other, to))) fail_file("rename", path, at);
 }
-void zs_file_copy(const ZStr *path, const ZStr *to, int32_t line, int32_t col) {
+void zs_file_copy(const ZStr *path, const ZStr *to, ZAt at) {
   ZPath name, other;
   struct stat about, there;
   int from = open_file(c_path(&name, path), O_RDONLY, 0);
-  if (from < 0 || fstat(from, &about)) close_after(from, 1), fail_file("copy", path, line, col);
+  if (from < 0 || fstat(from, &about)) close_after(from, 1), fail_file("copy", path, at);
   // A file copied to itself would be cut first.
   if (!stat(c_path(&other, to), &there) && there.st_dev == about.st_dev && there.st_ino == about.st_ino) return (void)close(from);
   int fd = open_file(other.text, O_WRONLY | O_CREAT | O_TRUNC, about.st_mode & 0777);
-  if (fd < 0) close_after(from, 1), fail_file("write", to, line, col);
+  if (fd < 0) close_after(from, 1), fail_file("write", to, at);
   char some[1 << 15];
   ssize_t n;
   while ((n = read_some(from, some, sizeof some)) > 0)
-    if (write_all(fd, some, (size_t)n)) close_after(from, 1), close_after(fd, 1), fail_file("write", to, line, col);
-  if (close_after(from, n < 0)) close_after(fd, 1), fail_file("copy", path, line, col);
-  if (close(fd)) fail_file("write", to, line, col);
+    if (write_all(fd, some, (size_t)n)) close_after(from, 1), close_after(fd, 1), fail_file("write", to, at);
+  if (close_after(from, n < 0)) close_after(fd, 1), fail_file("copy", path, at);
+  if (close(fd)) fail_file("write", to, at);
 }
-void zs_mkdir_p(const ZStr *path, int32_t line, int32_t col) {
+void zs_mkdir_p(const ZStr *path, ZAt at) {
   ZPath name;
   struct stat about;
   char *p = name.text;
   c_path(&name, path);
-  for (char *at = p; *p; at++) {
-    if (*at != '/' && *at) continue;
-    char end = *at;
-    *at = 0;
-    if (at > p && mkdir(p, 0777) && (errno != EEXIST || (!end && (stat(p, &about) || !S_ISDIR(about.st_mode)))))
-      fail_file("make the folder", path, line, col);
+  for (char *to = p; *p; to++) {
+    if (*to != '/' && *to) continue;
+    char end = *to;
+    *to = 0;
+    if (to > p && mkdir(p, 0777) && (errno != EEXIST || (!end && (stat(p, &about) || !S_ISDIR(about.st_mode)))))
+      fail_file("make the folder", path, at);
     if (!end) return;
-    *at = end;
+    *to = end;
   }
   errno = ENOENT;
-  fail_file("make the folder", path, line, col);
+  fail_file("make the folder", path, at);
 }
-ZArray *zs_file_glob(ZArena *a, const ZStr *pattern, int32_t line, int32_t col) {
+ZArray *zs_file_glob(ZArena *a, const ZStr *pattern, ZAt at) {
   ZPath name;
   glob_t found = {0};
   int end = glob(c_path(&name, pattern), 0, NULL, &found);
-  if (end == GLOB_NOSPACE) zs_fail(line, col, "out of memory");
-  ZArray *x = zs_array_new(a, end ? 0 : (int64_t)found.gl_pathc, sizeof(ZStr), 0, 0);
+  if (end == GLOB_NOSPACE) zs_fail(at, "out of memory");
+  ZArray *x = zs_array_new(a, end ? 0 : (int64_t)found.gl_pathc, sizeof(ZStr), 0);
   for (int64_t i = 0; i < x->len; i++) ((ZStr *)x->data)[i] = copy(a, found.gl_pathv[i], (int)strlen(found.gl_pathv[i]));
   globfree(&found);
   return x;
@@ -595,16 +594,16 @@ _Bool zs_hasenv(const ZStr *name) { return variable(name); }
 static char **z_argv; // a library has none
 static int z_argc;
 ZArray *zs_argv(ZArena *a) {
-  ZArray *x = zs_array_new(a, z_argc, sizeof(ZStr), 0, 0);
+  ZArray *x = zs_array_new(a, z_argc, sizeof(ZStr), 0);
   for (int i = 0; i < z_argc; i++) ((ZStr *)x->data)[i] = (ZStr){z_argv[i], (int64_t)strlen(z_argv[i])};
   return x;
 }
-_Noreturn void zs_exit(int64_t code, int32_t line, int32_t col) {
+_Noreturn void zs_exit(int64_t code, ZAt at) {
 #ifdef ZS_LIB
   (void)code;
-  zs_fail(line, col, "a library cannot end the program that uses it");
+  zs_fail(at, "a library cannot end the program that uses it");
 #else
-  (void)line, (void)col;
+  (void)at;
   exit((int)code);
 #endif
 }
