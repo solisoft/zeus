@@ -18,7 +18,8 @@ These can change with any version:
 
 - the words of messages, the layout that `zeus fmt` gives, and what `zeus context` shows,
 - speed, and the memory that a program takes,
-- the last digits of `sum`, `dot`, the totals of a `parallel for` and the functions of `Math`. One version gives the same on every machine.
+- the last digits of `sum`, of `dot` and of the totals of a `parallel for`. One version gives the same ones on every machine.
+- the last digits of what `Math` computes, and `x.pow(y)`. Most of these functions are those of the system or of the browser, so they can also change from one machine to another.
 
 When the compiler does something else than what this page says, the compiler is wrong. It is corrected, and the [changelog](/docs/changelog) tells it. The programs of every past version are [tried again](/docs/internals#tests) at each change.
 

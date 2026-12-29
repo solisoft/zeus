@@ -42,7 +42,7 @@ ENDS = {"Byte": (0, 255)} | {f"Int{n}" if n < 64 else "Int": (-(2 ** (n - 1)), 2
 
 
 class Error(RuntimeError):
-    """The library stopped: an index out of bounds, a division by zero, a `panic`…"""
+    """The library stopped: an index out of bounds, a division by zero, a `throw`…"""
 
 
 class _Slot(ctypes.Structure):

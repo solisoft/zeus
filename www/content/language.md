@@ -975,7 +975,7 @@ print(Float32.from_bytes(bytes.slice(4, 8)))
 
 The low byte of a number comes first, as in the files of nearly all programs.
 
-These need a system around the program, so [WebAssembly](/docs/browser) has none of them. A library can read and write files; its `System.argv` is empty and `exit` is an error there.
+Files, input and arguments need a system around the program, so [WebAssembly](/docs/browser) has none of them. A library can read and write files; its `System.argv` is empty and `exit` is an error there.
 
 ## Vectors
 

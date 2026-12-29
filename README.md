@@ -47,9 +47,10 @@ zeus context file.zs name         # what is needed to change one function
 zeus lsp                          # the language server, for an editor
 ```
 
-Zeus is young: version 0.2, tested on Linux and macOS, and the language may still
-change. `Zeus.load`, which opens a library from Soli, is not in a released
-version of Soli yet.
+It is tested on Linux and macOS. From version 1.0 on, a program keeps its meaning:
+the [specification](www/content/specification.md) says what will not change.
+`Zeus.load`, which opens a library from Soli, is not in a released version of
+Soli yet.
 
 ## Read more
 
@@ -57,10 +58,13 @@ The documentation is plain Markdown, in `www/content`:
 
 - [Language](www/content/language.md), with the differences from Soli and what
   is missing
+- [Specification](www/content/specification.md): the exact rules, the grammar and
+  the list of all the functions
 - [Memory](www/content/memory.md): arenas, and what the compiler refuses
 - [From Soli](www/content/soli.md), [from Python](www/content/python.md) and
   [from C](www/content/c.md)
-- [In the browser](www/content/browser.md), compiled to WebAssembly
+- [In the browser](www/content/browser.md), compiled to WebAssembly, with
+  [demos](https://zeus.solisoft.net/docs/demos)
 - [Command line](www/content/command-line.md) and [errors](www/content/errors.md)
 - [Editors](www/content/editors.md): the language server, Neovim and VS Code
 - [Performance](www/content/performance.md): about the speed of C, except in

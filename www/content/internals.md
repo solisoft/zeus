@@ -1,6 +1,6 @@
 # Inside the compiler
 
-The compiler is about 18,000 lines of Rust without dependencies, and a runtime in C. A source file goes through these steps:
+The compiler is about 19,000 lines of Rust without dependencies, and a runtime in C. A source file goes through these steps:
 
 | Step | File | Does |
 |---|---|---|

@@ -1,6 +1,6 @@
 # A language model
 
-A program that learns to write, in 670 lines of Zeus and nothing from a library. It is a transformer, like the large language models, and very small: 4 layers and 1,867,776 weights. It reads characters, and learns which one comes next.
+A program that learns to write, in 800 lines of Zeus and nothing from a library. It is a transformer, like the large language models, and very small: 4 layers and 1,867,776 weights. It reads characters, and learns which one comes next.
 
 It is in [`examples/writer`](https://github.com/solisoft/zeus/tree/main/examples/writer). To teach it the documentation of Zeus:
 
