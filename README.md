@@ -38,6 +38,7 @@ zeus build examples/tour.zs       # an executable
 zeus build examples/stats.zs --lib    # libstats.so (.dylib on macOS), stats.h, stats.json
 zeus check file.zs --json         # errors, for a tool to read
 zeus fix file.zs                  # apply the corrections that are safe
+zeus fmt file.zs                  # one layout for every program
 zeus context file.zs name         # what is needed to change one function
 ```
 
@@ -55,9 +56,10 @@ The documentation is plain Markdown, in `www/content`:
 - [From Soli](www/content/soli.md), [from Python](www/content/python.md) and
   [from C](www/content/c.md)
 - [Command line](www/content/command-line.md) and [errors](www/content/errors.md)
-- [Performance](www/content/performance.md): about the speed of C on arrays,
-  behind it on integer code while the overflow check is on
+- [Performance](www/content/performance.md): about the speed of C, except in
+  loops over integers while the overflow check is on
 - [Inside the compiler](www/content/internals.md)
+- [Changelog](www/content/changelog.md)
 
 ## Work on it
 
@@ -66,7 +68,7 @@ cargo test --release     # needs clang; also asks `soli` when it is installed
 cargo fmt -- --check && cargo clippy --all-targets -- -D warnings
 ```
 
-Source goes through `lexer` → `parser` (`ast`) → `check` (`ir`) → `codegen` →
+Source goes through `source` → `lexer` → `parser` (`ast`) → `check` (`ir`) → `codegen` →
 clang, with `runtime.c` beside it.
 
 `cargo test` also compiles and runs the examples of the documentation. The site

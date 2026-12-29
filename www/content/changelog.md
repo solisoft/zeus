@@ -4,7 +4,7 @@ What each version brings, the newest first.
 
 ## 0.2, in progress
 
-Not released yet: this is what works today on the way to it.
+Not released yet, but all of this works in the current source.
 
 **Language**
 
