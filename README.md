@@ -52,7 +52,8 @@ The documentation is plain Markdown, in `www/content`:
 - [Language](www/content/language.md), with the differences from Soli and what
   is missing
 - [Memory](www/content/memory.md): arenas, and what the compiler refuses
-- [From Soli](www/content/soli.md) and [from C](www/content/c.md)
+- [From Soli](www/content/soli.md), [from Python](www/content/python.md) and
+  [from C](www/content/c.md)
 - [Command line](www/content/command-line.md) and [errors](www/content/errors.md)
 - [Performance](www/content/performance.md): about the speed of C on arrays,
   behind it on integer code while the overflow check is on

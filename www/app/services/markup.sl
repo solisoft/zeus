@@ -33,6 +33,15 @@ const RUBY_WORDS = [
   "null"
 ]
 const C_WORDS = ["const", "for", "if", "return", "struct", "typedef", "union"]
+const PYTHON_WORDS = [
+  "as",
+  "except",
+  "for",
+  "from",
+  "import",
+  "in",
+  "try"
+]
 const C_TYPES = ["char", "double", "int", "void"]
 const BLOCK_WORDS = ["arena", "def", "export", "for", "if", "struct", "unless", "while"]
 
@@ -144,7 +153,7 @@ class Markup
 
     return Markup.paint_shell(safe, "[\\w./]+") if lang == "bash"
     return Markup.paint_shell(safe, "zeus") if lang == "help"
-    unless ["zeus", "soli", "context", "c", "json"].includes?(lang)
+    unless ["zeus", "soli", "context", "c", "python", "json"].includes?(lang)
       return safe
     end
 
@@ -153,7 +162,8 @@ class Markup
       return safe.gsub("^(#\\w+)( .*)$", "<span class=\"k\">$1</span><span class=\"s\">$2</span>")
     end
 
-    Markup.paint_code(line, lang == "c" ? C_WORDS : RUBY_WORDS, lang == "json")
+    words = {"c": C_WORDS, "python": PYTHON_WORDS}[lang] ?? RUBY_WORDS
+    Markup.paint_code(line, words, lang == "json")
   end
 
   # The command, its options and the comment at the end. In the text of

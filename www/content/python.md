@@ -1,0 +1,88 @@
+# Calling Zeus from Python
+
+A library built with `zeus build --lib` can be called from Python. One module does it, with nothing but the standard library: [`python/zeus.py`](https://github.com/solisoft/zeus/blob/main/python/zeus.py). It needs Python 3.10 or later.
+
+```bash
+zeus build stats.zs --lib
+pip install "git+https://github.com/solisoft/zeus#subdirectory=python"
+```
+
+```python
+import zeus
+from array import array
+
+stats = zeus.load("libstats.so")
+samples = array("d", [2, 4, 4, 4, 5, 5, 7, 9])
+out = array("d", [0, 0])
+stats.summary(samples, out)
+print(list(out))
+```
+
+```output
+[5.0, 2.0]
+```
+
+The library lists its functions and their types, so there is nothing to declare. `stats` has one method for each exported function.
+
+Loading a library runs native code. Never build the path from a request.
+
+## What crosses
+
+| Zeus | Python gives | Python receives |
+|---|---|---|
+| `Int` | an `int` | an `int` |
+| `Float` | a `float` or an `int` | a `float` |
+| `Bool` | a `bool` | a `bool` |
+| `Byte` | an `int` from 0 to 255 | an `int` |
+| `String` | a `str` | a `str` |
+| `Float[]` | `array("d")` or a NumPy array of `float64` | |
+| `Int[]` | `array("q")` or a NumPy array of `int64` | |
+| `Byte[]` | `bytes`, `bytearray` or `array("B")` | |
+| `Bool[]` | a NumPy array of `bool` | |
+
+An argument of the wrong type is a `TypeError` that names it.
+
+## Arrays are lent
+
+Zeus works in the memory of the Python array, so a large one costs nothing to pass, and what the function writes is there after the call. A slice with a step is refused, because its items are not side by side.
+
+A list is copied, so it is accepted only where the function does not write.
+
+A call by itself takes about 3 µs. Make one call over an array instead of one for each element.
+
+## When the function fails
+
+An index out of bounds, a division by zero, an overflow or a `panic` raises `zeus.Error`. What the function had already written in the arrays stays.
+
+```python
+import zeus
+from array import array
+
+stats = zeus.load("libstats.so")
+try:
+    stats.summary([1.0], array("d", [0]))
+except zeus.Error as e:
+    print(e)
+```
+
+```output
+stats.summary: index 1 is out of bounds (length 1) at examples/stats.zs:17:7
+```
+
+## Threads
+
+Python's lock is released during a call, so other threads go on, and two calls can run at the same time. Do not let one write an array that the other uses.
+
+## An example: comparing two texts
+
+Python's `difflib` compares two sequences in pure Python, and its time grows with the square of their length. [`examples/diff.zs`](https://github.com/solisoft/zeus/blob/main/examples/diff.zs) does the same search and finds the same runs, which the test suite checks against `difflib`.
+
+| Text, compared word by word | `difflib` | Zeus, called from Python |
+|---|---|---|
+| 300 words | 20 ms | 1 ms |
+| 1,500 words | 499 ms | 16 ms |
+| 3,000 words | 2,436 ms | 74 ms |
+
+A tenth of the words differ, spaces are compared too, and the times for Zeus include numbering the words in Python.
+
+It pays for loops like this one, which Python runs itself. NumPy is already compiled: do not expect the same from what it does in one call.

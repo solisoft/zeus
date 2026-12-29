@@ -8,7 +8,11 @@ const DOC_GROUPS = [
     ["language", "Language"],
     ["memory", "Memory"]
   ]},
-  {"name": "Connect", "pages": [["soli", "From Soli"], ["c", "From C"]]},
+  {"name": "Connect", "pages": [
+    ["soli", "From Soli"],
+    ["python", "From Python"],
+    ["c", "From C"]
+  ]},
   {"name": "Look up", "pages": [
     ["command-line", "Command line"],
     ["errors", "Errors"],

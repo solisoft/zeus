@@ -1,0 +1,14 @@
+[build-system]
+requires = ["flit_core>=3.4,<4"]
+build-backend = "flit_core.buildapi"
+
+[project]
+name = "zeus-lang"
+version = "0.1.0"
+description = "Call libraries compiled by Zeus from Python"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+urls = { Home = "https://zeus.solisoft.net/docs/python" }
+
+[tool.flit.module]
+name = "zeus"

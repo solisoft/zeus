@@ -27,6 +27,22 @@ fn read(p: impl AsRef<Path>) -> String {
     std::fs::read_to_string(p.as_ref()).unwrap_or_else(|e| panic!("{}: {e}", p.as_ref().display()))
 }
 
+fn python(args: &[&str], folder: &Path) -> Output {
+    Command::new("python3")
+        .current_dir(folder)
+        .envs([("PYTHONPATH", root("python").as_os_str()), ("PYTHONDONTWRITEBYTECODE", "1".as_ref())])
+        .args(args)
+        .output()
+        .expect("python3 starts")
+}
+fn has_python() -> bool {
+    let found = Command::new("python3").arg("--version").output().is_ok();
+    if !found {
+        eprintln!("python3 is not installed: python/zeus.py is not tested");
+    }
+    found
+}
+
 /// A folder for one test, removed with it.
 struct Temp(PathBuf);
 impl Temp {
@@ -192,6 +208,21 @@ fn builds_a_library_for_c() {
 }
 
 #[test]
+fn is_called_from_python() {
+    if !has_python() {
+        return;
+    }
+    let tmp = Temp::new("python");
+    for file in ["examples/stats", "examples/diff", "tests/lib/writes"] {
+        let so = tmp.file(&format!("lib{}{}", file.rsplit('/').next().unwrap(), std::env::consts::DLL_SUFFIX));
+        let out = zeus(&["build", &format!("{file}.zs"), "--lib", "-o", &so]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+    }
+    let out = python(&["test_zeus.py", &tmp.0.display().to_string()], &root("python"));
+    assert!(out.status.success(), "{}", text(&out.stderr));
+}
+
+#[test]
 fn knows_which_arrays_a_library_writes() {
     let tmp = Temp::new("writes");
     let out = zeus(&["build", "tests/lib/writes.zs", "--lib", "-o", &tmp.file("libwrites.so")]);
@@ -256,6 +287,8 @@ fn no_space(s: &str) -> String {
     s.split_whitespace().collect()
 }
 
+const SKIPPED: &str = "not run here";
+
 /// What the documentation shows is what the compiler does.
 #[test]
 fn agrees_with_the_documentation() {
@@ -294,6 +327,13 @@ fn agrees_with_the_documentation() {
                         codes_shown += kind;
                     }
                 }
+                ["python"] if has_python() => {
+                    let out = python(&["-c", &body], &tmp.0);
+                    assert!(out.status.success(), "{at}\n{}", text(&out.stderr));
+                    last = text(&out.stdout);
+                }
+                ["python"] => last = SKIPPED.to_string(),
+                ["output"] if last == SKIPPED => {}
                 ["output"] => assert_eq!(body, last, "{at}"),
                 ["error"] => assert_eq!(body.trim(), last.replace("\n1 error\n", "").trim(), "{at}"),
                 ["json"] => assert_eq!(no_space(&body), no_space(&last), "{at}"),
@@ -314,7 +354,7 @@ fn agrees_with_the_documentation() {
         }
         pages += 1;
     }
-    assert!(pages >= 10, "{pages} pages");
+    assert!(pages >= 11, "{pages} pages");
     let sources: String = ["lexer", "parser", "check"].iter().map(|f| read(root(&format!("src/{f}.rs")))).collect();
     for (i, _) in sources.match_indices("\"E0") {
         let code = &sources[i + 1..i + 6];

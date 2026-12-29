@@ -1,0 +1,128 @@
+"""python3 python/test_zeus.py FOLDER, where the suite of the compiler has built
+`examples/stats.zs`, `examples/diff.zs` and `tests/lib/writes.zs`."""
+
+import random
+import sys
+import unittest
+from array import array
+from concurrent.futures import ThreadPoolExecutor
+from difflib import SequenceMatcher
+from pathlib import Path
+
+import zeus
+
+SUFFIX = ".dylib" if sys.platform == "darwin" else ".so"
+FOLDER = Path(sys.argv.pop(1))
+
+
+def library(name):
+    return zeus.load(FOLDER / f"lib{name}{SUFFIX}")
+
+
+class Calls(unittest.TestCase):
+    def setUp(self):
+        self.stats = library("stats")
+
+    def test_an_array_is_lent_and_written_in_place(self):
+        out = array("d", [0, 0])
+        self.assertIs(self.stats.summary(array("d", [2, 4, 4, 4, 5, 5, 7, 9]), out), True)
+        self.assertEqual(list(out), [5.0, 2.0])
+        self.assertIs(self.stats.summary(array("d"), out), False)
+
+    def test_a_list_is_accepted_where_it_is_only_read(self):
+        out = array("d", [0, 0])
+        self.stats.summary([1, 3.0], out)
+        self.assertEqual(list(out), [2.0, 1.0])
+        with self.assertRaisesRegex(TypeError, r'`out` is written .* array\.array\("d"\)'):
+            self.stats.summary([1.0], [0.0, 0.0])
+
+    def test_bytes_and_any_view_of_them(self):
+        for data in (b"abca", bytearray(b"abca"), memoryview(b"xabca")[1:]):
+            counts = array("q", bytes(8 * 256))
+            self.stats.histogram(data, counts)
+            self.assertEqual([counts[ord(c)] for c in "abcd"], [2, 1, 1, 0])
+
+    def test_text_and_numbers(self):
+        self.assertEqual(self.stats.shout("Zoé ", 2), "ZOé ZOé !")
+        self.assertEqual(self.stats.shout("", 0), "!")
+        self.assertEqual(self.stats.checked_div(-(2**63), 1), -(2**63))
+        self.assertEqual((self.stats.flip(True, 0), self.stats.flip(False, 7)), (255, 7))
+
+    def test_a_failure_is_an_exception_and_the_library_goes_on(self):
+        with self.assertRaisesRegex(zeus.Error, r"stats\.checked_div: .*zero.* at .*stats\.zs:\d+"):
+            self.stats.checked_div(1, 0)
+        with self.assertRaisesRegex(zeus.Error, "out of bounds"):
+            self.stats.summary([1.0], array("d", [0]))
+        self.assertEqual(self.stats.checked_div(6, 3), 2)
+
+    def test_a_wrong_argument_is_named(self):
+        out = array("d", [0, 0])
+        for wanted, call in (
+            (r"stats\.summary\(\) takes 2 arguments, got 1", lambda: self.stats.summary(out)),
+            (r"`xs` must hold Float items .* got format 'q'", lambda: self.stats.summary(array("q", [1]), out)),
+            ("`xs` must be an array of Float, got int", lambda: self.stats.summary(3, out)),
+            ("`xs` must be one block", lambda: self.stats.summary(memoryview(array("d", [1, 2, 3, 4]))[::2], out)),
+            ("`out` is written .* read-only", lambda: self.stats.summary(out, memoryview(out).toreadonly())),
+            ("`a` must be an Int, got float", lambda: self.stats.checked_div(1.5, 1)),
+            ("`b` must be a Bool, got int", lambda: self.stats.flip(1, 1)),
+            ("`text` must be a String, got bytes", lambda: self.stats.shout(b"a", 1)),
+        ):
+            with self.subTest(wanted), self.assertRaisesRegex(TypeError, wanted):
+                call()
+        for call in (lambda: self.stats.flip(False, 256), lambda: self.stats.checked_div(2**63, 1)):
+            self.assertRaises(OverflowError, call)
+
+    def test_what_is_not_there(self):
+        with self.assertRaisesRegex(AttributeError, "`stats` has no function `nope`"):
+            self.stats.nope()
+        self.assertRaises(OSError, zeus.load, FOLDER / "libnope.so")
+        self.assertEqual(self.stats.flip.__doc__, "flip(b: Bool, low: Byte) -> Byte")
+
+    def test_a_struct_or_an_array_kept_by_the_library_changes_nothing_here(self):
+        a, b = array("q", [1, 2]), array("q", [5, 6])
+        library("writes").direct_rw(a, b)
+        self.assertEqual((list(a), list(b)), ([1, 2], [1, 6]))
+        self.assertRaises(TypeError, library("writes").direct_rw, b, (1, 2))
+
+    def test_threads_get_their_own_errors(self):
+        def one(n):
+            try:
+                self.stats.summary([1.0] * n, array("d", [0] * (n % 2)))
+            except zeus.Error as e:
+                return str(e)
+
+        with ThreadPoolExecutor(8) as pool:
+            for n, message in enumerate(pool.map(one, range(1, 400)), 1):
+                self.assertIn(f"index {n % 2} is out of bounds (length {n % 2})", message)
+
+
+class Difference(unittest.TestCase):
+    """`examples/diff.zs` finds what `difflib` finds."""
+
+    def common(self, a, b):
+        numbers = {}
+        x, y = (array("q", [numbers.setdefault(w, len(numbers)) for w in words]) for words in (a, b))
+        out = array("q", bytes(24 * min(len(a), len(b))))
+        count = library("diff").common(x, y, len(numbers), out)
+        runs = []
+        for i, j, size in sorted(tuple(out[3 * k : 3 * k + 3]) for k in range(count)):
+            if runs and runs[-1][0] + runs[-1][2] == i and runs[-1][1] + runs[-1][2] == j:
+                runs[-1] = (runs[-1][0], runs[-1][1], runs[-1][2] + size)
+            else:
+                runs.append((i, j, size))
+        return runs
+
+    def test_against_difflib(self):
+        chance = random.Random(7)
+        for _ in range(2000):
+            kinds = chance.choice([1, 2, 3, 8, 40])
+            a = [chance.randrange(kinds) for _ in range(chance.randrange(40))]
+            b = [w for w in a if chance.random() < 0.9] if chance.random() < 0.5 else list(a[::-1])
+            for _ in range(chance.randrange(4)):
+                b.insert(chance.randrange(len(b) + 1), chance.randrange(kinds + 1))
+            wanted = SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks()[:-1]
+            self.assertEqual(self.common(a, b), [tuple(m) for m in wanted], (a, b))
+
+
+if __name__ == "__main__":
+    unittest.main()
