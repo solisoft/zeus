@@ -16,6 +16,10 @@ Not released yet. The language stops changing: this version makes sure of what i
 - `return` alone was refused before a `,` or a `}`, as in `3 => return,`.
 - A text inside a text inside a text, `"a #{"b #{"c"}"}"`, was read as one that never ends.
 
+**Tests**
+
+- Random programs are part of the repository, eleven kinds of them, each compared with C, Soli, Python or a simpler way to run the same program. New ones run every night. [Random programs](/docs/internals#random-programs) lists them.
+
 ## 0.7
 
 Not released yet.

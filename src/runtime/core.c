@@ -179,6 +179,22 @@ _Noreturn __attribute__((cold)) void zs_fail_walk(ZAt at) {
 #define BLOCK (64 * 1024)
 #define BLOCK_MAX (8 * 1024 * 1024)
 
+#ifndef __has_feature
+#define __has_feature(name) 0
+#endif
+#if __has_feature(address_sanitizer)
+// For `tests/random`: no byte is lawful but those that were asked for, each
+// piece has a gap after it, and none is used twice.
+#include <sanitizer/asan_interface.h>
+enum { GAP = 16, KEEPS_BLOCKS = 0 };
+#define HIDE(from, to) ASAN_POISON_MEMORY_REGION(from, (size_t)((to) - (from)))
+#define SHOW(from, bytes) ASAN_UNPOISON_MEMORY_REGION(from, (size_t)(bytes))
+#else
+enum { GAP = 0, KEEPS_BLOCKS = 1 };
+#define HIDE(from, to) ((void)0)
+#define SHOW(from, bytes) ((void)0)
+#endif
+
 // One block is kept per thread, so an arena in a loop does not call malloc.
 static _Thread_local ZBlock *z_spare;
 
@@ -194,7 +210,7 @@ void zs_arena_close(ZArena *a) {
   ZBlock *b = a->blocks;
   while (b) {
     ZBlock *prev = b->prev;
-    if (b->size == BLOCK && !z_spare) z_spare = b;
+    if (KEEPS_BLOCKS && b->size == BLOCK && !z_spare) z_spare = b;
     else free(b);
     b = prev;
   }
@@ -217,18 +233,18 @@ __attribute__((noinline, cold)) static void *alloc_slow(ZArena *a, size_t size) 
   a->blocks = b;
   a->ptr = (char *)(b + 1) + size;
   a->end = (char *)b + want;
+  HIDE((char *)(b + 1), a->end);
   return b + 1;
 }
 
 void *zs_alloc(ZArena *a, int64_t bytes) {
   if (sizeof(size_t) < 8 && bytes > INT32_MAX) zs_fail(0, "out of memory");
-  size_t size = ((size_t)bytes + 15) & ~(size_t)15;
-  if ((size_t)(a->end - a->ptr) >= size && a->ptr) {
-    void *p = a->ptr;
-    a->ptr += size;
-    return p;
-  }
-  return alloc_slow(a, size);
+  size_t size = (((size_t)bytes + 15) & ~(size_t)15) + GAP;
+  void *p = a->ptr;
+  if ((size_t)(a->end - a->ptr) >= size && p) a->ptr += size;
+  else p = alloc_slow(a, size);
+  SHOW(p, bytes);
+  return p;
 }
 
 ZArray *zs_array_new(ZArena *a, int64_t n, int64_t elem, ZAt at) {
@@ -251,6 +267,7 @@ void zs_array_grow(ZArray *x, int64_t elem) {
   } else {
     char *p = zs_alloc(a, new);
     memcpy(p, x->data, (size_t)(x->len * elem));
+    HIDE(x->data, x->data + x->cap * elem);
     x->data = p;
   }
   x->cap = cap;

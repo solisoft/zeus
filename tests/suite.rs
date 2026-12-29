@@ -5,6 +5,7 @@
 //!   backquotes after the code is the correction to suggest.
 //! - `fail/`: programs that stop while running, with the message on line 1.
 //! - `fmt/`: programs without layout, and their `.out` with it.
+//! - `random/`: makers of random programs, and what to compare them with.
 //! - `run/`: programs that only Zeus runs. The `.out` file is the answer.
 //!   What they import is in `parts/`.
 //! - `system/`: programs that use files, the input and the arguments.
@@ -25,6 +26,12 @@ fn compiler() -> Command {
 }
 fn zeus(args: &[&str]) -> Output {
     compiler().current_dir(env!("CARGO_MANIFEST_DIR")).args(args).output().expect("zeus starts")
+}
+/// The same, for a program that asks for `ZEUS`.
+fn compiler_for(c: &mut Command) -> &mut Command {
+    c.env("ZEUS", env!("CARGO_BIN_EXE_zeus"))
+        .env("XDG_CACHE_HOME", env!("CARGO_TARGET_TMPDIR"))
+        .env("PYTHONDONTWRITEBYTECODE", "1")
 }
 fn text(b: &[u8]) -> String {
     String::from_utf8_lossy(b).into_owned()
@@ -152,6 +159,23 @@ fn prints(f: &str, want: &str) -> Result<(), String> {
 #[test]
 fn runs_programs() {
     each("tests/run", |f| prints(f, &read(root(f).with_extension("out"))));
+}
+
+/// A few programs of each kind that `tests/random` makes, always the same ones.
+/// Every night, the CI makes thousands of others.
+#[test]
+fn survives_random_programs() {
+    if cfg!(windows) || !has_python() {
+        return;
+    }
+    let tmp = Temp::new("random");
+    let out = compiler_for(&mut Command::new(PYTHON))
+        .arg(root("tests/random/run.py"))
+        .args(["--first", "1", "--count", "8", "--seconds", "60", "--keep"])
+        .arg(&tmp.0)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}{}", text(&out.stdout), text(&out.stderr));
 }
 
 #[test]

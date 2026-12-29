@@ -141,3 +141,31 @@ The Zeus examples on this site are compiled and run by the same tests, and their
 
 - `zeus` has to compile, and with `run` after it, to print the `output` block that follows;
 - `zeus E0302` has to be refused with that code, and the `error` block that follows is the exact message.
+
+### Random programs
+
+Tests written by hand only find what their author thinks of. `tests/random` writes programs at random, and compares each with something that is not this compiler:
+
+| Kind | Programs of | Compared with |
+| --- | --- | --- |
+| `programs` | functions, loops, arrays, blocks | the same in C, and in Soli |
+| `texts` | what texts, numbers and arrays can do | Soli |
+| `nil` | variables that may be `nil`, tested in every way | Soli |
+| `errors` | `try`, `catch`, `finally`, `rescue` | Python |
+| `shown` | values of any type, printed and compared | Python |
+| `small` | compact numbers and vectors | Python |
+| `indexes` | indexes near the ends of arrays | the program that checks them all |
+| `generic` | structs for any type | a struct written for each type |
+| `cores` | parallel loops | one core, and the exact places that each turn touches |
+| `arenas` | arenas in loops, blocks and calls | the program that gives nothing back, both with AddressSanitizer |
+| `damaged` | files with a piece missing or added | nothing: the compiler must answer |
+
+```bash
+python3 tests/random/run.py --seconds 60        # every kind
+python3 tests/random/run.py cores --seed 41     # one program, again
+python3 tests/random/watched.py                 # the tests, with sanitizers
+```
+
+`cargo test` runs a few programs of each kind, always the same ones, and a workflow runs new ones for ten minutes a kind every night. Each kind was tried on a compiler broken on purpose, with one line changed where it matters: it has to notice.
+
+A sanitizer sees a block of an arena as one piece of memory. So under AddressSanitizer the runtime leaves a gap after each thing that it allocates, and uses no block twice.

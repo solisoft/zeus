@@ -73,6 +73,7 @@ The documentation is plain Markdown, in `www/content`:
 ```bash
 cargo test --release     # needs clang; also asks `soli` when it is installed
 cargo fmt -- --check && cargo clippy --all-targets -- -D warnings
+python3 tests/random/run.py --seconds 60    # programs written at random
 ```
 
 Source goes through `source` → `lexer` → `parser` (`ast`) → `check` (`ir`) → `codegen` →
