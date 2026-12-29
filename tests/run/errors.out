@@ -4,7 +4,7 @@ division by zero at tests/run/errors.zs:14:13
 the key "Bob" is not in the hash at tests/run/errors.zs:16:18
 assertion failed at tests/run/errors.zs:18:7
 an array cannot have a negative length at tests/run/errors.zs:20:13
-the same as `throw`
+a text that the program chose
 nothing
 9207 true
 took 30

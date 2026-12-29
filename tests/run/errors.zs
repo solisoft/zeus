@@ -19,7 +19,7 @@ def fails(what: Int) -> String
     when 5
       print(Array.new(xs[0] - 9, 0).length)
     when 6
-      panic("the same as `throw`")
+      throw "a text that the program chose"
     end
   catch e
     return e

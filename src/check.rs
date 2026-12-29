@@ -39,7 +39,7 @@ const BUILTINS: &[&str] = &[
     "swap",
     "clock",
     "assert",
-    "panic",
+    "throw",
     "int",
     "float",
     "exit",
@@ -1790,7 +1790,14 @@ impl Checker<'_> {
             for a in args {
                 self.expr(a, None);
             }
-            self.no_function(name, name_span);
+            // Zeus had it until 0.8.
+            if let ("panic", [message]) = (name, args) {
+                let d = Diag::new("E0201", span, "there is no function `panic`: an error is thrown");
+                let with = format!("throw {}", self.text(message.span));
+                self.err(d.help("write `throw` before the text, without parentheses").fix(span, with, true));
+            } else {
+                self.no_function(name, name_span);
+            }
             return self.bad(span);
         };
         self.note(name_span, name, Kind::Function, self.sigs[f].name_span);
@@ -1866,10 +1873,8 @@ impl Checker<'_> {
                 let x = out.remove(0);
                 return self.number_of(name, x, span);
             }
+            // `throw`, which the parser gives as a call.
             _ => {
-                if !self.count("`panic`", 1, out.len(), span) {
-                    return self.bad(span);
-                }
                 let m = out.remove(0);
                 out.push(self.coerce(m, &Ty::Str));
                 (Builtin::Panic, Ty::Void)
@@ -2280,7 +2285,7 @@ fn end_with(stmts: &mut [Stmt], make: &dyn Fn(Expr) -> StmtKind) {
 }
 
 fn diverges(e: &Expr) -> bool {
-    matches!(&e.kind, ExprKind::Call { name, .. } if name == "panic" || name == "exit")
+    matches!(&e.kind, ExprKind::Call { name, .. } if name == "throw" || name == "exit")
 }
 
 fn returns(b: &[TStmt]) -> bool {

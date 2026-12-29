@@ -2,7 +2,21 @@
 
 What each version brings, the newest first.
 
-## 0.7, in progress
+## 0.8, in progress
+
+Not released yet. The language stops changing: this version makes sure of what is there.
+
+**Language**
+
+- `panic(message)` is gone: write `throw message`, which does the same and can be caught. `zeus fix` changes it everywhere.
+- What follows an `end` or an `else` starts on a line of its own, and an `unless` has no `elsif`, as in Soli. They were accepted by accident.
+
+**Repairs**
+
+- `return` alone was refused before a `,` or a `}`, as in `3 => return,`.
+- A text inside a text inside a text, `"a #{"b #{"c"}"}"`, was read as one that never ends.
+
+## 0.7
 
 Not released yet.
 

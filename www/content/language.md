@@ -1199,7 +1199,6 @@ These are the names and the messages of Soli, where the same file of tests runs 
 | `int(x)`, `float(x)` | a number, from [a text](#numbers-in-a-text) or from another number |
 | `clock()` | seconds, as a `Float`, to measure a duration |
 | `assert(condition)` | stops the program when the condition is false. There are [others](#tests) |
-| `panic(message)` | the same as `throw message`, written as a call |
 
 ## Calling C
 

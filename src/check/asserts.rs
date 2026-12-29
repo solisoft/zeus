@@ -207,6 +207,6 @@ impl Checker<'_> {
 fn throw(mut parts: Vec<Expr>, span: Span) -> Stmt {
     // A text that is ready takes no memory.
     let message = if parts.len() == 1 { parts.remove(0) } else { Expr { kind: ExprKind::Interp(parts), span } };
-    let call = ExprKind::Call { name: "panic".into(), name_span: span, args: vec![message] };
+    let call = ExprKind::Call { name: "throw".into(), name_span: span, args: vec![message] };
     Stmt { kind: StmtKind::Expr(Expr { kind: call, span }), span }
 }

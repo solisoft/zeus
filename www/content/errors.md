@@ -431,5 +431,5 @@ error: index 5 is out of bounds (length 2)
 | `this array is too large` | `Array.new` with an impossible size |
 | `too many nested calls: …` | a function that calls itself without end, or too deeply for the stack |
 | `assertion failed` | `assert` |
-| your own text | `throw`, or `panic` |
+| your own text | `throw` |
 | `out of memory` | the system has none left |

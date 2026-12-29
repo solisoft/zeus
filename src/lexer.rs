@@ -427,12 +427,23 @@ impl<'a> Lexer<'a> {
                 b'}' => depth -= 1,
                 b'{' => depth += 1,
                 b'\n' if short => return None,
-                b'"' => {
-                    j += 1;
-                    while j < self.end && self.at(j) != b'"' {
-                        j += if self.at(j) == b'\\' { 2 } else { 1 };
-                    }
-                }
+                b'"' => j = self.string_end(j + 1, short)?,
+                _ => {}
+            }
+            j += 1;
+        }
+        None
+    }
+
+    /// The offset of the quote that closes a string, which can have others in
+    /// its `#{…}`.
+    fn string_end(&self, from: usize, short: bool) -> Option<usize> {
+        let mut j = from;
+        while j < self.end {
+            match self.at(j) {
+                b'"' => return Some(j),
+                b'\\' => j += 1,
+                b'#' if self.at(j + 1) == b'{' => j = self.interpolation_end(j + 2, short)?,
                 _ => {}
             }
             j += 1;

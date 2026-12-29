@@ -2,7 +2,7 @@
 def mode(n: Int) -> String
   return "fast" if n == 1
 
-  panic("no such mode: #{n}")
+  throw "no such mode: #{n}"
 end
 
 print(mode(1))

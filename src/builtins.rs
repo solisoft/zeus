@@ -27,7 +27,6 @@ pub static FUNCTIONS: &[Doc] = &[
         "The number that a text is, or an integer as a float. Fails if the text is anything else.",
     ),
     Doc("clock() -> Float", "Seconds, to measure a duration."),
-    Doc("panic(message: String)", "The same as `throw message`, written as a call."),
     Doc("exit(code: Int)", "Ends the program at once, and leaves `finally` out."),
     Doc(
         "input(question: String) -> String?",

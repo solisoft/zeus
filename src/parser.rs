@@ -355,6 +355,7 @@ impl<'a> Parser<'a> {
             body = self.block(&["end"], start)?;
             self.i += 1;
             span = start.to(self.prev());
+            self.end_of_stmt()?;
         }
         Ok(FnDecl { kind, name, name_span, owner, generics, outer: 0, params, ret, head, body, span })
     }
@@ -424,7 +425,9 @@ impl<'a> Parser<'a> {
             self.newlines();
         }
         self.i += 1;
-        Ok(StructDecl { name, name_span, generics, fields, variants: None, span: start.to(self.prev()) })
+        let span = start.to(self.prev());
+        self.end_of_stmt()?;
+        Ok(StructDecl { name, name_span, generics, fields, variants: None, span })
     }
 
     fn enumeration(&mut self, fns: &mut Vec<FnDecl>) -> Res<StructDecl> {
@@ -452,6 +455,7 @@ impl<'a> Parser<'a> {
         }
         self.i += 1;
         let span = start.to(self.prev());
+        self.end_of_stmt()?;
         Ok(StructDecl { name, name_span, generics, fields: Vec::new(), variants: Some(variants), span })
     }
 
@@ -592,14 +596,17 @@ impl<'a> Parser<'a> {
             }
             Tok::Kw("return") => {
                 self.i += 1;
-                let bare = matches!(self.peek(), Tok::Newline | Tok::Eof | Tok::Kw("if" | "unless"));
+                let bare = matches!(
+                    self.peek(),
+                    Tok::Newline | Tok::Eof | Tok::Op("}" | ",") | Tok::Kw("if" | "unless" | "end")
+                );
                 StmtKind::Return(if bare { None } else { Some(self.expr()?) })
             }
             Tok::Kw("throw") => {
                 self.i += 1;
                 let name_span = self.prev();
                 let args = vec![self.expr()?];
-                let call = ExprKind::Call { name: "panic".into(), name_span, args };
+                let call = ExprKind::Call { name: "throw".into(), name_span, args };
                 StmtKind::Expr(Expr { kind: call, span: start.to(self.prev()) })
             }
             Tok::Kw("break") => {
@@ -637,10 +644,15 @@ impl<'a> Parser<'a> {
         let cond = negated(self.or_line(Self::expr, anything)?, negate);
         let then = self.block(&["elsif", "else", "end"], start)?;
         let here = self.span();
+        if negate && self.peek() == &Tok::Kw("elsif") {
+            let d = Diag::new("E0101", here, "an `unless` has no `elsif`");
+            return Err(d.help("write `if`, with the opposite condition"));
+        }
         let els = if self.eat_kw("elsif") {
             let kind = self.if_rest(false, here)?;
             return Ok(StmtKind::If { cond, then, els: vec![Stmt { kind, span: here.to(self.prev()) }] });
         } else if self.eat_kw("else") {
+            self.end_of_stmt()?;
             self.block(&["end"], start)?
         } else {
             Vec::new()
