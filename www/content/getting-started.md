@@ -1,8 +1,22 @@
 # Getting started
 
-You need a Rust toolchain to build the compiler, and `clang` 16 or later to use it. The compiler has no other dependency.
+Zeus needs `clang` 16 or later. On macOS, `xcode-select --install` brings it.
+
+## Install
+
+Take the file for your system: `zeus-linux-amd64`, `zeus-linux-arm64` or `zeus-darwin-arm64`, for a Mac with an Apple processor.
+
+```bash
+curl -fL https://github.com/solisoft/zeus/releases/latest/download/zeus-linux-amd64.tar.gz | tar -xz zeus
+mkdir -p ~/.local/bin && mv zeus ~/.local/bin/
+zeus --version
+```
+
+This assumes that `~/.local/bin` is on your `PATH`.
 
 ## Build the compiler
+
+On another system, or for the current source, you need a Rust toolchain and nothing else:
 
 ```bash
 git clone https://github.com/solisoft/zeus
@@ -10,8 +24,6 @@ cd zeus
 cargo build --release
 ./target/release/zeus --version
 ```
-
-The examples below assume that `target/release/zeus` is on your `PATH`.
 
 ## Run a program
 

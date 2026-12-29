@@ -29,7 +29,9 @@ print(length([Point.new(0.0, 0.0), Point.new(3.0, 4.0)]))   # 5
 
 ## Use it
 
-The compiler is Rust with no dependencies. It needs `clang` at run time.
+The [releases](https://github.com/solisoft/zeus/releases) have the compiler for
+Linux and macOS. To build it takes Rust and no other dependency. Either way it
+needs `clang` 16 or later at run time.
 
 ```bash
 cargo build --release             # target/release/zeus
@@ -42,7 +44,7 @@ zeus fmt file.zs                  # one layout for every program
 zeus context file.zs name         # what is needed to change one function
 ```
 
-Zeus is young: version 0.1, tested on Linux and macOS, and the language may still
+Zeus is young: version 0.2, tested on Linux and macOS, and the language may still
 change. `Zeus.load`, which opens a library from Soli, is not in a released
 version of Soli yet.
 

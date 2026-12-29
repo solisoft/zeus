@@ -2,9 +2,9 @@
 
 What each version brings, the newest first.
 
-## 0.2, in progress
+## 0.2.0, December 29, 2026
 
-Not released yet, but all of this works in the current source.
+Hashes, programs of several files, macOS, and binaries to [download](/docs/getting-started#install).
 
 **Language**
 
