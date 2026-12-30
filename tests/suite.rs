@@ -1032,7 +1032,7 @@ fn agrees_with_the_documentation() {
                 ["python"] if has_python() => {
                     let out = python(&["-c", &body], &tmp.0);
                     assert!(out.status.success(), "{at}\n{}", text(&out.stderr));
-                    last = text(&out.stdout);
+                    last = said(&out);
                 }
                 ["javascript"] if web => {
                     let mut node = Command::new("node");

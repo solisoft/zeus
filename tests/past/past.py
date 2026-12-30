@@ -108,6 +108,8 @@ def program(top, name, change):
 
 def python_host(top):
     """The zeus.py of a version and its tests, with libraries that are built today."""
+    if os.name == "nt" and "win32" not in (top / "python/test_zeus.py").read_text(encoding="utf-8"):
+        return None  # 0.7 is the first that knows Windows
     made = top / "made-python"
     made.mkdir()
     for name in ["examples/stats.zs", "examples/diff.zs", *(f"tests/lib/{f.name}" for f in (top / "tests/lib").glob("*.zs"))]:
