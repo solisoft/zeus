@@ -1,0 +1,18 @@
+<header>
+  <h1>Dialogue</h1>
+  <p>Qwen3 is a language model with 600 million weights. It runs on this machine, and what you write stays here.</p>
+</header>
+<main id="said" aria-live="polite" aria-busy="false"></main>
+<section id="start">
+  <h2>To begin with</h2>
+  <ul>
+    <li><button type="button">Why is the sky blue? Explain it to a child of six.</button></li>
+    <li><button type="button">Write a short poem about a storm at sea.</button></li>
+    <li><button type="button">Traduis en grec moderne : « La foudre est tombée sur le vieux chêne. »</button></li>
+  </ul>
+</section>
+<form id="ask">
+  <label for="question">You</label>
+  <textarea id="question" rows="1" placeholder="Ask a question" aria-label="Your question" maxlength="2000" autofocus></textarea>
+  <button type="submit">Ask</button>
+</form>

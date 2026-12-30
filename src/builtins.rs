@@ -244,6 +244,7 @@ static MATH: &[Doc] = &[
 ];
 static FILE: &[Doc] = &[
     Doc("read(path: String) -> String", "All of a file, as one text."),
+    Doc("read_part(path: String, from: Int, count: Int) -> String", "`count` bytes of a file, or fewer at its end."),
     Doc("lines(path: String) -> String[]", "The lines of a file."),
     Doc("write(path: String, content)", "Writes a text or a `Byte[]` in place of what was there."),
     Doc("append(path: String, content)", "Writes a text or a `Byte[]` after what was there."),

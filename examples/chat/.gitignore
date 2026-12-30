@@ -1,0 +1,8 @@
+.soli/
+.env
+coverage/
+model/
+tmp/
+native/chat.h
+native/chat.json
+native/libchat.*

@@ -120,6 +120,9 @@ static void let_go(const void *from, size_t size);
 static void breathe(void);
 #endif
 #include "core.c"
+// The arena of the call that uses what the module keeps.
+static ZArena *z_keeping;
+#include "keep.c"
 
 // ---- failure ---------------------------------------------------------------
 
@@ -235,9 +238,15 @@ ZCall *zs_open(void) {
 // What the call made ends here. After an exception, so do its other arenas.
 void zs_close(ZCall *c) {
   close_to(&c->arena);
+  if (z_keeping == &c->arena) z_keeping = NULL;
   z_guard = c->guard;
   zs_arena_close(&c->arena);
   free(c);
   flush();
+}
+void zs_keep_enter(void) {
+  if (z_keeping) zs_fail(0, "this call comes from another one that uses what the module keeps");
+  z_keeping = z_top;
+  if (z_spoiled) z_spoiled = 0, forget_kept();
 }
 ZArray *zs_given(ZCall *c, int32_t n, int32_t size) { return zs_array_new(&c->arena, n, size, 0); }

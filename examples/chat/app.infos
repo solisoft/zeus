@@ -1,0 +1,19 @@
+# How soli-proxy runs this application on a workstation: https://chat.solisoft.test
+# proxy/sites/chat.solisoft.test is a symlink to this folder.
+name = "chat.solisoft.test"
+domain = "chat.solisoft.test"
+
+# The proxy adds --dev on a workstation. Someone who waits for an answer holds a
+# worker of Soli.
+start_script = "soli serve . --port $PORT --workers $WORKERS --strict-port"
+workers = 4
+stop_script = ""
+
+# The model takes 1.2 GB of memory from the first question: without one for half
+# an hour, all of it is given back.
+idle_timeout = 1800
+
+health_check = "/up"
+graceful_timeout = 30
+port_range_start = 20000
+port_range_end = 30000

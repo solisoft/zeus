@@ -1,8 +1,6 @@
 # Calling Zeus from Soli
 
-> `Zeus.load` is not in a released version of Soli yet. Its details may still change.
-
-`Zeus.load` opens a library built with `zeus build --lib`, and gives a class with one method for each exported function.
+`Zeus.load` is in Soli 3.12 and later. It opens a library built with `zeus build --lib`, and gives a class with one method for each exported function.
 
 ```soli
 stats = Zeus.load("stats")          # native/libstats.so
@@ -21,6 +19,8 @@ zeus build native/stats.zs --lib
 ```
 
 A library is loaded once for the whole server and is never unloaded. Restart the server after building it again.
+
+With `soli serve --dev`, there is nothing to build or to restart. Soli compiles `native/stats.zs` when it needs it, and again when this file or one that it imports has changed. It needs `zeus` on the `PATH`.
 
 Loading a library runs native code with the rights of the application. Never build the path from a request.
 
@@ -63,6 +63,29 @@ print(samples[0], samples.length)
 To change five million numbers, a call takes 1.4 ms with a `Floats` and 13 ms with an array. [The page of Soli](https://soli.solisoft.net/docs/language/zeus#floats) lists its methods.
 
 To pass a lot of binary data, use a string or `Bytes`: neither is converted element by element. [Performance](/docs/performance#against-soli) compares both languages.
+
+## Values that stay
+
+A value made with [`keep`](/docs/language#what-a-library-keeps) lives as long as the server, for all its visitors and all its threads. The library opens a file or fills a table once, and the calls that follow use it:
+
+```zeus
+keep prices = read_prices("data/prices.csv")
+
+def read_prices(path: String) -> Hash<String, Float>
+  let all: Hash<String, Float> = {}
+  for line in File.lines(path)
+    fields = line.split(",")
+    all[fields[0]] = float(fields[1])
+  end
+  all
+end
+
+export def price(name: String) -> Float
+  prices.get(name, 0.0)
+end
+```
+
+[`examples/chat`](https://github.com/solisoft/zeus/tree/main/examples/chat) is an application made this way: a page where you ask a question, and a [language model](/docs/model#in-a-web-page) whose answer you read while it is written.
 
 ## When the function fails
 

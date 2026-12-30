@@ -22,6 +22,7 @@ mod blocks;
 mod choose;
 mod generics;
 mod keeps;
+mod kept;
 mod lanes;
 mod library;
 mod methods;
@@ -119,6 +120,7 @@ fn checker<'a>(src: &'a Sources, prog: &'a Program) -> Checker<'a> {
         in_test: false,
         pack: None,
         keeps: keeps::Keeps::default(),
+        kept: kept::Keeping::default(),
         known: BTreeSet::new(),
         give: None,
         turn: None,
@@ -130,13 +132,20 @@ fn checker<'a>(src: &'a Sources, prog: &'a Program) -> Checker<'a> {
 
 fn checked(c: &mut Checker, prog: &Program) -> Result<Module, Vec<Diag>> {
     c.declare(prog);
+    let mut first: HashMap<usize, Func> = HashMap::new();
+    for i in c.makers() {
+        let f = c.function(i, &prog.fns[i]);
+        c.now_kept(i, f.keeps.last().map_or(Ty::Error, |(var, _)| f.vars[*var].ty.clone()));
+        first.insert(i, f);
+    }
     let mut fns = Vec::new();
     for (i, f) in prog.fns.iter().enumerate() {
-        fns.push(c.with_unknown(f, |c| c.function(i, f)));
+        fns.push(first.remove(&i).unwrap_or_else(|| c.with_unknown(f, |c| c.function(i, f))));
     }
     let main = c.main(&prog.main);
     c.versions(&mut fns);
     c.check_keeps();
+    c.check_kept(&fns);
     fns.push(main);
     c.too_many();
     if !c.diags.is_empty() {
@@ -171,6 +180,7 @@ fn spread_effects(fns: &mut [Func]) {
                 e.reads_system |= o.reads_system;
                 e.changes_system |= o.changes_system;
                 e.shortens |= o.shortens;
+                e.keeps |= o.keeps;
             }
             changed |= e != fns[i].effects;
             fns[i].effects = e;
@@ -191,6 +201,15 @@ fn find_recursion(fns: &mut [Func]) {
             }
         }
         fns[i].recursive = seen[i];
+    }
+}
+
+/// Is it only for the file that declares it?
+fn is_private(name: &str, kind: FnKind) -> bool {
+    match kind {
+        FnKind::Normal => name.starts_with(['_', '(']),
+        FnKind::Keep => name.starts_with(&maker("_")),
+        _ => false,
     }
 }
 
@@ -257,6 +276,7 @@ struct Checker<'a> {
     in_test: bool,
     pack: Option<methods::Packed>,
     keeps: keeps::Keeps,
+    kept: kept::Keeping,
     /// The variables of a type such as `Int?` that hold a value here.
     known: BTreeSet<usize>,
     /// Where the value of the block around goes.
@@ -388,16 +408,30 @@ impl Checker<'_> {
 
     /// The constants, each after those that its value uses.
     fn constants<'p>(&mut self, all: &'p [ConstDecl]) -> Vec<&'p ConstDecl> {
+        let named: Vec<(&str, Span, &Expr)> = all.iter().map(|c| (c.name.as_str(), c.name_span, &c.value)).collect();
+        let mut out = Vec::new();
+        for next in self.in_order(&named) {
+            match next {
+                Ok(i) => out.push(&all[i]),
+                Err(i) => self.keep_constant(&all[i], self.bad(all[i].value.span)),
+            }
+        }
+        out
+    }
+
+    /// Names with their values, each after those that its value uses. Reports
+    /// those that need themselves, as errors here.
+    fn in_order(&mut self, all: &[(&str, Span, &Expr)]) -> Vec<Result<usize, usize>> {
         let mut named: HashMap<&str, Vec<usize>> = HashMap::new();
-        for (i, c) in all.iter().enumerate() {
-            named.entry(&c.name).or_default().push(i);
+        for (i, (name, ..)) in all.iter().enumerate() {
+            named.entry(name).or_default().push(i);
         }
         let mut waits: Vec<BTreeSet<usize>> = Vec::new();
-        for c in all {
+        for (_, _, value) in all {
             let mut uses = BTreeSet::new();
-            visit_expr(&c.value, &mut |part| {
+            visit_expr(value, &mut |part| {
                 if let Part::Expr(Expr { kind: ExprKind::Name(n), span }) = part {
-                    let here = |i: &&usize| self.sees(*span, all[**i].name_span, n.starts_with('_'));
+                    let here = |i: &&usize| self.sees(*span, all[**i].1, n.starts_with('_'));
                     uses.extend(named.get(n.as_str()).into_iter().flatten().find(here));
                 }
             });
@@ -415,15 +449,12 @@ impl Checker<'_> {
             let i = next.unwrap_or_else(|| {
                 // Each one waits for another: that leads to one that waits for itself.
                 let i = left.iter().fold(first, |i, _| *waits[i].first().expect("it waits"));
-                let msg = format!("the value of `{}` needs itself", all[i].name);
-                self.err(Diag::new("E0210", all[i].value.span, msg));
+                let msg = format!("the value of `{}` needs itself", all[i].0);
+                self.err(Diag::new("E0210", all[i].2.span, msg));
                 i
             });
             left.remove(&i);
-            match next {
-                Some(_) => out.push(&all[i]),
-                None => self.keep_constant(&all[i], self.bad(all[i].value.span)),
-            }
+            out.push(next.ok_or(i));
             for u in &used[i] {
                 waits[*u].remove(&i);
                 if waits[*u].is_empty() && left.contains(u) {
@@ -484,7 +515,7 @@ impl Checker<'_> {
             self.generic_names(f);
             let (params, ret) = self.with_unknown(f, |c| c.shape(f));
             let owner = self.owner(f);
-            let private = f.name.starts_with(['_', '(']) && f.kind == FnKind::Normal;
+            let private = is_private(&f.name, f.kind);
             let here = self.src.file(f.name_span.start);
             let name = f.owner.as_ref().map_or(f.name.clone(), |(owner, _)| format!("{owner}.{}", f.name));
             let clash =
@@ -497,15 +528,17 @@ impl Checker<'_> {
             if f.owner.is_none() && BUILTINS.contains(&f.name.as_str()) {
                 self.err(Diag::new("E0207", f.name_span, format!("`{}` is built in", f.name)));
             } else if let Some(first) = self.sigs.iter().find(clash).map(|s| s.name_span) {
-                self.twice(format!("`{}` is defined twice", f.name), f.name_span, first);
+                let what = if f.kind == FnKind::Keep { "declared" } else { "defined" };
+                self.twice(format!("`{}` is {what} twice", self.text(f.name_span)), f.name_span, first);
             }
-            if f.kind != FnKind::Normal && f.name.ends_with('?') {
+            let of_c = matches!(f.kind, FnKind::Export | FnKind::Extern);
+            if of_c && f.name.ends_with('?') {
                 self.err(Diag::new("E0207", f.name_span, "a name in C cannot have a `?`"));
             }
             if f.kind == FnKind::Export && matches!(f.name.as_str(), "error" | "free") {
                 self.err(Diag::new("E0207", f.name_span, format!("every library already exports `{}`", f.name)));
             }
-            if f.kind != FnKind::Normal {
+            if of_c {
                 self.c_types(f, &params, &ret);
             }
             let (generic, name_span) = (!f.generics.is_empty(), f.name_span);
@@ -657,6 +690,7 @@ impl Checker<'_> {
         }
         self.receive(i);
         self.keeps.here = Some(i);
+        self.bind_kept(f);
         let mut src = f.body.clone();
         if ret != Ty::Void {
             return_last(&mut src);
@@ -680,7 +714,16 @@ impl Checker<'_> {
         let method = owner.as_ref().map(|_| Method { changes: changes.collect(), ret });
         params.extend(owner.map(|t| ("self".to_string(), t)));
         let name = self.sigs[i].name.clone();
+        let mut keeps = std::mem::take(&mut self.kept.here);
+        if f.kind == FnKind::Keep {
+            // Its own is the last variable: the value may have others, in blocks.
+            keeps.extend(body.iter().filter_map(|s| match s {
+                TStmt::Set { var, .. } => Some((*var, i)),
+                _ => None,
+            }));
+        }
         let mut out = self.leave(&name, f.kind, params, gives, body, f.span);
+        out.keeps = keeps;
         out.method = method;
         out.generic = self.sigs[i].generic;
         out.head = f.head;
@@ -692,6 +735,7 @@ impl Checker<'_> {
         self.in_test = false;
         self.pack = None;
         self.keeps.here = None;
+        self.kept.host = false;
         let body = self.block(stmts);
         let span = stmts.first().map_or(Span::default(), |s| s.span);
         self.leave("main", FnKind::Normal, Vec::new(), Ty::Void, body, span)
@@ -710,12 +754,13 @@ impl Checker<'_> {
         self.calls.dedup();
         self.note_types();
         let file = self.src.file(span.start);
-        let private = name.starts_with('_') && kind == FnKind::Normal && file > 0;
+        let private = is_private(name, kind) && !name.starts_with('(') && file > 0;
         Func {
             name: name.to_string(),
             // A test has its title between quotes.
             symbol: if private { format!("{file}.{name}") } else { name.replace('\\', "\\5C").replace('"', "\\22") },
             kind,
+            keeps: Vec::new(),
             generic: false,
             made_from: None,
             method: None,
@@ -983,6 +1028,7 @@ impl Checker<'_> {
         if let ExprKind::Name(n) = &target.kind
             && self.lookup(n).is_none()
             && self.constant(n, target.span).is_none()
+            && !self.is_kept(n, target.span)
         {
             if op.is_some() {
                 self.undefined(n, target.span);
@@ -1225,7 +1271,12 @@ impl Checker<'_> {
         }
         let to = &self.vars[var];
         let name = to.name.clone();
-        if v.reg.hi > to.reg.hi {
+        if v.reg.hi > to.reg.hi && to.reg.hi == 0 {
+            let msg = format!("this value ends with the call, and the library keeps `{name}`");
+            let help =
+                "its `keep` line makes all the memory that it has: change its numbers, and the items of its arrays";
+            self.err(Diag::new("E0301", v.span, msg).help(help));
+        } else if v.reg.hi > to.reg.hi {
             self.err(
                 Diag::new(
                     "E0301",
@@ -1257,7 +1308,10 @@ impl Checker<'_> {
         }
         let what = self.text(arr.span);
         let what = if what.len() < 40 && !what.contains('\n') { format!("`{what}`") } else { "it".into() };
-        let msg = if arr.reg.lo == 0 {
+        let kept = self.kept.host && arr.reg.lo == 0;
+        let msg = if kept {
+            format!("the library keeps {what}, and this value ends with the call")
+        } else if arr.reg.lo == 0 {
             format!("{what} belongs to the caller, and may live longer than this value")
         } else {
             format!("this value may be freed before {what}, which would still point at it")
@@ -1270,6 +1324,7 @@ impl Checker<'_> {
             _ if self.turn.is_some_and(|l| v.reg.hi >= l && arr.reg.lo < l) => {
                 d.help("what a turn builds is freed with it: it can leave numbers, Bool, and structs of them")
             }
+            _ if kept => d.help("it can take numbers, Bool, and structs of them"),
             _ if arr.reg.lo == 0 && v.reg.hi <= 1 => d.help("do it before or after the `arena`"),
             _ if matches!(arr.ty, Ty::Hash(..)) => d.help("create both in the same `arena`"),
             _ => d.help("create both in the same `arena`; to exchange two elements, use `swap(xs, i, j)`"),
@@ -1456,8 +1511,12 @@ impl Checker<'_> {
         if let Some((decl, _)) = self.consts.get(n).and_then(|c| c.first()) {
             return self.out_of_sight(n, span, *decl, n.starts_with('_'));
         }
+        if self.not_seen(n, span) {
+            return;
+        }
         let consts = self.consts.keys().filter(|c| self.constant(c, span).is_some()).cloned();
-        let near = nearest(n, self.scopes.iter().flat_map(|s| s.keys().cloned()).chain(consts));
+        let kept = self.kept_names(span).into_iter().map(|(name, ..)| name);
+        let near = nearest(n, self.scopes.iter().flat_map(|s| s.keys().cloned()).chain(consts).chain(kept));
         let called = |s: &Sig| s.name == n && self.sees(span, s.name_span, s.private);
         if BUILTINS.contains(&n) || near.is_none() && self.sigs.iter().any(called) {
             self.err(Diag::new("E0201", span, format!("`{n}` is a function")).help(format!("call it: `{n}(…)`")));
@@ -1656,7 +1715,7 @@ impl Checker<'_> {
             }
             self.err(
                 Diag::new("E0212", span, "an empty array needs a type")
-                    .help("write it as `let xs: Int[] = []`, with the type it will hold"),
+                    .help(self.as_declared("write it as `let xs: Int[] = []`, with the type it will hold")),
             );
             return self.bad(span);
         };
@@ -1684,7 +1743,7 @@ impl Checker<'_> {
             }
             self.err(
                 Diag::new("E0212", span, "an empty hash needs a type")
-                    .help("write it as `let h: Hash<String, Int> = {}`, with the types it will hold"),
+                    .help(self.as_declared("write it as `let h: Hash<String, Int> = {}`, with the types it will hold")),
             );
             return self.bad(span);
         };

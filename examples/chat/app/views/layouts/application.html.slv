@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dialogue with Qwen</title>
+  <meta name="description" content="Ask a question to a language model that runs on this machine.">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="/fonts/gfs-neohellenic-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="<%= public_path("css/chat.css") %>">
+  <script type="module" src="<%= public_path("js/chat.js") %>"></script>
+</head>
+<body>
+  <%= yield %>
+</body>
+</html>

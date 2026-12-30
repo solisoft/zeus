@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import * as compact from "./compact.js";
 import * as cores from "./cores.js";
 import * as errors from "./errors.js";
+import * as kept from "./kept.js";
 import * as names from "./names.js";
 import zeus, * as results from "./results.js";
 import * as singles from "./singles.js";
@@ -129,6 +130,16 @@ assert.throws(() => errors.says(long + "\n"), { constructor: RangeError, message
 errors.default.print = () => {};
 assert.throws(() => errors.count_over([9, 9, 9, 9], 5), /4 are over 5/);
 assert.equal(errors.says(""), "silent");
+
+// What a library keeps from one call to the next, whatever stops one of them.
+assert.deepEqual([kept.add("one"), kept.add("été"), kept.add("on" + "e"), kept.names()], [1, 2, 2, "one=6,été=5"]);
+assert.deepEqual([kept.next_one(), kept.next_one(), kept.counted()], [5, 6, 4]);
+assert.throws(() => kept.falls(100), /index 100 is out of bounds \(length 6\)/);
+assert.deepEqual([kept.counted(), kept.falls(4), kept.counted()], [14, 3, 24]);
+kept.moved(1);
+assert.deepEqual(kept.moved(1), new Float32Array(5).fill(2.5));
+assert.throws(() => kept.deep(1), /too many nested calls/);
+assert.deepEqual([kept.counted(), kept.names(), kept.next_one()], [1000, "one=6,été=5", 7]);
 
 // What is printed, from a call or outside, and a call during another one.
 const lines = [];

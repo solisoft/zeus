@@ -502,6 +502,23 @@ fn changes_a_file_as_the_commands_do() {
     e.quit();
 }
 
+/// What a library keeps is a name of the whole file.
+#[test]
+fn follows_what_is_kept() {
+    const KEPT: &str = "# How many calls.\nkeep calls = 0\n\nexport def add -> Int\n  calls += 1\n  calls\nend\n";
+    let mut e = Editor::new("kept", &[("kept.zs", KEPT)]);
+    e.open("kept.zs", KEPT);
+    assert_eq!(e.settle("kept.zs"), Vec::<String>::new());
+    assert_eq!(e.hover("calls +"), "```zeus\nkeep calls: Int\n```\n\nHow many calls.");
+    assert_eq!(e.hover("calls = "), "```zeus\nkeep calls: Int\n```\n\nHow many calls.");
+    let there = map([("textDocument", e.document()), ("position", e.point(e.find("calls +")))]);
+    assert_eq!(range(e.ask("textDocument/definition", there).get("range")), "1:5-1:10");
+    let all = e.ask("textDocument/documentSymbol", map([("textDocument", e.document())]));
+    let names: Vec<_> = all.list().iter().map(|s| s.get("name").text().unwrap()).collect();
+    assert_eq!(names, ["calls", "add"]);
+    e.quit();
+}
+
 fn programs(folder: &Path, all: &mut Vec<PathBuf>) {
     let mut entries: Vec<PathBuf> = std::fs::read_dir(folder).unwrap().map(|e| e.unwrap().path()).collect();
     entries.sort();

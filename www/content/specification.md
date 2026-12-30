@@ -38,7 +38,7 @@ arena import export extern true false nil and or not do self enum match case
 when try catch finally rescue throw
 ```
 
-- `begin`, `then`, `parallel` and `gpu` are special only where the grammar has them, and `fn` only before a `(`.
+- `begin`, `then`, `keep`, `parallel` and `gpu` are special only where the grammar has them, and `fn` only before a `(`.
 - `_` between digits is ignored. `0x` and `0b` write the bits of an `Int`, up to 64 of them, so `0xffffffffffffffff` is -1. A `Float` has digits on both sides of its point, or an exponent. It is the nearest one to what is written.
 - A text is between `"`, and can have several lines. `\n`, `\t`, `\r`, `\0`, `\"`, `\\` and `\#` are single characters, and `\u{e9}` the character with this number. No other `\` is valid. `#{…}` holds an expression, which can have texts itself.
 
@@ -79,6 +79,7 @@ program     = { declaration | statement NEWLINE }
 
 declaration = "import" TEXT NEWLINE
             | "const" NAME "=" expression NEWLINE
+            | "keep" NAME [ ":" type ] "=" expression NEWLINE
             | [ "export" ] "def" NAME signature NEWLINE lines "end" NEWLINE
             | "extern" "def" NAME signature NEWLINE
             | "struct" NAME [ generics ] NEWLINE { field NEWLINE | method } "end" NEWLINE
@@ -170,6 +171,8 @@ A program is one file, with those it imports. The path of an `import` starts fro
 - The statements at the top of the main file run in order. Other files only declare.
 - Functions, structs, enums and constants can be used before the line that declares them. Two files cannot declare the same name, and a file sees only its own names and those of the files that it imports itself. A function, a method or a constant whose name starts with `_` is seen by its own file only.
 - A constant is a text, a `Bool`, or a number that the compiler computes from literals, `Math.pi`, `Math.e`, other constants and the operators. Its value fits, and is not divided by zero.
+- `keep` makes a value that stays from one call to the next. The first call that uses it computes it, after those that its own expression uses. When that fails the call fails, and the next one computes it again. Only the functions with `export def` and the other lines with `keep` see it.
+- A function that uses such a value is called by the host of the library, by the statements at the top of the main file and by its tests, and by nothing else. These calls run one after another. One that is made during another one, on the same thread, is an error.
 - Assigning to a name that does not exist makes a variable, up to the end of the block it is in. `let` does the same, and refuses a name that exists.
 - A function sees its parameters, its variables and the constants, but not the variables of the top level. A block sees the variables around it.
 - The variable of a `for` and those of a block are new, and hide a variable of the same name for that time. A name in a pattern is a new variable too, but it cannot be one that exists. That of a `for` and those of a pattern cannot be assigned.
@@ -802,6 +805,7 @@ In what follows, `T`, `U`, `K` and `V` stand for any type, `acc` for what a bloc
 | Name | Is |
 |---|---|
 | `read(path: String) -> String` | All of a file, as one text. |
+| `read_part(path: String, from: Int, count: Int) -> String` | `count` bytes of a file, or fewer at its end. |
 | `lines(path: String) -> String[]` | The lines of a file. |
 | `write(path: String, content)` | Writes a text or a `Byte[]` in place of what was there. |
 | `append(path: String, content)` | Writes a text or a `Byte[]` after what was there. |

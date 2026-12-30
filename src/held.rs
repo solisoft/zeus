@@ -119,7 +119,9 @@ impl<'a> Held<'a> {
             lent: false,
         };
         loop {
-            let now: Vec<bool> = m.fns.iter().map(|f| !f.generic && h.inside(&f.body)).collect();
+            // What the library keeps may be there from the call before.
+            let comes = |f: &Func| !f.keeps.is_empty() || !f.generic && h.inside(&f.body);
+            let now: Vec<bool> = m.fns.iter().map(comes).collect();
             if now == h.comes {
                 break;
             }
@@ -130,6 +132,8 @@ impl<'a> Held<'a> {
             let mut all = if *comes { sets(&f.body) } else { BTreeMap::new() };
             // Who calls sets the parameters.
             (0..f.params.len()).for_each(|p| *all.entry(p).or_default() += 1);
+            // So did an earlier call.
+            f.keeps.iter().for_each(|(v, _)| *all.entry(*v).or_default() += 1);
             all
         };
         h.sets = m.fns.iter().zip(&h.comes).map(one).collect();

@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use super::Checker;
-use crate::ast::{Arg, Program};
+use crate::ast::{Arg, FnKind, Program};
 use crate::builtins::{self, Doc};
 use crate::diag::Span;
 use crate::ir::*;
@@ -136,8 +136,12 @@ impl Checker<'_> {
     /// The declarations are uses too: what an editor shows of them is the same.
     pub fn note_declarations(&self, prog: &Program) {
         for f in &prog.fns {
-            let kind = if f.owner.is_some() { Kind::Method } else { Kind::Function };
-            self.note(f.name_span, &f.name, kind, f.name_span);
+            let kind = match f.kind {
+                FnKind::Keep => Kind::Variable,
+                _ if f.owner.is_some() => Kind::Method,
+                _ => Kind::Function,
+            };
+            self.note(f.name_span, self.text(f.name_span), kind, f.name_span);
         }
         for c in &prog.consts {
             self.note(c.name_span, &c.name, Kind::Constant, c.name_span);
@@ -285,6 +289,10 @@ impl Checker<'_> {
                     items.push(Item { name: n.clone(), kind, shows, to: var.at });
                 }
             }
+        }
+        for (name, ty, to) in self.kept_names(from) {
+            let shows = format!("{name}: {}", self.name(&ty));
+            items.push(Item { name, kind: Kind::Variable, shows, to });
         }
         for (f, s) in self.fns.iter().zip(&self.sigs) {
             let private = f.name.starts_with('_');

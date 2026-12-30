@@ -55,6 +55,8 @@ end
 def max2(a: Int[],b: Int[])->Int[]
   a
 end
+keep   shelf:Int [ ]=[ 1,2 ]
+keep n=  3
 extern def sin(x:Float)->Float
 extern def cos(x:Float)->Float
 print( f( 1 , [ 2 ] ) )# end

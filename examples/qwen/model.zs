@@ -443,14 +443,16 @@ def _weights(file: Gguf, name: String) -> Weights
   assert(t.kind == 8, "#{name} is not in 8 bits (Q8_0)")
   assert(t.sizes[0] % (32 * EACH) == 0, "#{name} has rows of #{t.sizes[0]} numbers: a multiple of #{32 * EACH} is needed")
   count = t.count
-  bytes = file.file.byteslice(file.start + t.at, count / 32 * 34).bytes
   let small: Int8[] = Array.new(count, 0)
   let scales: Float16[] = Array.new(count / 32, 0)
-  parallel for b in 0...scales.length
-    at = b * 34
-    scales[b] = Float16.from_bytes([bytes[at], bytes[at + 1]])[0].to_f16
-    for i in 0...32
-      small[b * 32 + i] = ((bytes[at + 2 + i] ^ 128) - 128).to_i8
+  arena
+    bytes = file.bytes(t, count / 32 * 34)
+    parallel for b in 0...scales.length
+      at = b * 34
+      scales[b] = Float16.from_bytes([bytes[at], bytes[at + 1]])[0].to_f16
+      for i in 0...32
+        small[b * 32 + i] = ((bytes[at + 2 + i] ^ 128) - 128).to_i8
+      end
     end
   end
   Weights.new(rows: t.sizes[1], columns: t.sizes[0], small: small, scales: scales)

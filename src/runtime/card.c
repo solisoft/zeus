@@ -13,11 +13,13 @@ enum { SEND = 1, WRITE = 2, SAVE = 4, BRING = 8, BLANK = 16 }; // what to do wit
 typedef struct {
   uintptr_t at, size; // where it is in this memory: 0 when the place is free
   int32_t ahead;     // only the card has what the last loop wrote
-  int32_t unread;    // it came back with the loop, and nothing has read it yet
+  int16_t unread;    // it came back with the loop, and nothing has read it yet
+  int16_t kept;      // it is in what the library keeps, and can stay after a call
   int32_t kernel, nth;
   uint32_t used;
   uintptr_t room;    // the size of the last array that was there
 } ZThere;
+_Static_assert(sizeof(void *) == 8 || sizeof(ZThere) == 32, "wasm.js reads this table 8 numbers at a time");
 
 static struct {
   _Atomic int state;
@@ -62,13 +64,14 @@ static void let_go(const void *from, size_t size) {
     if (shares(p, (uintptr_t)from, size)) forget(p);
 }
 
-// Brings back what only the card has of this memory.
-static void bring(uintptr_t at, uintptr_t size) {
+// Brings back what only the card has of this memory, and not what the library
+// keeps when it can `stay`.
+static void bring_some(uintptr_t at, uintptr_t size, int32_t stay) {
   for (int more = 1; more;) {
     more = z_card.count = 0;
     for (int32_t i = 0; i < z_there; i++) {
       ZThere *p = &z_card.places[i];
-      if (!shares(p, at, size)) continue;
+      if (!shares(p, at, size) || (stay && p->kept)) continue;
       p->unread = 0;
       if (!p->ahead) continue;
       if (z_card.count == USES) {
@@ -85,15 +88,19 @@ static void bring(uintptr_t at, uintptr_t size) {
     uintptr_t left = 1 << 20;
     for (int32_t i = 0; i < z_there && z_card.count < USES; i++) {
       ZThere *p = &z_card.places[i];
-      if (!p->ahead || p->size > left) continue;
+      if (!p->ahead || p->size > left || (stay && p->kept)) continue;
       left -= p->size;
       p->ahead = 0;
       int32_t *use = z_card.uses[z_card.count++];
       use[0] = i, use[1] = BRING;
     }
-    if (!ask(-1)) zs_fail(0, "the graphics card stopped, and what it computed is lost");
+    if (!ask(-1)) {
+      atomic_store(&z_spoiled, 1);
+      zs_fail(0, "the graphics card stopped, and what it computed is lost");
+    }
   }
 }
+static void bring(uintptr_t at, uintptr_t size) { bring_some(at, size, 0); }
 
 // The cores are about to read or write an array.
 void zs_card_touch(const ZArray *xs, int64_t item, int32_t writes) {
@@ -111,6 +118,18 @@ void zs_card_back(void) {
   if (z_held) {
     zs_card_look();
     let_go((void *)1, UINTPTR_MAX - 1);
+  }
+  free_card();
+}
+// A call ends. Its host is about to touch its own arrays, and those of the library
+// stay for the next call.
+void zs_card_leave(void) {
+  if (z_held) {
+    for (ZThere *p = z_card.places; z_keeping && p < z_card.places + z_there; p++)
+      if (p->at && !p->kept) p->kept = is_kept(p->at);
+    bring_some(1, UINTPTR_MAX - 1, 1);
+    for (ZThere *p = z_card.places; p < z_card.places + z_there; p++)
+      if (p->at && !p->kept) forget(p);
   }
   free_card();
 }

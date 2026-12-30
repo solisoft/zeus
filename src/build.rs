@@ -19,9 +19,10 @@ use crate::writes;
 const NATIVE: &str = include_str!("runtime/native.c");
 const WASM: [(&str, &str); 2] =
     [("wasm.c", include_str!("runtime/wasm.c")), ("workers.c", include_str!("runtime/workers.c"))];
-const SHARED: [(&str, &str); 10] = [
+const SHARED: [(&str, &str); 11] = [
     ("runtime.h", include_str!("runtime/runtime.h")),
     ("core.c", include_str!("runtime/core.c")),
+    ("keep.c", include_str!("runtime/keep.c")),
     ("team.c", include_str!("runtime/team.c")),
     ("card.c", include_str!("runtime/card.c")),
     ("vulkan.c", include_str!("runtime/vulkan.c")),
@@ -452,10 +453,11 @@ fn wrappers(m: &Module, src: &Sources, name: &str) -> Vec<String> {
     let mut files: Vec<String> = Vec::new();
     let mut o = String::from(HEAD);
     // After a failure too, the caller finds what the graphics card wrote.
-    let (know, failed) = match card::all(m).is_empty() {
-        true => ("", "return 1;"),
-        false => ("void zs_card_end(void);\n", "{ zs_card_end(); return 1; }"),
-    };
+    let cards = !card::all(m).is_empty();
+    let mut know = String::from(if cards { "void zs_card_end(void);\n" } else { "" });
+    if m.fns.iter().any(|f| !f.keeps.is_empty()) {
+        know.push_str("int32_t zs_keep_enter(void);\nvoid zs_keep_leave(void);\n");
+    }
     o.push_str(&format!("ZS_API const char *{name}_error(void) {{ return z_error; }}\n"));
     o.push_str(&format!("ZS_API void {name}_free(void *p) {{ free(p); }}\n"));
     let mut cases = String::new();
@@ -499,13 +501,23 @@ fn wrappers(m: &Module, src: &Sources, name: &str) -> Vec<String> {
             }
             _ => ("result", String::new()),
         };
+        // The calls that use what the library keeps wait for one another.
+        let (enter, leave) = match f.keeps.is_empty() {
+            true => ("", ""),
+            false => ("  if (!zs_keep_enter()) return 1;\n", "  zs_keep_leave();\n"),
+        };
+        let mut failed = String::from("return 1;");
+        if cards || !leave.is_empty() {
+            let back = if cards { "zs_card_end(); " } else { "" };
+            failed = format!("{{ {back}{}return 1; }}", leave.trim_start().replace('\n', " "));
+        }
         let prototype = prototype(f, name, &names, &w);
         o.push_str(&format!("{prototype};\n"));
         files[index / FUNCTIONS].push_str(&format!(
-            "\nvoid zx_{0}(ZArena *{types}, void *);\nZS_API {prototype} {{\n  ZGuard z_g;\n  z_g.top = z_top;\n  \
+            "\nvoid zx_{0}(ZArena *{types}, void *);\nZS_API {prototype} {{\n{enter}  ZGuard z_g;\n  z_g.top = z_top;\n  \
              z_g.outer = z_guard;\n  z_g.caught = 0;\n  if (ZS_SET(z_g.jump)) {failed}\n  \
              z_guard = &z_g;\n  ZArena z_a;\n  zs_arena_open(&z_a);\n{setup}  zx_{0}(&z_a{args}, {out});\n{after}  \
-             zs_arena_close(&z_a);\n  z_guard = z_g.outer;\n  return 0;\n}}\n",
+             zs_arena_close(&z_a);\n  z_guard = z_g.outer;\n{leave}  return 0;\n}}\n",
             f.name,
         ));
     }
@@ -573,6 +585,7 @@ pub fn effects_json(e: Effects) -> String {
         (e.reads_system, "reads_system"),
         (e.changes_system, "changes_system"),
         (e.runs_block, "runs_block"),
+        (e.keeps, "keeps"),
     ];
     let on: Vec<String> = all.iter().filter(|(b, _)| *b).map(|(_, n)| json_str(n)).collect();
     format!("[{}]", on.join(","))

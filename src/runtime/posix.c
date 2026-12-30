@@ -185,6 +185,7 @@ static int64_t write_part(int fd, const char *from, size_t size) {
   return n;
 }
 static int close_file(int fd) { return close(fd); }
+static int seek_file(int fd, int64_t to) { return lseek(fd, (off_t)to, SEEK_SET) < 0; }
 static int about_open(int fd, ZAbout *about) { return fstat(fd, about); }
 static int about_path(const char *path, ZAbout *about) { return stat(path, about); }
 static int same_file(const ZAbout *a, const ZAbout *b) { return a->st_dev == b->st_dev && a->st_ino == b->st_ino; }

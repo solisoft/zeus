@@ -8,6 +8,11 @@ for path in File.glob("[ab]*")
 end
 print(File.glob("nope*").length)
 
+# A part of a file, or what there is of it.
+File.write("part", "0123456789")
+print(File.read_part("part", 3, 4), File.read_part("part", 8, 100), File.read_part("part", 10, 1).length)
+print(File.read_part("part", 0, 0) == "", File.read_part("part", 99999999999, 5) == "")
+
 # A whole character, a set, its opposite, folders, and names that hide.
 mkdir_p("names/sub/deep")
 for name in ["é.csv", "ab.csv", ".hid.csv", "sub/z.csv", "sub/deep/x.csv", "[1].csv"]
@@ -31,6 +36,10 @@ end
 
 attempt() { File.read("nope") }
 attempt() { File.read(".") }
+attempt() { File.read_part("part", -1, 2) }
+attempt() { File.read_part("part", 1, -2) }
+attempt() { File.read_part("nope", 0, 1) }
+attempt() { File.read_part(".", 0, 1) }
 attempt() { File.read("a\0b") }
 attempt() { File.read("x" * 5000) }
 attempt() { File.write("nope/a", "x") }

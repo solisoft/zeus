@@ -113,9 +113,38 @@ impl<'a> Parser<'a> {
                 prog.consts.push(ConstDecl { name, name_span, value: self.expr()? });
                 self.end_of_stmt()?;
             }
+            // `keep` is a name like any other everywhere else.
+            Tok::Ident(n) if n == "keep" && matches!(self.after(), Tok::Ident(_)) => prog.fns.push(self.kept()?),
             _ => prog.main.push(self.stmt()?),
         }
         Ok(())
+    }
+
+    /// `keep NAME = value`, or `keep NAME: Type = value`.
+    fn kept(&mut self) -> Res<FnDecl> {
+        let start = self.span();
+        self.i += 1;
+        let (name, name_span) = self.ident("a name")?;
+        let ty = if self.eat_op(":") { Some(self.ty()?) } else { None };
+        let head = start.to(self.prev());
+        self.op("=")?;
+        let value = self.expr()?;
+        let span = start.to(self.prev());
+        self.end_of_stmt()?;
+        let line = Stmt { kind: StmtKind::Let { name: name.clone(), name_span, ty, value }, span };
+        Ok(FnDecl {
+            kind: FnKind::Keep,
+            name: maker(&name),
+            name_span,
+            owner: None,
+            generics: Vec::new(),
+            outer: 0,
+            params: Vec::new(),
+            ret: None,
+            head,
+            body: vec![line],
+            span,
+        })
     }
 
     // ---- mistakes -----------------------------------------------------------
@@ -650,6 +679,9 @@ impl<'a> Parser<'a> {
             Tok::Kw("next") => {
                 self.i += 1;
                 StmtKind::Next
+            }
+            Tok::Ident(n) if n == "keep" && matches!(self.after(), Tok::Ident(_)) => {
+                return Err(Diag::new("E0101", start, "this can only be declared at the top of a file"));
             }
             Tok::Ident(n) if n == "raise" && matches!(*self.after(), Tok::Str(_) | Tok::Ident(_)) => {
                 let d = Diag::new("E0101", start, "an error is thrown: there is no `raise`");

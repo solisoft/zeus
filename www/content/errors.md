@@ -137,6 +137,21 @@ end
 Counter.new(0).up
 ```
 
+A function that uses what the library [keeps](/docs/language#what-a-library-keeps) is for its host, and the others cannot call it.
+
+```zeus E0207
+keep count = 0
+
+export def add -> Int
+  count += 1
+  count
+end
+
+export def add_ten -> Int
+  add() + 9
+end
+```
+
 ### E0209: a struct that contains itself
 
 Its size would be infinite. Keep an index into an array.
@@ -440,6 +455,8 @@ arena
   kept = "n=#{1 + 1}"
 end
 ```
+
+A call has an arena too, so what it makes cannot stay in what the library [keeps](/docs/language#what-a-library-keeps).
 
 ### E0302: an array that would hold something freed before it
 

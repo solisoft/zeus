@@ -137,6 +137,8 @@ A variable keeps the bounds of everything assigned to it. A call is assumed to r
 
 An arena is a list of blocks, the first of 64 KB and each next one twice as large, up to 8 MB. Allocating moves a pointer. One block is kept for each thread, so an arena in a loop does not call `malloc`.
 
+What a library [keeps](/docs/language#what-a-library-keeps) is in an arena of its own for each `keep`, which ends with the program, and in a global variable. The check gives it a `lo` and a `hi` of 0, above the arena of any call. A function that uses it first asks `src/runtime/keep.c` if it is made. What comes from the host takes a lock before, and a loop on the card marks these arrays, so that they stay there when the call ends. Before a `fork`, the process waits for the call that runs and brings them back, because a card does not follow into the copy.
+
 An array is a header (address, length, capacity, arena) and its data. When it is the last thing allocated, it grows where it is; otherwise its data moves. A string is an address and a length, which is why `split`, `trim` and `byteslice` copy nothing.
 
 A hash keeps its pairs in one block, in the order they were added, and a separate index that finds them. The hash function starts from a number drawn when the program starts, so nobody can prepare keys that all fall in the same place.

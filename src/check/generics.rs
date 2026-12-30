@@ -34,7 +34,7 @@ impl<'a> Checker<'a> {
                 self.err(Diag::new("E0213", *span, msg));
             }
         }
-        if let (true, Some((_, span))) = (f.kind != FnKind::Normal, f.generics.first()) {
+        if let (FnKind::Export | FnKind::Extern, Some((_, span))) = (f.kind, f.generics.first()) {
             let msg = "a function that C can call has only one version, so its types are written";
             self.err(Diag::new("E0211", *span, msg));
         }
@@ -85,6 +85,7 @@ impl<'a> Checker<'a> {
         let (params, mut ret) = (self.sigs[f].params.clone(), self.sigs[f].packed.clone());
         if decl.is_none() {
             self.calls.push(f);
+            self.may_use_kept(f, span);
         }
         if !self.count(&format!("`{name}`"), params.len(), args.len(), span) {
             return TExpr { ty: if ret == Ty::Void { Ty::Error } else { ret }, ..self.bad(span) };

@@ -271,6 +271,8 @@ static _Atomic int z_wanted;     // the loop that the program waits for
 static _Atomic int z_leaving;    // the program ends
 static _Atomic int z_taken;      // a thread has the card
 static _Thread_local int z_mine; // and it is this one
+// How many arrays the library keeps there. Who has the card counts them as its own.
+static _Atomic int z_left;
 static ZThread z_opener;
 static int z_opens; // it was started
 static int z_waits, z_software, z_apart, z_plain, z_each, z_times, z_says; // what ZEUS_CARD asks for
@@ -541,6 +543,7 @@ static void *open_all(void *unused) {
 static void forget_card(void) {
   atomic_store(&z_open, NO_CARD);
   z_opens = 0, z_says = 0;
+  atomic_store(&z_left, 0);
 }
 
 // The program will have loops for the card: these.
@@ -584,11 +587,16 @@ static int32_t has_card(void) {
     if (is_late()) return 0;
   return atomic_load(&z_open) == OPEN_CARD && !z_vk.lost;
 }
+static int own_card(void) {
+  if (z_mine) return 1;
+  if (atomic_exchange(&z_taken, 1)) return 0;
+  z_held = atomic_load(&z_left);
+  return z_mine = 1;
+}
 static int32_t take_card(int32_t kernel) {
   int open = atomic_load(&z_open);
   if (!open || open == NO_CARD || kernel >= z_kernel_count || z_vk.lost) return 0;
-  if (!z_mine && atomic_exchange(&z_taken, 1)) return 0;
-  z_mine = 1;
+  if (!own_card()) return 0;
   ZMade *made = &z_made[kernel];
   if (atomic_load(&made->made) == WAITS) {
     atomic_store(&z_wanted, kernel);
@@ -599,8 +607,14 @@ static int32_t take_card(int32_t kernel) {
 }
 static void free_card(void) {
   if (!z_mine) return;
-  z_mine = 0;
+  atomic_store(&z_left, z_held);
+  z_mine = z_held = 0;
   atomic_store(&z_taken, 0);
+}
+// Before a call that uses what the library keeps: some of it may only be there.
+// Another call can have the card, for its own loops.
+static void find_kept(void) {
+  while (atomic_load(&z_left) && !own_card()) nap();
 }
 
 // ---- a loop ----------------------------------------------------------------

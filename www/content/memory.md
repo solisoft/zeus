@@ -114,6 +114,7 @@ The check works on bounds, not on what the program really does, so it also refus
 - Put a string in a hash, as a key or as a value: `h[k] = text` copies it when it would not live as long as the hash.
 - Exchange two elements with `swap(xs, i, j)`: both already live in the array.
 - Build the value before the `arena` block, and keep only the scratch work inside.
+- Fill what a library [keeps from one call to the next](/docs/language#what-a-library-keeps) with numbers and copies: it outlives every call.
 - Return numbers and structs of numbers. They hold no memory, so they leave an arena freely.
 
 ```zeus run

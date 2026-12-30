@@ -202,6 +202,7 @@ static int about_handle(HANDLE h, ZAbout *about) {
   about->number = (uint64_t)i.nFileIndexHigh << 32 | i.nFileIndexLow;
   return 0;
 }
+static int seek_file(int fd, int64_t to) { return _lseeki64(fd, to, SEEK_SET) < 0; }
 static int about_open(int fd, ZAbout *about) { return about_handle((HANDLE)_get_osfhandle(fd), about); }
 static int about_path(const char *path, ZAbout *about) {
   ZWide name;

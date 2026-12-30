@@ -45,7 +45,9 @@ impl Checker<'_> {
         // Deeper, what is read from the array later could pass for something
         // that ends with the arena.
         let flat = self.level == 1 || !self.holds_refs(&v.ty);
-        if arr.reg.lo > 0 || v.reg.hi > 1 || !flat {
+        // What the host gives has only numbers: this array is one that the
+        // library keeps.
+        if arr.reg.lo > 0 || v.reg.hi > 1 || !flat || self.kept.host {
             return false;
         }
         if let Some(f) = self.keeps.here {
@@ -63,8 +65,13 @@ impl Checker<'_> {
         if reg.lo >= self.level || from.is_none() && self.level == 1 {
             return;
         }
-        let ends = if self.turn == Some(self.level) { "the turn of its loop" } else { "this `arena`" };
-        self.keeps.calls.push(Call { from, to: f, name: name.into(), span, ends, passes: self.level == 1 });
+        let ends = match self.level {
+            l if self.turn == Some(l) => "the turn of its loop",
+            1 if self.kept.host => "the call",
+            _ => "this `arena`",
+        };
+        let passes = self.level == 1 && !self.kept.host;
+        self.keeps.calls.push(Call { from, to: f, name: name.into(), span, ends, passes });
     }
 
     /// Finds the functions that keep something through others, and reports the

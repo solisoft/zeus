@@ -371,6 +371,8 @@ pub struct Effects {
     pub changes_system: bool,
     /// It takes elements out of an array.
     pub shortens: bool,
+    /// It uses what the library keeps.
+    pub keeps: bool,
     /// It runs a block that it is given, whose own effects count for the caller.
     pub runs_block: bool,
 }
@@ -402,6 +404,9 @@ pub struct Func {
     /// Its name in the IR: two files can have a private function of one name.
     pub symbol: String,
     pub kind: FnKind,
+    /// The variables that the library keeps from one call to the next, and the
+    /// function that makes each. They come after the parameters.
+    pub keeps: Vec<(usize, usize)>,
     /// It has types that a call decides. Only the versions made for the calls
     /// are compiled, and `made_from` tells which function they come from.
     pub generic: bool,
@@ -474,6 +479,10 @@ impl Module {
             FnKind::Normal => "",
             FnKind::Export => "export ",
             FnKind::Extern => "extern ",
+            FnKind::Keep => {
+                let ty = f.keeps.last().map_or(&Ty::Error, |(var, _)| &f.vars[*var].ty);
+                return format!("{}: {}", f.name, self.ty_name(ty));
+            }
         };
         let ret = if *ret == Ty::Void { String::new() } else { format!(" -> {}", self.ty_name(ret)) };
         format!("{lead}def {}({}){ret}", f.name, params.join(", "))

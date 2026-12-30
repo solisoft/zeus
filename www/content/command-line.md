@@ -194,7 +194,7 @@ A method is named with its struct, as in `zeus context file.zs Counter.up`, and 
 
 The tests that call a function are among its callers, as `test "the mean of nothing"`: run those after a change, with `--filter`.
 
-The effects are `prints`, `allocates`, `calls C`, `reads the system` (files, environment, arguments) and `changes the system` (files, input, `exit`), counted through the functions it calls. A function that receives a block also `runs its block`: what the block does counts for the function that wrote it.
+The effects are `prints`, `allocates`, `calls C`, `reads the system` (files, environment, arguments) and `changes the system` (files, input, `exit`) and `uses what the library keeps`, counted through the functions it calls. A function that receives a block also `runs its block`: what the block does counts for the function that wrote it.
 
 ## Options that change the program
 

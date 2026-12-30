@@ -80,6 +80,8 @@ A `String` or an array that comes back was allocated for the caller, who release
 
 `writes` says whether the function may change the array. When the compiler cannot tell, it says `true`.
 
+`effects` lists what else a call does: `prints`, `allocates`, `calls C`, `reads the system`, `changes the system`, and `keeps` when it uses what the library [keeps from one call to the next](/docs/language#what-a-library-keeps). Such calls take turns, so any thread can make them.
+
 ## One entry point for every function
 
 A program that discovers functions while it runs would need a library such as libffi to call them. `zeus_call` avoids that: it calls the function at a position in the manifest, with its arguments in slots of 16 bytes.

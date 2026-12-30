@@ -200,7 +200,7 @@ def check_names(tree, rules):
 # A statement that starts with one of these words is only that.
 CHOICES = ("if", "unless", "case", "match", "try")
 # Names that mean something in some places only.
-SPECIAL = ("fn", "then", "begin", "parallel", "gpu", "Fn")
+SPECIAL = ("fn", "then", "begin", "keep", "parallel", "gpu", "Fn")
 
 
 class Reader:

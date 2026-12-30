@@ -8,6 +8,9 @@ A real language model runs on the graphics card, and what it asked for is in the
 
 - [The graphics card](/docs/language#the-graphics-card) is faster: a product of two matrices of 1024 by 1024 takes 1.5 ms instead of 2.7, and 2.4 instead of 3.1 in a browser. The program gives it the next loops before it ends the ones it has, sends an array again only after a change, and `gpu for` on tables of rows and columns is one piece of work. Loops that need nothing from each other run side by side, small tables have a version of their own, and numbers of 8 and 16 bits go through the memory by whole words.
 - A line can mix the card and the cores, as `best(model.scores(x))`. Only what the cores look at comes back. All the arrays used to, and [a language model](/docs/performance#a-language-model) wrote 6 words a second in place of 86.
+- [`keep`](/docs/language#what-a-library-keeps) makes a value that stays from one call of a library to the next: a table, a file, the weights of a model.
+- [`File.read_part`](/docs/language#files-input-and-arguments) reads a part of a file. With it, the language model takes 1.2 GB of memory instead of 2.1.
+- [An application](/docs/model#in-a-web-page) made with Soli, where you ask the model a question and read its answer while it is written.
 - `ZEUS_CARD=time` says how long the card takes for each loop.
 - A turn of `parallel for` or `gpu for` can have [several columns side by side](/docs/language#rows): `xs[(row * n + i) * m + k]`.
 - [Several patterns](/docs/language#enums) can share an arm of a `match`: `0 | 7 => "end"`.
@@ -184,7 +187,7 @@ Released with 1.0.0.
 
 **From Soli**
 
-- `Floats.new(n)` in Soli makes an array of numbers that a function in Zeus reads and writes without a copy: 1.3 ms instead of 13 to change five million of them. [Floats](/docs/soli#floats) shows it. It is not in a released version of Soli yet.
+- `Floats.new(n)` in Soli makes an array of numbers that a function in Zeus reads and writes without a copy: 1.3 ms instead of 13 to change five million of them. [Floats](/docs/soli#floats) shows it. Soli has it since version 3.12.
 
 **Speed**
 

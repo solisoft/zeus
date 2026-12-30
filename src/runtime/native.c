@@ -72,6 +72,9 @@ static _Thread_local int32_t z_held;
 static void let_go(const void *from, size_t size);
 #define LET_GO(from, size) (z_held ? let_go(from, size) : (void)0)
 #include "core.c"
+// This thread is in a call that uses what the library keeps.
+static _Thread_local int z_keeping;
+#include "keep.c"
 
 // A recursive function has come to the limit of its arena. It goes on if that
 // was only the first one, or the one of another stack.
@@ -161,19 +164,33 @@ static void gather(ZTeam *t) {
 // then has its own.
 static _Atomic int team_works;
 
+// The calls that use what the library keeps are made one after the other.
+static ZLock z_one_call = LOCK_READY;
+
 // The C library of Linux reuses the stack of a thread that has ended. A fork
 // while another thread prepares one leaves the child with memory that is freed
 // twice, so a fork waits until no thread starts or ends here.
 static ZLock z_hiring = LOCK_READY;
 #ifndef _WIN32
-static void before_fork(void) { lock(&z_hiring); }
-static void after_fork(void) { unlock(&z_hiring); }
+// No call is in the middle of what the library keeps then, and the child finds
+// all of it in its memory.
+static void bring_kept(void);
+static void before_fork(void) {
+  if (!z_keeping) lock(&z_one_call), bring_kept();
+  lock(&z_hiring);
+}
+static void after_fork(void) {
+  unlock(&z_hiring);
+  if (!z_keeping) unlock(&z_one_call);
+}
 static void forget_card(void);
 // The child has none of the helpers, and not the graphics card.
 static void in_child(void) {
   new_lock(&z_hiring);
   gather(&z_team);
   atomic_store(&team_works, 0);
+  new_lock(&z_one_call);
+  if (z_keeping) lock(&z_one_call);
   forget_card();
 }
 static void when_forked(void) { pthread_atfork(before_fork, after_fork, in_child); }
@@ -238,7 +255,7 @@ static void leave_team(ZTeam *t) {
 // After a failure in a library: its host sees what the card has of its arrays.
 static int32_t give_all(void *unused) {
   (void)unused;
-  zs_card_back();
+  zs_card_leave();
   return 0;
 }
 void zs_card_end(void) {
@@ -246,6 +263,40 @@ void zs_card_end(void) {
   if (attempt(&guard, give_all, NULL) != FAILED) return;
   let_go((void *)1, UINTPTR_MAX - 1);
   free_card();
+}
+
+// ---- what a library keeps --------------------------------------------------
+
+#ifndef _WIN32
+static int32_t bring_all(void *unused) {
+  (void)unused;
+  zs_card_look();
+  return 0;
+}
+static void bring_kept(void) {
+  if (z_mine) return; // it comes from a call, whose arrays stay where they are
+  find_kept();
+  ZGuard guard = {.top = z_top, .outer = z_guard};
+  attempt(&guard, bring_all, NULL); // the next call makes again what is lost
+  free_card();
+}
+#endif
+
+int32_t zs_keep_enter(void) {
+  if (z_keeping) {
+    snprintf(z_error, sizeof z_error, "this call comes from another one that uses what the library keeps");
+    return 0;
+  }
+  watch_forks();
+  lock(&z_one_call);
+  z_keeping = 1;
+  find_kept();
+  if (atomic_exchange(&z_spoiled, 0)) forget_kept();
+  return 1;
+}
+void zs_keep_leave(void) {
+  z_keeping = 0;
+  unlock(&z_one_call);
 }
 
 // ---- files -----------------------------------------------------------------
@@ -292,24 +343,35 @@ static int close_after(int fd, int bad) {
   return bad || end;
 }
 
-void zs_file_read(ZStr *out, ZArena *a, const ZStr *path, ZAt at) {
+// `most` bytes of a file, or fewer when it ends before.
+static void read_file(ZStr *out, ZArena *a, const ZStr *path, int64_t from, int64_t most, ZAt at) {
   ZPath name;
   ZAbout about = {0};
   const char *p = c_path(&name, path);
   int fd = strcmp(p, "/dev/stdin") ? open_file(p, O_RDONLY, 0) : ASKED;
-  if (fd != ASKED && (fd < 0 || about_open(fd, &about))) close_after(fd, 1), fail_file("read", path, at);
+  int bad = fd != ASKED && (fd < 0 || about_open(fd, &about));
+  if (!bad && from && fd == ASKED) bad = 1, errno = ESPIPE;
+  if (bad || (from && seek_file(fd, from))) close_after(fd == ASKED ? -1 : fd, 1), fail_file("read", path, at);
   // One more byte than there should be, to see the end without more room.
-  int64_t len = 0, size = about.st_size > 0 ? about.st_size + 1 : BLOCK / 2;
+  int64_t len = 0, size = about.st_size > from ? about.st_size - from + 1 : BLOCK / 2;
+  if (size > most) size = most;
   char *text = zs_alloc(a, size);
-  for (int64_t n; (n = read_some(fd, text + len, (size_t)(size - len)));) {
+  for (int64_t n; len < most && (n = read_some(fd, text + len, (size_t)(size - len)));) {
     if (n < 0) close_after(fd, 1), fail_file("read", path, at);
-    if ((len += n) < size) continue;
-    char *more = zs_alloc(a, size * 2);
+    if ((len += n) < size || size == most) continue;
+    int64_t next = size < most / 2 ? size * 2 : most;
+    char *more = zs_alloc(a, next);
     memcpy(more, text, (size_t)len);
-    text = more, size *= 2;
+    text = more, size = next;
   }
   close_after(fd, 0);
   *out = (ZStr){text, len};
+}
+void zs_file_read(ZStr *out, ZArena *a, const ZStr *path, ZAt at) { read_file(out, a, path, 0, INT64_MAX, at); }
+void zs_file_read_part(ZStr *out, ZArena *a, const ZStr *path, int64_t from, int64_t count, ZAt at) {
+  if (from < 0) zs_fail(at, "a part of a file cannot start before the file");
+  if (count < 0) zs_fail(at, "a part of a file cannot have a negative length");
+  read_file(out, a, path, from, count, at);
 }
 static void write_file(const ZStr *path, const char *from, int64_t size, int how, ZAt at) {
   ZPath name;

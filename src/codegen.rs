@@ -83,6 +83,10 @@ declare void @zs_parallel(ptr, ptr, i64, i64, i32) nounwind
 declare i32 @zs_card(i32, ptr, ptr, i32, i32) nounwind
 declare void @zs_card_touch(ptr, i64, i32) nounwind
 declare void @zs_card_back() nounwind
+declare void @zs_card_leave() nounwind
+declare i32 @zs_keep_open(ptr) nounwind
+declare void @zs_keep_done(ptr) nounwind
+declare void @zs_keep_enter() nounwind
 declare void @zs_card_look() nounwind
 declare void @zs_card_start(ptr, i32) nounwind
 declare noalias nonnull ptr @zs_sort(ptr, ptr, i64, ptr, i32) nounwind
@@ -323,6 +327,17 @@ enum Asks {
     InBlocks,
     /// The same in a line that touches arrays after such a block.
     AfterBlocks,
+}
+
+/// What stands for a `ZKeep` of the runtime.
+const ROOM: &str = "{ [6 x ptr], i64 }";
+
+/// Where the library keeps what this function makes, and the memory for it.
+fn kept(maker: &Func) -> (String, String) {
+    (format!("@\"value.{}\"", maker.symbol), format!("@\"room.{}\"", maker.symbol))
+}
+fn kept_type(maker: &Func) -> &Ty {
+    maker.keeps.last().map_or(&Ty::Void, |(var, _)| &maker.vars[*var].ty)
 }
 
 /// How the code says a place: see `ZAt` in the runtime.
@@ -587,6 +602,11 @@ impl<'a> Gen<'a> {
             let (f, p) = (&self.m.fns[id], &pieces[id]);
             if of_c(f) {
                 continue;
+            }
+            if f.kind == FnKind::Keep {
+                let (value, room) = kept(f);
+                let _ = writeln!(out, "{value} = external hidden global {}", self.mem(kept_type(f)));
+                let _ = writeln!(out, "{room} = external hidden global {ROOM}");
             }
             if f.kind == FnKind::Extern {
                 out.push_str(&p.code);
@@ -1235,9 +1255,12 @@ impl<'a> Gen<'a> {
         self.ret = f.ret.clone();
         self.vars.clear();
         self.var_types = f.vars.iter().map(|v| v.ty.clone()).collect();
-        for v in &f.vars {
+        for (i, v) in f.vars.iter().enumerate() {
             let t = self.mem(&v.ty);
-            let s = self.slot(&t);
+            let s = match f.keeps.iter().find(|(var, _)| *var == i) {
+                Some((_, maker)) => kept(&m.fns[*maker]).0,
+                None => self.slot(&t),
+            };
             self.vars.push(s);
         }
         self.id = id;
@@ -1245,7 +1268,7 @@ impl<'a> Gen<'a> {
             Some(h) if h.comes[id] => Asks::Each,
             _ => Asks::No,
         };
-        self.no_arrays(0..f.vars.len());
+        self.no_arrays((0..f.vars.len()).filter(|i| f.keeps.iter().all(|(var, _)| var != i)));
         // The attributes let a profiler walk up the calls.
         let (attrs, end) = match &mut self.debug {
             Some(d) => {
@@ -1268,6 +1291,10 @@ impl<'a> Gen<'a> {
             self.show(i, f.span);
         }
         self.mark(f.span.start);
+        for &(var, maker) in f.keeps.iter().filter(|(_, maker)| *maker != id) {
+            self.make_kept(maker);
+            self.show(var, f.vars[var].at);
+        }
         let store_params = std::mem::take(&mut self.body);
         self.statements(&f.body);
         if !self.done {
@@ -1314,7 +1341,30 @@ impl<'a> Gen<'a> {
             );
         }
         out.push_str(&blocks);
-        (out, if f.kind == FnKind::Export { self.bridge(f, &types) } else { String::new() })
+        let bridge = match f.kind {
+            FnKind::Export => self.bridge(f, &types),
+            FnKind::Keep => {
+                let ((value, room), t) = (kept(f), self.mem(kept_type(f)));
+                format!("{value} = hidden global {t} zeroinitializer\n{room} = hidden global {ROOM} zeroinitializer\n")
+            }
+            _ => String::new(),
+        };
+        (out, bridge)
+    }
+
+    /// The first call that needs what the library keeps makes it.
+    fn make_kept(&mut self, maker: usize) {
+        let f = &self.m.fns[maker];
+        let room = kept(f).1;
+        let new = self.tmp(&format!("call i32 @zs_keep_open(ptr {room})"));
+        let new = self.tmp(&format!("icmp ne i32 {new}, 0"));
+        let (make, there) = (self.label("make"), self.label("there"));
+        self.branch(&new, &make, &there);
+        self.open(&make);
+        self.line(&format!("call fastcc void @\"z.{}\"(ptr {room})", f.symbol));
+        self.line(&format!("call void @zs_keep_done(ptr {room})"));
+        self.jump(&there);
+        self.open(&there);
     }
 
     /// A block as a function, and the pair that stands for it: the address of
@@ -1632,10 +1682,24 @@ impl<'a> Gen<'a> {
         }
         let ret = self.reg(&f.ret);
         let call = format!("call fastcc {ret} @\"z.{}\"(ptr %arena{args})", f.name);
+        // A library takes a lock around the call: see `wrappers`.
+        if self.opts.wasm && !f.keeps.is_empty() {
+            code.push_str("  call void @zs_keep_enter()\n");
+        }
         code.push_str(&self.card_start());
-        // Who called looks at the arrays when this ends.
-        let back =
-            if self.held.as_ref().is_some_and(|h| h.comes[self.id]) { "  call void @zs_card_back()\n" } else { "" };
+        // Who called looks at the arrays when this ends. What the library keeps
+        // can stay on the card.
+        let keeps = self.m.fns.iter().any(|f| f.kind == FnKind::Keep);
+        let mut back = String::new();
+        if let Some(held) = self.held.as_ref().filter(|h| h.comes[self.id]) {
+            if let (Ty::Array(t), false) = (&f.ret, f.keeps.is_empty())
+                && held.has(&f.ret)
+            {
+                let _ = writeln!(back, "  call void @zs_card_touch(ptr %r, i64 {}, i32 0)", self.size(t));
+            }
+            let how = if keeps { "leave" } else { "back" };
+            let _ = writeln!(back, "  call void @zs_card_{how}()");
+        }
         if f.ret == Ty::Void {
             let _ = writeln!(code, "  {call}\n{back}");
         } else {

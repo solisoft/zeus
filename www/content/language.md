@@ -944,6 +944,7 @@ cannot read 'nothing.csv': No such file or directory at main.zs:13:9
 | Expression | Does |
 |---|---|
 | `File.read(path)` | gives all of a file, as one text |
+| `File.read_part(path, from, count)` | gives `count` bytes after the first `from`, or fewer at the end of the file |
 | `File.lines(path)` | gives its lines, as a `String[]` |
 | `File.write(path, s)`, `File.append(path, s)` | writes a text or a `Byte[]`: in place of what was there, or after it |
 | `File.exists(path)`, `File.is_file(path)`, `File.is_dir(path)` | a `Bool`, and never fails |
@@ -976,6 +977,8 @@ print(Float32.from_bytes(bytes.slice(4, 8)))
 ```
 
 The low byte of a number comes first, as in the files of nearly all programs.
+
+`File.read` holds the whole file in memory. To go through a large one, read it by parts, each in its [arena](/docs/memory): `File.read_part("weights.bin", 4, 8)` gives the bytes of the last two numbers above.
 
 Files, input and arguments need a system around the program, so [WebAssembly](/docs/browser) has none of them. A library can read and write files; its `System.argv` is empty and `exit` is an error there.
 
@@ -1352,6 +1355,60 @@ These are the names and the messages of Soli, where the same file of tests runs 
 
 [`zeus test`](/docs/command-line#test) has options to choose the tests and to give the results to a tool.
 
+## What a library keeps
+
+A function starts from its arguments each time. What a server calls often may need more: a table, a file that it has read, the weights of a model. `keep`, at the top of a file, makes a value that stays from one call to the next:
+
+```zeus run
+struct Shelf
+  names: String[]
+  sold: Hash<String, Int>
+
+  def sell(name: String, count: Int) -> Int
+    @names.push_copy(name) unless @sold.has_key(name)
+    @sold[name] = @sold.get(name, 0) + count
+    @sold[name]
+  end
+end
+
+keep shelf = Shelf.new(names: opened(), sold: {})
+keep calls = 0
+
+def opened -> String[]
+  print("open the shop")
+  []
+end
+
+export def sell(name: String, count: Int) -> Int
+  calls += 1
+  shelf.sell(name, count)
+end
+
+export def report -> String
+  "#{calls} calls, #{shelf.names.join(" and ")}"
+end
+
+print(sell("figs", 3))
+print(sell("pears", 1), sell("figs", 2))
+print(report())
+```
+
+```output
+open the shop
+3
+1 5
+3 calls, figs and pears
+```
+
+The first call that needs such a value makes it. If that fails, the call fails, and the next one tries again.
+
+- Only a function with `export def` sees what is kept, and so do the other lines with `keep`. It gives it as an argument to the functions that need it, as `shelf.sell` here.
+- Only its host calls a function that uses it: C, [Python](/docs/python), [Soli](/docs/soli#values-that-stay), [JavaScript](/docs/browser), or the lines at the top of the program and its [tests](#tests).
+- A call can change it: a number, a field, an element. What the call itself makes [ends with it](/docs/memory), so it cannot go in. `push_copy` and `h[k] = text` put a copy there.
+- The calls that use what is kept take turns, whatever their threads. The others do not wait.
+- An array that [the graphics card](#the-graphics-card) uses stays there between the calls.
+- A call that fails leaves what it had already changed.
+
 ## Built-in functions
 
 | Function | Does |
@@ -1388,7 +1445,7 @@ A program that uses only what the two languages share prints the same thing in b
 - A variable keeps its type, and one made in a block ends with it.
 - The fields of a struct can be assigned, and a struct can have methods and types such as `<T>`. In Soli, only classes have them.
 - `File.glob` sorts the names and gives them as they were asked, without `./`. `File.read` accepts any bytes. `File.write` and the others that change a file give no value.
-- `Array.new(n, value)`, `exit`, `swap`, `push_copy` and `parallel for` exist only in Zeus.
+- `Array.new(n, value)`, `File.read_part`, `exit`, `swap`, `push_copy`, `keep` and `parallel for` exist only in Zeus.
 - An enum is shown as the program writes it: `Shape.Circle(1.5)`.
 - `h[k]` is an error when the key is missing. `h.get(k)` gives `nil`, as in Soli. `delete` gives no value.
 - A file uses only the names of the files it imports. In Soli every imported name is visible everywhere.

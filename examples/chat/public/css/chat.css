@@ -1,0 +1,82 @@
+/* A dialogue, set as a printed one: who speaks stands in the margin, what they
+ * say beside it. The one bold thing is the yellow of a piece that the model has
+ * just written, which fades like the trace of lightning: it shows how fast the
+ * answer comes. Text is in GFS Neohellenic, cut for printing Greek authors. */
+
+@font-face { font-family: Neohellenic; src: url(/fonts/gfs-neohellenic-latin-400-normal.woff2) format("woff2"); font-display: swap }
+@font-face { font-family: Neohellenic; font-weight: 700; src: url(/fonts/gfs-neohellenic-latin-700-normal.woff2) format("woff2"); font-display: swap }
+
+:root {
+  color-scheme: light dark;
+  --paper: light-dark(#fcfdff, #151b33);
+  --ink: light-dark(#141a35, #e6ebf9);
+  --soft: light-dark(#4a5477, #a9b4d4);
+  --line: light-dark(#cdd5e9, #343f69);
+  --cloud: light-dark(#eff2fa, #1e2646);
+  --sulphur: light-dark(245 225 74, 214 192 40);
+  --bad: light-dark(#a3123f, #ffa3b8);
+  --margin: 7rem;
+}
+
+* { box-sizing: border-box }
+html { background: var(--paper) }
+body {
+  display: flex; flex-direction: column; min-height: 100dvh; max-width: 52rem; margin: 0 auto; padding: 0 1.5rem;
+  color: var(--ink); font: 1.25rem/1.55 Neohellenic, "Gill Sans", Optima, sans-serif;
+}
+button, textarea { font: inherit; color: inherit }
+:focus-visible { outline: 3px solid var(--soft); outline-offset: 2px }
+
+header, #start { padding-left: var(--margin) }
+header { padding-top: 3.5rem }
+h1 { margin: 0; font-size: 3.4rem; font-weight: 400; line-height: 1 }
+header p { max-width: 34rem; margin: .9rem 0 0; color: var(--soft); text-wrap: pretty }
+
+#said { padding: 2.2rem 0 1rem }
+.turn { display: grid; grid-template-columns: calc(var(--margin) - 1.4rem) minmax(0, 1fr); column-gap: 1.4rem; margin-bottom: 1.5rem }
+.turn h2 { margin: 0; font-size: inherit; font-weight: 700; text-align: right }
+.turn .text { max-width: 36rem; overflow-wrap: break-word }
+.text > * { margin: 0 0 .7em }
+.text > :last-child { margin-bottom: 0 }
+.text .item { padding-left: 1.4em; text-indent: -1.4em; margin-bottom: .25em }
+.text .head { font-weight: 700 }
+.text pre { padding: .8rem 1rem; overflow-x: auto; background: var(--cloud); font: .8em/1.5 ui-monospace, monospace }
+.text code { font-family: ui-monospace, monospace; font-size: .85em }
+.text pre code { font-size: inherit }
+.new { background: rgb(var(--glow) / var(--left)); --glow: 245 225 74 }
+.note { grid-column: 2; margin: .5rem 0 0; color: var(--soft); font-size: 1rem }
+.note.bad { color: var(--bad); font-size: inherit }
+
+#start h2 { margin: 1rem 0 .4rem; font-size: inherit; font-weight: 400; color: var(--soft) }
+#start ul { margin: 0; padding: 0; list-style: none }
+#start button {
+  padding: .35rem 0; border: 0; background: none; text-align: left; cursor: pointer;
+  text-decoration: underline; text-decoration-color: var(--line); text-decoration-thickness: 2px; text-underline-offset: .22em;
+}
+#start button:hover { text-decoration-color: currentColor }
+
+#ask {
+  position: sticky; bottom: 0; display: grid; grid-template-columns: calc(var(--margin) - 1.4rem) minmax(0, 1fr) auto;
+  column-gap: 1.4rem; align-items: end; margin-top: auto; padding: 1rem 0 2.6rem; background: var(--paper);
+  border-top: 1px solid var(--line);
+}
+#ask label { padding: .5rem 0; font-weight: 700; text-align: right; line-height: 1.2; align-self: start }
+#ask textarea {
+  display: block; width: 100%; max-height: 40dvh; padding: .5rem 0; border: 0; resize: none; background: none; line-height: 1.4;
+  field-sizing: content;
+}
+#ask textarea::placeholder { color: var(--soft); opacity: 1 }
+#ask textarea:focus { outline: none }
+#ask:focus-within { border-top: 3px solid var(--ink); padding-top: calc(1rem - 2px) }
+#ask button { min-width: 5.5rem; padding: .5rem 1.2rem; border: 0; background: var(--ink); color: var(--paper); cursor: pointer }
+#ask button:hover { background: var(--soft) }
+
+@media (max-width: 40rem) {
+  :root { --margin: 0rem }
+  body { padding: 0 1.1rem; font-size: 1.15rem }
+  header { padding-top: 2rem }
+  .turn { display: block }
+  .turn h2 { text-align: left }
+  #ask { grid-template-columns: minmax(0, 1fr) auto }
+  #ask label { position: absolute; left: -999rem }
+}

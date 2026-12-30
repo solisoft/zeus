@@ -30,6 +30,7 @@ const RUBY_WORDS = [
   "gpu",
   "if",
   "in",
+  "keep",
   "let",
   "match",
   "next",

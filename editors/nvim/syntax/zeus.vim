@@ -9,6 +9,7 @@ syn iskeyword @,48-57,_,?,!
 syn keyword zeusKeyword def end return if elsif else unless while for in break next let const
 syn keyword zeusKeyword struct enum arena import export extern do match case when self parallel gpu
 syn keyword zeusKeyword try begin catch finally rescue throw fn and or not
+syn match zeusKeyword /^keep\ze\s\+\h\w*?\?\s*[:=]/
 syn keyword zeusConstant true false nil
 syn keyword zeusTodo contained TODO FIXME
 

@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use crate::ast::{FnDecl, Param, Program, StructDecl};
+use crate::ast::{FnDecl, FnKind, Param, Program, StructDecl};
 use crate::builtins::Doc;
 use crate::diag::{Diag, Span};
 use crate::ir::Module;
@@ -105,13 +105,14 @@ impl Look {
     /// The declaration of a name in a few lines of code, and what is said of it.
     fn about(&self, u: &Use) -> (String, String) {
         let name = self.src.slice(u.at);
+        let kept = u.kind == Kind::Variable && self.line_of(u.to).starts_with("keep ");
         let code = match u.kind {
             Kind::Known(d) | Kind::KnownType(d) => return (d.0.to_string(), d.1.to_string()),
             Kind::Keyword => name.to_string(),
             Kind::Type => return (name.to_string(), "A type that each call decides.".into()),
             Kind::Variable | Kind::Parameter => {
                 let ty = self.uses.types.get(&u.to.start).map_or("?", String::as_str);
-                format!("{name}: {ty}")
+                format!("{}{name}: {ty}", if kept { "keep " } else { "" })
             }
             Kind::Function | Kind::Method => match self.function(u.to) {
                 Some(f) => one_line(self.src.slice(f.head)),
@@ -124,8 +125,8 @@ impl Look {
             Kind::Constant => self.line_of(u.to).trim().to_string(),
             Kind::Field | Kind::Variant => self.member(u.to).unwrap_or_else(|| name.to_string()),
         };
-        let mut text =
-            if matches!(u.kind, Kind::Variable | Kind::Parameter) { String::new() } else { self.comment(u.to) };
+        let alone = matches!(u.kind, Kind::Variable | Kind::Parameter) && !kept;
+        let mut text = if alone { String::new() } else { self.comment(u.to) };
         if matches!(u.kind, Kind::Function | Kind::Method)
             && let Some(m) = &self.module
             && let Some(f) = m.fns.iter().find(|f| f.span.start <= u.to.start && u.to.end <= f.span.end)
@@ -229,8 +230,12 @@ impl Look {
         };
         let method = |f: &FnDecl| {
             let detail = one_line(self.src.slice(Span::new(f.name_span.end, f.head.end)));
-            let kind = if f.owner.is_some() { Kind::Method } else { Kind::Function };
-            entry(&f.name, kind, detail, f.span, f.name_span)
+            let kind = match f.kind {
+                FnKind::Keep => Kind::Variable,
+                _ if f.owner.is_some() => Kind::Method,
+                _ => Kind::Function,
+            };
+            entry(self.src.slice(f.name_span), kind, detail, f.span, f.name_span)
         };
         let mut out: Vec<Entry> =
             self.prog.fns.iter().filter(|f| here(f.span) && f.owner.is_none()).map(method).collect();
@@ -288,7 +293,9 @@ impl Look {
                 // `@x` has two parts: the field starts after the `@`.
                 Err(i) => match self.uses.all.get(i) {
                     Some(u) if name.starts_with('@') && u.at.start == t.span.start + 1 => Color::Name(u.kind),
-                    _ if matches!(name.as_str(), "parallel" | "gpu" | "begin" | "then" | "fn") => Color::Keyword,
+                    _ if matches!(name.as_str(), "keep" | "parallel" | "gpu" | "begin" | "then" | "fn") => {
+                        Color::Keyword
+                    }
                     _ if matches!(name.as_str(), "test" | "it" | "describe" | "context") => Color::Name(Kind::Function),
                     _ => return,
                 },

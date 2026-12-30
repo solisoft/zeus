@@ -51,7 +51,7 @@ impl Checker<'_> {
                 self.err(Diag::new("E0215", span, msg).help(format!("a type that accepts nil is written `{name}?`")));
             }
             None => {
-                let help = "write it as `let x: Int? = nil`, with the type it can hold";
+                let help = self.as_declared("write it as `let x: Int? = nil`, with the type it can hold");
                 self.err(Diag::new("E0212", span, "nil needs a type").help(help));
             }
         }

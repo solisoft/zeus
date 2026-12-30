@@ -142,6 +142,7 @@ pub static TEXT: &[Method] = &[
 pub static FILE: &[Method] = &[
     Method(&["read"], 1, native("file_read", &[Str], Str).makes().fails().reads()),
     Method(&["lines"], 1, native("file_read", &[Str], Str).makes().fails().reads()),
+    Method(&["read_part"], 3, native("file_read_part", &[Str, Int, Int], Str).makes().fails().reads()),
     Method(&["write"], 2, native("file_write", &[Str, Str], Nothing).fails().changes()),
     Method(&["append"], 2, native("file_append", &[Str, Str], Nothing).fails().changes()),
     Method(&["exists"], 1, native("file_exists", &[Str], Bool).reads()),

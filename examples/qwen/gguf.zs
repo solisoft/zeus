@@ -16,7 +16,7 @@ struct Table
 end
 
 struct Gguf
-  file: String
+  path: String
   numbers: Hash<String, Float>
   texts: Hash<String, String>
   lists: Hash<String, String[]>
@@ -44,7 +44,15 @@ struct Gguf
   def floats(name: String) -> Float32[]
     t = @table(name)
     assert(t.kind == 0, "#{name} is not a table of Float32")
-    Float32.from_bytes(@file.byteslice(@start + t.at, t.count * 4).bytes)
+    Float32.from_bytes(@bytes(t, t.count * 4))
+  end
+
+  # The numbers of a table as they are in the file.
+  def bytes(t: Table, count: Int) -> Byte[]
+    part = File.read_part(@path, @start + t.at, count)
+    throw "#{@path} ends too early" if part.bytesize < count
+
+    part.bytes
   end
 end
 
@@ -52,24 +60,37 @@ def _missing(name: String) -> Float
   throw "the model does not say `#{name}`"
 end
 
-# Goes through the start of the file.
+# Goes through the start of the file, of which it has a part.
 struct Reader
-  file: String
+  path: String
+  part: String
+  from: Int
   at: Int
 
+  # The next bytes, that are at `@at - count` then.
+  def take(count: Int)
+    if @at + count > @part.bytesize
+      @from += @at
+      @at = 0
+      @part = File.read_part(@path, @from, [count, 1 << 20].max)
+      throw "#{@path} ends too early" if @part.bytesize < count
+    end
+    @at += count
+  end
+
   def whole(bytes: Int) -> Int
+    @take(bytes)
     n = 0
     for i in 0...bytes
-      n = n | @file.byte(@at + i) << (8 * i)
+      n = n | @part.byte(@at - bytes + i) << (8 * i)
     end
-    @at += bytes
     n
   end
 
   def text -> String
     count = @whole(8)
-    @at += count
-    @file.byteslice(@at - count, count)
+    @take(count)
+    @part.byteslice(@at - count, count)
   end
 
   # A number of one of the types that the format counts from 0 to 12.
@@ -91,16 +112,16 @@ struct Reader
   end
 
   def _part(count: Int) -> Byte[]
-    @at += count
-    @file.byteslice(@at - count, count).bytes
+    @take(count)
+    @part.byteslice(@at - count, count).bytes
   end
 end
 
 def open_gguf(path: String) -> Gguf
-  r = Reader.new(file: File.read(path), at: 0)
-  throw "#{path} is not a GGUF file" if r.file.bytesize < 24 or r.file.byteslice(0, 4) != "GGUF"
+  r = Reader.new(path: path, part: "", from: 0, at: 0)
+  r.take(4)
+  throw "#{path} is not a GGUF file" if r.part.byteslice(0, 4) != "GGUF"
 
-  r.at = 4
   version = r.whole(4)
   throw "version #{version} of GGUF is not known here" if version < 2 or version > 3
 
@@ -144,5 +165,13 @@ def open_gguf(path: String) -> Gguf
     tables[name] = Table.new(sizes: sizes, kind: kind, at: r.whole(8))
   end
   line = (numbers.get("general.alignment") ?? 32.0).to_i
-  Gguf.new(file: r.file, numbers: numbers, texts: texts, lists: lists, rows: rows, tables: tables, start: (r.at + line - 1) / line * line)
+  Gguf.new(
+    path: path,
+    numbers: numbers,
+    texts: texts,
+    lists: lists,
+    rows: rows,
+    tables: tables,
+    start: (r.from + r.at + line - 1) / line * line
+  )
 end

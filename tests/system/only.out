@@ -1,6 +1,8 @@
 6 255 6
 b
 0
+3456 89 0
+true true
 ?.csv [é.csv]
 [!a]*.csv [[1].csv, é.csv]
 .* [.hid.csv]
@@ -12,20 +14,24 @@ s*/*/* [sub/deep/x.csv]
 names []
 a*b*.csv* [ab.csv]
 6
-cannot read 'nope': No such file or directory at tests/system/only.zs:32:13
-cannot read '.': Is a directory at tests/system/only.zs:33:13
-cannot read 'a…': No such file or directory at tests/system/only.zs:34:13
-cannot read 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…': No such file or directory at tests/system/only.zs:35:13
-cannot write 'nope/a': No such file or directory at tests/system/only.zs:36:13
-cannot write '.': Is a directory at tests/system/only.zs:37:13
-cannot delete 'nope': No such file or directory at tests/system/only.zs:38:13
-cannot rename 'nope': No such file or directory at tests/system/only.zs:39:13
-cannot copy 'nope': No such file or directory at tests/system/only.zs:40:13
-cannot write 'nope/a': No such file or directory at tests/system/only.zs:41:13
-cannot read 'nope': No such file or directory at tests/system/only.zs:42:19
-cannot make the folder 'b': File exists at tests/system/only.zs:43:13
-cannot make the folder 'b/c': Not a directory at tests/system/only.zs:44:13
-cannot make the folder '': No such file or directory at tests/system/only.zs:45:13
+cannot read 'nope': No such file or directory at tests/system/only.zs:37:13
+cannot read '.': Is a directory at tests/system/only.zs:38:13
+a part of a file cannot start before the file at tests/system/only.zs:39:13
+a part of a file cannot have a negative length at tests/system/only.zs:40:13
+cannot read 'nope': No such file or directory at tests/system/only.zs:41:13
+cannot read '.': Is a directory at tests/system/only.zs:42:13
+cannot read 'a…': No such file or directory at tests/system/only.zs:43:13
+cannot read 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…': No such file or directory at tests/system/only.zs:44:13
+cannot write 'nope/a': No such file or directory at tests/system/only.zs:45:13
+cannot write '.': Is a directory at tests/system/only.zs:46:13
+cannot delete 'nope': No such file or directory at tests/system/only.zs:47:13
+cannot rename 'nope': No such file or directory at tests/system/only.zs:48:13
+cannot copy 'nope': No such file or directory at tests/system/only.zs:49:13
+cannot write 'nope/a': No such file or directory at tests/system/only.zs:50:13
+cannot read 'nope': No such file or directory at tests/system/only.zs:51:19
+cannot make the folder 'b': File exists at tests/system/only.zs:52:13
+cannot make the folder 'b/c': Not a directory at tests/system/only.zs:53:13
+cannot make the folder '': No such file or directory at tests/system/only.zs:54:13
 a||b
 2 true
 7 7 7 7

@@ -253,6 +253,14 @@ pub enum FnKind {
     Export,
     /// Defined in C.
     Extern,
+    /// What a library keeps from one call to the next: `keep NAME = …`. The body
+    /// is one line, that declares a variable of this name.
+    Keep,
+}
+
+/// The name of the function that makes what `name` keeps. No program has it.
+pub fn maker(name: &str) -> String {
+    format!("keep {name}")
 }
 
 #[derive(Debug, Clone)]

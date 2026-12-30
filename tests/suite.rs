@@ -802,17 +802,39 @@ const ON_A_CARD: [(&str, u32, u32); 8] = [
 /// A library uses the card for the arrays of its host, and gives them back.
 #[test]
 fn a_library_uses_a_graphics_card() {
-    if !has_python() {
+    let cores = calls_a_library_with_a_card("card");
+    assert!(cores.is_empty() || cores.contains("threads []"), "{cores}");
+}
+
+/// What a library keeps from one call to the next stays on the card, and is the
+/// same without one.
+#[test]
+fn a_library_keeps_values() {
+    let cores = calls_a_library_with_a_card("kept");
+    if cores.is_empty() {
         return;
     }
-    let tmp = Temp::new("card-library");
-    let so = tmp.lib("card");
-    assert_eq!(text(&zeus(&["build", "tests/host/card.zs", "--lib", "-o", &so]).stderr), "");
+    let want = read(root("tests/host/kept.out"));
+    // Only Linux has the lines about a copy of the process.
+    let here = |l: &&str| cfg!(target_os = "linux") || !l.starts_with("child") && !l.starts_with("parent");
+    let want: String = want.lines().filter(here).map(|l| format!("{l}\n")).collect();
+    same("what is kept", &cores, &want).unwrap();
+}
+
+/// What `tests/host/NAME.py` prints with the cores, which is also what it prints
+/// with the card, or nothing without Python.
+fn calls_a_library_with_a_card(name: &str) -> String {
+    if !has_python() {
+        return String::new();
+    }
+    let tmp = Temp::new(&format!("{name}-library"));
+    let so = tmp.lib(name);
+    assert_eq!(text(&zeus(&["build", &format!("tests/host/{name}.zs"), "--lib", "-o", &so]).stderr), "");
     let run = |how: &str| {
         let out = Command::new(PYTHON)
             .envs([("PYTHONPATH", root("python").as_os_str()), ("PYTHONDONTWRITEBYTECODE", "1".as_ref())])
             .env("ZEUS_CARD", how)
-            .arg(root("tests/host/card.py"))
+            .arg(root(&format!("tests/host/{name}.py")))
             .arg(&so)
             .output()
             .unwrap();
@@ -820,10 +842,10 @@ fn a_library_uses_a_graphics_card() {
         text(&out.stdout)
     };
     let cores = run("off");
-    assert!(cores.contains("threads []"), "{cores}");
     for how in ["soft", "soft,apart"] {
         same(how, &run(how), &cores).unwrap();
     }
+    cores
 }
 
 /// The same in a browser, on a card that Chromium plays on the processor, so that
@@ -949,7 +971,7 @@ fn runs_in_webassembly() {
         }
     }
 
-    for name in ["compact", "cores", "errors", "names", "results", "singles", "turns", "writes"] {
+    for name in ["compact", "cores", "errors", "kept", "names", "results", "singles", "turns", "writes"] {
         build(&format!("tests/lib/{name}.zs"), &tmp.file(&format!("{name}.js")), "").unwrap();
     }
     std::fs::copy(root("tests/wasm/calls.mjs"), tmp.file("calls.mjs")).unwrap();
@@ -1176,6 +1198,11 @@ fn agrees_with_the_documentation() {
                     // Nobody knows the time it will take.
                     let end = last.rfind(", in ").unwrap_or_else(|| panic!("{at}\n{last}"));
                     last.replace_range(end.., ", in 60 ms\n");
+                }
+                // Some lines of a program of the repository.
+                ["zeus", "from", file] => {
+                    let whole = read(root(file));
+                    body.lines().for_each(|l| assert!(whole.contains(l), "{file} has no `{l}`. {at}"));
                 }
                 ["zeus", kind, json @ ..] => {
                     std::fs::write(&main, &body).unwrap();

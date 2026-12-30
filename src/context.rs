@@ -1,5 +1,6 @@
 //! `zeus context`: what someone needs to change one function, and no more.
 
+use crate::ast::{FnKind, maker};
 use crate::build::effects_json;
 use crate::ir::*;
 use crate::json::json_str;
@@ -14,6 +15,7 @@ pub fn words(e: Effects) -> Vec<&'static str> {
         (e.reads_system, "reads the system"),
         (e.changes_system, "changes the system"),
         (e.runs_block, "runs its block"),
+        (e.keeps, "uses what the library keeps"),
     ];
     all.into_iter().filter(|(b, _)| *b).map(|(_, n)| n).collect()
 }
@@ -49,7 +51,8 @@ pub fn context(m: &Module, src: &Sources, name: &str, json: bool) -> Option<Stri
     let last = m.fns.len() - 1;
     // Two files can have a private function of this name: the first file wins.
     let place = |i: &usize| src.file(m.fns[*i].span.start);
-    let i = (0..last).filter(|&i| m.fns[i].name == name).min_by_key(place)?;
+    let is = |f: &Func| f.name == name || f.kind == FnKind::Keep && f.name == maker(name);
+    let i = (0..last).filter(|&i| is(&m.fns[i])).min_by_key(place)?;
     let (f, file) = (&m.fns[i], &src.files[place(&i)].path);
     let text = |s: crate::diag::Span| src.slice(s);
     // A version of a generic function stands for the function itself.
@@ -67,6 +70,7 @@ pub fn context(m: &Module, src: &Sources, name: &str, json: bool) -> Option<Stri
         e.calls_c |= v.effects.calls_c;
         e.reads_system |= v.effects.reads_system;
         e.changes_system |= v.effects.changes_system;
+        e.keeps |= v.effects.keeps;
         let more = v.method.iter().flat_map(|m| &m.changes).filter(|c| !changes.contains(c)).cloned();
         changes.extend(more.collect::<Vec<_>>());
     }
