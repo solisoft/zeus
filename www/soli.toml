@@ -4,4 +4,4 @@ version = "0.1.0"
 main = "app.sl"
 # Exactly this one, which the server runs: change both together. The workflow
 # reads it here too.
-soli_version = "=3.11.0"
+soli_version = "=3.12.0"

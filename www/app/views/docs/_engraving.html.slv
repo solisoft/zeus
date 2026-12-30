@@ -1,0 +1,13 @@
+<figure class="demo engraving live" data-engraving="<%= public_path("js/zeus/engraving.js") %>" data-light="<%= public_path("images/marble.b64") %>">
+  <canvas width="420" height="260" role="img" aria-label="The Zeus of Otricoli, in marble on the left and blue ink on the right"></canvas>
+  <figcaption>
+    <label>Marble <input type="range" min="0" max="420" value="210" aria-label="Share of the picture in marble" disabled> Ink</label>
+    <button type="button" disabled>Compare again</button>
+    <dl aria-live="polite">
+      <div><dt>WebAssembly</dt><dd>Waiting</dd></div>
+      <div><dt>WebGPU</dt><dd>Waiting</dd></div>
+      <div><dt>Soli + Zeus</dt><dd>Waiting</dd></div>
+    </dl>
+  </figcaption>
+</figure>
+<script src="<%= public_path("js/engraving.js") %>" defer></script>

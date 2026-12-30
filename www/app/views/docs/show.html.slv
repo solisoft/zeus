@@ -1,6 +1,9 @@
 <%- partial("docs/title", {"title": @page["title"]}) %>
 <%
 html = @page["html"]
+if html.includes?(Demos.mark("engraving"))
+  html = html.replace(Demos.mark("engraving"), partial("docs/engraving", {}))
+end
 for name in Demos.names()
   next unless html.includes?(Demos.mark(name))
 

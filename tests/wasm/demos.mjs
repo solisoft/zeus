@@ -6,6 +6,16 @@ const [zeus, plain] = process.argv.slice(2);
 const both = (name) => Promise.all([zeus, plain].map((folder) => import(pathToFileURL(`${folder}/${name}.js`))));
 const near = (a, b, by) => assert(a.length === b.length && a.every((x, i) => Math.abs(x - b[i]) <= by));
 const width = 90, size = width * 60;
+{
+  const { engrave } = await import(pathToFileURL(zeus + "/engraving.js"));
+  const light = Uint8Array.from({ length: size }, (_, i) => (i * 13) % 256);
+  const ink = engrave(light, width, false);
+  assert.equal(ink.length, size);
+  assert(new Set(ink).size > 1);
+  assert.deepEqual(engrave(light, width, true), ink);
+  assert.deepEqual(engrave(Uint8Array.of(255), 1, false), Uint8Array.of(255));
+}
+
 const chance = (n, of) => Float32Array.from({ length: n }, (_, i) => ((i * 7919) % 9973) / 9973 * of);
 
 {

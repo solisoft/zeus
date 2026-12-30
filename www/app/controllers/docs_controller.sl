@@ -13,6 +13,22 @@ class DocsController < Controller
     render("docs/home", {}, ALONE)
   end
 
+  # Only the portrait shipped with the site ever reaches the library.
+  def engraving
+    return render_json({"available": false}) unless File.exists("native/engraving.json")
+
+    plate = Zeus.load("engraving")
+    light = Bytes.from_base64(slurp("public/images/marble.b64"))
+    start = clock()
+    ink = plate.engrave(light, 420, false)
+    elapsed = (clock() - start) * 1000
+    render_json({
+      "available": true,
+      "ms": elapsed,
+      "ink": ink.to_base64
+    })
+  end
+
   # GET /docs/:page
   def show
     return redirect("/") if req["params"]["page"] == "overview"

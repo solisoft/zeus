@@ -2,6 +2,8 @@
 
 Zeus computes each picture here, in your browser, from a program compiled [to WebAssembly](/docs/browser). Choose JavaScript to run the same loops there. The time beside each name is measured on your machine.
 
+For a comparison with native code running on the server, try [From marble to ink](/docs/soli#from-marble-to-ink).
+
 ## A temple in the sun
 
 <!-- demo temple -->

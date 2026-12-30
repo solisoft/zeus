@@ -88,6 +88,21 @@ describe("the documentation") do
     assert_eq(res_header(get("/js/zeus/network.wasm"), "content-type"), "application/wasm")
   end
 
+  test("shows the engraving and serves one shade for each pixel") do
+    body = res_body(get("/docs/soli"))
+    assert_contains(body, "data-engraving=")
+    assert_contains(body, "js/engraving.js")
+    assert_eq(res_header(get("/js/zeus/engraving.wasm"), "content-type"), "application/wasm")
+    response = get("/engraving")
+    assert_eq(res_status(response), 200)
+    result = JSON.parse(res_body(response))
+    assert_eq(result["available"], File.exists("native/engraving.json"))
+    if result["available"]
+      assert_eq(Bytes.from_base64(result["ink"]).length, 420 * 260)
+      assert(result["ms"] >= 0)
+    end
+  end
+
   test("gives the overview one address") do
     response = get("/docs/overview")
     assert_eq(res_status(response), 302)

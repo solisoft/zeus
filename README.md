@@ -86,6 +86,8 @@ clang, with the C of `src/runtime` beside it.
 is a Soli application without a database:
 
 ```bash
+mkdir -p www/native
+zeus build examples/engraving.zs --lib -o www/native/libengraving.so  # Linux, for the server timing
 cd www
 soli serve . --dev       # http://localhost:5011
 soli test --no-coverage

@@ -13,10 +13,10 @@ name: site
 on:
   push:
     branches: [main]
-    paths: ['www/**', '.github/workflows/deploy-site.yml', '.github/install-soli.sh']
+    paths: ['www/**', 'examples/engraving.zs', '.github/workflows/deploy-site.yml', '.github/install-soli.sh']
   pull_request:
     branches: [main]
-    paths: ['www/**', '.github/workflows/deploy-site.yml', '.github/install-soli.sh']
+    paths: ['www/**', 'examples/engraving.zs', '.github/workflows/deploy-site.yml', '.github/install-soli.sh']
   workflow_dispatch:
 
 permissions:
@@ -32,6 +32,11 @@ jobs:
 
       - name: Install the soli that www/soli.toml pins
         run: bash .github/install-soli.sh
+
+      - name: Build the native library for the portrait
+        run: |
+          mkdir -p www/native
+          cargo run --locked -- build examples/engraving.zs --lib -o www/native/libengraving.so
 
       - name: Formatting and specs
         working-directory: www

@@ -10,6 +10,27 @@ stats.summary(samples, out)
 print(out)                          # [5.0, 2.0]
 ```
 
+## From marble to ink
+
+<!-- demo engraving -->
+
+Drag the yellow line across the portrait. On the right, Zeus draws an edge where neighbouring pixels differ and lays diagonal strokes across the shadows. Each of the 109,200 pixels reads the original picture, so they can all be drawn at once.
+
+The browser and the server call the same [Zeus function](https://github.com/solisoft/zeus/blob/main/examples/engraving.zs). Here is the server side, from the root of the documentation site:
+
+```bash
+mkdir -p native
+zeus build ../examples/engraving.zs --lib -o native/libengraving.so
+```
+
+```soli
+plate = Zeus.load("engraving")
+light = Bytes.from_base64(slurp("public/images/marble.b64"))
+ink = plate.engrave(light, 420, false)
+```
+
+The [browser](/docs/browser#the-graphics-card) calls `engrave(light, 420, false)` on one core and passes `true` for WebGPU when available. Each time covers one call, including array copies, excluding the network and drawing. The page checks every byte against WebAssembly before showing the other times. The server and your browser may run on different machines.
+
 ## Where the library goes
 
 A bare name is looked up in the `native` folder of the application: `Zeus.load("stats")` opens `native/libstats.so`. Anything with a slash or a dot is a path, which has to stay inside the application.

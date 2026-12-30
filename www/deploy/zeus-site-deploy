@@ -6,7 +6,8 @@
 # of the public repository, so the key cannot put anything on the site that was
 # not merged.
 #
-# Install it on the server, outside the site folder:
+# Install Zeus 1.3 and clang on the server, then install
+# this script outside the site folder:
 #
 #   install -D -m 0755 www/deploy/zeus-site-deploy ~/bin/zeus-site-deploy
 #
@@ -33,7 +34,7 @@ die() { echo "zeus-site-deploy: $*" >&2; exit 1; }
 # and starts it again on the next request.
 site_pids() {
     local p
-    for p in $(pgrep -x soli || true); do
+    for p in $(pgrep '^soli' || true); do
         if [ "$(readlink "/proc/$p/cwd" 2>/dev/null || true)" = "$(readlink -f "$target")" ]; then
             echo "$p"
         fi
@@ -66,6 +67,12 @@ mkdir "$stage/site"
 git --git-dir="$repo" archive "$sha:www" app app.sl config content public soli.toml |
     tar -x -C "$stage/site"
 echo "$sha" > "$stage/site/public/revision.txt"
+mkdir "$stage/site/native"
+# A rollback can reach a version before the portrait was added.
+if git --git-dir="$repo" cat-file -e "$sha:examples/engraving.zs" 2>/dev/null; then
+    git --git-dir="$repo" show "$sha:examples/engraving.zs" > "$stage/engraving.zs"
+    zeus build "$stage/engraving.zs" --lib -o "$stage/site/native/libengraving.so"
+fi
 
 # Start it here first: once the files are in place, a version that does not start
 # would leave nothing to wake up.
@@ -78,7 +85,9 @@ for _ in $(seq 1 30); do
     kill -0 "$trial" 2>/dev/null || break
     sleep 1
 done
-if [ "$answer" != 200 ] || [ "$(code "http://127.0.0.1:$try_port/")" != 200 ]; then
+if [ "$answer" != 200 ] || [ "$(code "http://127.0.0.1:$try_port/")" != 200 ] ||
+    { [ -f "$stage/engraving.zs" ] && ! curl -fsS -m 10 "http://127.0.0.1:$try_port/engraving" |
+        grep -E '"available"[[:space:]]*:[[:space:]]*true' >/dev/null; }; then
     tail -30 "$stage/log" >&2
     die "$sha does not start on this server; the site was not touched"
 fi
@@ -89,7 +98,7 @@ trial=""
 # holds: the server's own app.infos stays as it is.
 rsync -rlpc --delete-delay --delay-updates \
     "$stage/site/app" "$stage/site/app.sl" "$stage/site/config" "$stage/site/content" \
-    "$stage/site/public" "$stage/site/soli.toml" "$target/"
+    "$stage/site/public" "$stage/site/native" "$stage/site/soli.toml" "$target/"
 
 # restart.txt is the proxy's own trigger for a switch without downtime. It says
 # nothing when the new process fails, and the old one keeps answering, so wait
