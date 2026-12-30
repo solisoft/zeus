@@ -234,6 +234,78 @@ def large(r):
     ]
 
 
+def rows(r, n):
+    """A loop on the rows with one on the columns inside, which the card may run
+    together: some share what they read, some depend on the column before."""
+    h, w, deep = r.choice([1, 3, 4, 5, 8, 33]), r.choice([1, 2, 4, 7, 32, 35]), r.choice([0, 1, 3, 16])
+    f = r.random() < 0.5
+    kind, zero = ("Float32", "0.to_f32") if f else ("Int", "0")
+    one, two, out = f"one{n}", f"two{n}", f"out{n}"
+    size = max(h, w, deep, 1) ** 2 + 40
+    many = f"{r.randint(2, 9)}"
+    lines = [
+        *[f"let {xs}: {kind}[] = Array.new({size}, 0)" for xs in (one, two, out)],
+        f"for q in 0...{size}",
+        *[f"  {xs}[q] = (q * {m} % 31 - 9)" + (".to_f32 / 4" if f else "") for xs, m in ((one, 7), (two, 11), (out, 3))],
+        "end",
+        f"h = {h}",
+        f"w = {w}",
+        f"deep = {deep}",
+        f"more = {many}",
+    ]
+    first, to = r.choice([("0", "w"), ("0", "w"), ("0", "w"), ("1", "w"), ("0", "w - 1")])
+    place = r.choice(["i * w + j", "i * w + j", "row + j", "j + w * i", "at"])
+    a = r.choice([f"{one}[i * deep + kk]", f"{one}[i + kk]", f"{one}[kk * h + i]", f"{one}[kk]", f"{one}[i]"])
+    b = r.choice([f"{two}[kk * w + j]", f"{two}[j + kk]", f"{two}[j * deep + kk]", f"{two}[i + j]", f"{two}[kk + more]"])
+    number = lambda e: f"{e}.to_f32" if f else e
+    body = []
+    way = r.random()
+    if way < 0.7:
+        body += [f"let sum: {kind} = {number(r.choice(['0', 'j', 'more']))}"]
+        body += r.choice([[], [f"let extra: {kind} = {number('i')}"]])
+        body += [f"for kk in 0{r.choice(['...', '..'])}deep" if r.random() < 0.8 else "for kk in j...deep"]
+        body += r.choice([
+            [f"  sum += {a} * {b}"],
+            [f"  part = {a}", f"  sum += part * {b} - part"],
+            [f"  sum = [sum, {a} - {b}].max"],
+            [f"  sum += {a}", f"  sum -= {b}"],
+        ])  # fmt: skip
+        body += ["  extra += sum" for _ in "1" if len(body) > 2 and body[1].startswith("let extra")]
+        body += ["end"]
+        body += ["sum += extra" for _ in "1" if body[1].startswith("let extra")]
+        value = "sum"
+    else:
+        a, b = a.replace("kk", "2"), b.replace("kk", "1")
+        value = r.choice([a, f"{a} + {b}", number("j"), f"{a} * {number('i')}"])
+    if r.random() < 0.2:
+        body = [f"next if (i + j) % {many} == 1", *body]
+    if r.random() < 0.15:
+        body += [f"if {value} > 3", f"  {out}[{place}] = 1", "end"]
+    if place == "at":
+        body = ["at = i * w + j", *body]
+    body += [f"{out}[{place}] {r.choice(['=', '=', '+='])} {value}"]
+    before = ["row = i * w"] if place == "row + j" else []
+    after = []
+    if r.random() < 0.15:
+        # From one column to the next: they have to stay in order.
+        before += ["last = 0"]
+        body += [f"{out}[{place}] += {number('last')}", "last = last * 3 % 17 + j"]
+    if r.random() < 0.1:
+        after = [f"  {out}[i * w] += 1"]
+    return [
+        *lines,
+        "gpu for i in 0...h",
+        *["  " + l for l in before],
+        f"  for j in {first}...{to}",
+        *["    " + l for l in body],
+        "  end",
+        *after,
+        "end",
+        f"print({out})",
+        *r.choice([[], ["for q in 0...3", f"  {one}[q] = {out}[q]", "end"]]),
+    ]
+
+
 def program(r):
     n = r.choice([1, 2, 5, 17, 64, 65, 200])
     some = {"a", "b", "x", "y"} | set(r.sample(sorted(KINDS), 4))
@@ -283,9 +355,11 @@ def program(r):
             lines += cores(r, some)
         elif way < 0.42:
             lines += large(r)
-        elif way < 0.53:
+        elif way < 0.6:
+            lines += rows(r, len(lines))
+        elif way < 0.67:
             lines += total(r, some)
-        elif way < 0.7:
+        elif way < 0.8:
             body, writes = loop(r, some, ["p", "k", "m"], True)
             lines += ["try", *["  " + l for l in body], "catch wrong", "  print(wrong)"]
             # Which turns ran before the error is not always the same.
@@ -302,8 +376,11 @@ def one(r, work: Work):
     made, wants = [], []
     for n in range(PROGRAMS):
         source = f"p{n}.zs"
-        work.write(source, program(r))
-        wrong = work.errors(source)
+        wrong = [{"code": "E0214"}]
+        # A loop that the compiler cannot prove safe is another question.
+        while wrong and wrong[0]["code"] == "E0214":
+            work.write(source, program(r))
+            wrong = work.errors(source)
         if wrong:
             raise AssertionError(f"{source}, line {wrong[0]['span']['line']}: {wrong[0]['message']}")
         done = work.zeus("run", source)

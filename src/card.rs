@@ -6,12 +6,13 @@
 //! give the true answer or the true error. So the card never has to explain
 //! anything.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write;
 
 use crate::ast::BinOp;
 use crate::diag::{Diag, Span};
 use crate::ir::*;
+use crate::tiles;
 
 /// An array that the turns use.
 pub struct Shared {
@@ -32,12 +33,23 @@ impl Shared {
 }
 
 /// A loop for the card. The code finds its numbers in `u`: where the turns
-/// start, how many there are and how wide a row of them is, then the `scalars`,
+/// start, how many there are, how wide a row of them is, the same for the loop
+/// inside when it runs `across`, then the `scalars`,
 /// then the length of each array.
 pub struct Kernel {
     pub code: String,
     pub scalars: Vec<(usize, Ty)>,
     pub arrays: Vec<Shared>,
+    pub across: Option<Across>,
+}
+
+/// The loop inside a turn whose turns run at the same time too, by tiles of
+/// `size` by `size`.
+pub struct Across {
+    pub from: TExpr,
+    pub to: TExpr,
+    pub inclusive: bool,
+    pub size: usize,
 }
 
 const NUMBERS: &str = "the graphics card has arrays of numbers only";
@@ -54,6 +66,11 @@ impl Kernel {
 
 /// How many turns a group has. A card runs a group together.
 pub const GROUP: usize = 64;
+/// The same number, in rows and columns.
+pub const SIDE: usize = 8;
+/// The side of a tile: four by four sums, and what they add, fit in the
+/// registers of any card.
+const TILE: usize = 4;
 
 /// The errors of the loops that a card cannot run.
 pub fn refused(m: &Module) -> Vec<Diag> {
@@ -96,10 +113,11 @@ pub fn list(m: &Module) -> String {
                 && let Ok(k) = kernel(m, f, p)
             {
                 let writes: Vec<String> = k.given().map(|a| a.writes.to_string()).collect();
-                let words = 3 + k.scalars.len() + k.arrays.len();
+                let words = 5 + k.scalars.len() + k.arrays.len();
                 let _ = write!(
                     out,
-                    "\n  {{ words: {words}, writes: [{}], code: `\n{}` }},",
+                    "\n  {{ words: {words}, tile: {}, writes: [{}], code: `\n{}` }},",
+                    k.across.as_ref().map_or(0, |a| a.size),
                     writes.join(", "),
                     k.code.replace('\\', "\\\\").replace('`', "\\`").replace("${", "\\${")
                 );
@@ -110,34 +128,53 @@ pub fn list(m: &Module) -> String {
 }
 
 pub fn kernel(m: &Module, f: &Func, p: &Parallel) -> Result<Kernel, Vec<Diag>> {
-    let mut s =
-        Shader { m, errors: Vec::new(), scalars: Vec::new(), arrays: Vec::new(), structs: Vec::new(), fns: Vec::new() };
+    let mut s = Shader {
+        m,
+        errors: Vec::new(),
+        scalars: Vec::new(),
+        arrays: Vec::new(),
+        structs: Vec::new(),
+        fns: Vec::new(),
+        sure: HashSet::new(),
+        inside: HashSet::new(),
+    };
     let mut main = Body::new(f, HashMap::new());
     main.outside = Some(&p.turns.own);
     let turn = p.part.unwrap_or(p.var);
-    main.used.push(turn);
     main.total = p.part.is_some();
-    if let Some(body) = turns_of(turn, &p.turns.body) {
-        s.lines(&mut main, body);
-        for line in body {
-            match line {
-                TStmt::Store { arr, idx, .. } => {
-                    if let (TKind::Var(v), TKind::Var(i)) = (&arr.kind, &idx.kind)
-                        && *i == turn
-                        && let Some(a) = s.arrays.iter_mut().find(|a| a.var == *v)
-                    {
-                        a.whole = !a.reads;
-                    }
-                }
-                _ if leaves(line) => break,
-                _ => {}
-            }
+    let lines = turns_of(turn, &p.turns.body).unwrap_or_default();
+    let mut tiles = if main.total { None } else { tiles::find(turn, &p.turns.own, lines) };
+    let start = match &mut tiles {
+        None => {
+            let line = format!("{} = u.start + i32(turn);", main.var(turn));
+            s.lines(&mut main, lines);
+            s.filled(turn, lines);
+            line
         }
-    }
+        Some(t) => {
+            let on = t.on.take();
+            main.tile = on.map(|on| Tile { on, at: (0, 0), loads: HashMap::new() });
+            let mut start = Vec::new();
+            for d in 0..if main.tile.is_some() { TILE } else { 1 } {
+                if let Some(tile) = &mut main.tile {
+                    tile.at = (d, d);
+                }
+                let (row, column) = (main.var(turn), main.var(t.var));
+                start.push(format!("{row} = u.start + min(row + {d}, i32(u.turns) - 1);"));
+                start.push(format!("{column} = u.start2 + min(column + {d}, i32(u.turns2) - 1);"));
+            }
+            for lines in [t.before, t.body] {
+                if main.tile.is_some() { s.tile(&mut main, lines) } else { s.lines(&mut main, lines) }
+            }
+            s.filled(t.var, t.body);
+            start.join("\n  ")
+        }
+    };
     if !s.errors.is_empty() {
         return Err(s.errors);
     }
-    let mut code = String::from("struct U {\n  start: i32,\n  turns: u32,\n  wide: u32,\n");
+    let mut code =
+        String::from("struct U {\n  start: i32,\n  turns: u32,\n  wide: u32,\n  start2: i32,\n  turns2: u32,\n");
     for (v, t) in &s.scalars {
         let _ = writeln!(code, "  v{v}: {},", if matches!(t, Ty::Float32 | Ty::Float16) { "f32" } else { "i32" });
     }
@@ -155,14 +192,25 @@ pub fn kernel(m: &Module, f: &Func, p: &Parallel) -> Result<Kernel, Vec<Diag>> {
     for (_, text) in &s.fns {
         code += text;
     }
+    let size = if main.tile.is_some() { TILE } else { 1 };
+    let (group, head) = match tiles {
+        None => (GROUP.to_string(), "let turn = id.y * u.wide + id.x;\n  if (turn >= u.turns) { return; }".to_string()),
+        Some(_) => (
+            format!("{SIDE}, {SIDE}"),
+            format!(
+                "let row = i32(id.y) * {size};\n  let column = i32(id.x) * {size};\n  \
+                 if (row >= i32(u.turns) || column >= i32(u.turns2)) {{ return; }}"
+            ),
+        ),
+    };
     let _ = write!(
         code,
-        "@compute @workgroup_size({GROUP})\nfn main(@builtin(global_invocation_id) id: vec3u) {{\n  \
-         let turn = id.y * u.wide + id.x;\n  if (turn >= u.turns) {{ return; }}\n{}  v{turn} = u.start + i32(turn);\n",
+        "@compute @workgroup_size({group})\nfn main(@builtin(global_invocation_id) id: vec3u) {{\n  {head}\n{}  {start}\n",
         main.vars(&s)
     );
     let _ = write!(code, "  loop {{\n{}    break;\n  }}\n  if (bad) {{ atomicStore(&flag, 1u); }}\n}}\n", main.text);
-    Ok(Kernel { code, scalars: s.scalars, arrays: s.arrays })
+    let across = tiles.map(|t| Across { from: t.from.clone(), to: t.to.clone(), inclusive: t.inclusive, size });
+    Ok(Kernel { code, scalars: s.scalars, arrays: s.arrays, across })
 }
 
 /// Can this line end the turn?
@@ -243,7 +291,8 @@ fn access(i: usize, a: &Shared, binding: usize) -> String {
             ),
             None => format!("return a{i}[i];"),
         };
-        let _ = writeln!(out, "fn get{i}(i: i32) -> {value} {{ {} {get} }}", past(zero));
+        let _ = writeln!(out, "fn at{i}(i: i32) -> {value} {{ {get} }}");
+        let _ = writeln!(out, "fn get{i}(i: i32) -> {value} {{ {} return at{i}(i); }}", past(zero));
     }
     if a.writes {
         let set = match per {
@@ -261,7 +310,8 @@ fn access(i: usize, a: &Shared, binding: usize) -> String {
             None if a.item == Ty::Int => format!("a{i}[i] = vec2u(bitcast<u32>(x), bitcast<u32>(x >> 31u));"),
             None => format!("a{i}[i] = x;"),
         };
-        let _ = writeln!(out, "fn set{i}(i: i32, x: {value}) {{ {} {set} }}", past(""));
+        let _ = writeln!(out, "fn put{i}(i: i32, x: {value}) {{ {set} }}");
+        let _ = writeln!(out, "fn set{i}(i: i32, x: {value}) {{ {} put{i}(i, x); }}", past(""));
     }
     out
 }
@@ -276,6 +326,18 @@ struct Shader<'a> {
     arrays: Vec<Shared>,
     structs: Vec<(usize, String)>,
     fns: Vec<(Made, String)>,
+    /// The additions and products that were checked before their loop.
+    sure: HashSet<*const TExpr>,
+    /// The places in arrays that were too.
+    inside: HashSet<*const TExpr>,
+}
+
+struct Tile {
+    on: HashMap<usize, tiles::On>,
+    /// The row and the column that are being written.
+    at: (usize, usize),
+    /// The elements that this line has read, by the code that reads them.
+    loads: HashMap<String, String>,
 }
 
 /// The code of the loop, or of a function that it calls.
@@ -288,7 +350,9 @@ struct Body<'a> {
     arrays: HashMap<usize, usize>,
     /// The variables of the loop: the others come from outside.
     outside: Option<&'a std::ops::Range<usize>>,
-    used: Vec<usize>,
+    used: BTreeMap<String, usize>,
+    /// The lanes of a tile, when the lines are written for all of them.
+    tile: Option<Tile>,
     /// How many loops are around, inside the turn.
     loops: usize,
     /// It is a part of a total, and these are the totals of a smallest or a
@@ -306,7 +370,8 @@ impl<'a> Body<'a> {
             count: 0,
             arrays,
             outside: None,
-            used: Vec::new(),
+            used: BTreeMap::new(),
+            tile: None,
             loops: 0,
             total: false,
             firsts: Vec::new(),
@@ -322,12 +387,38 @@ impl<'a> Body<'a> {
         self.line(&format!("let {name} = {value};"));
         name
     }
+    /// The name of a variable. In a tile, one that depends on the row or on the
+    /// column has a name for each.
+    fn var(&mut self, v: usize) -> String {
+        let mut name = format!("v{v}");
+        if let Some(t) = &self.tile {
+            let on = t.on.get(&v).copied().unwrap_or_default();
+            if on.0 {
+                let _ = write!(name, "_r{}", t.at.0);
+            }
+            if on.1 {
+                let _ = write!(name, "_c{}", t.at.1);
+            }
+        }
+        self.used.insert(name.clone(), v);
+        name
+    }
+    /// The lanes that give a value of their own to a variable, or to a number.
+    fn lanes_of(&self, v: usize) -> Vec<(usize, usize)> {
+        let on = self.tile.as_ref().map(|t| t.on.get(&v).copied().unwrap_or_default());
+        lanes(on.unwrap_or_default())
+    }
+    fn lanes(&self, e: &TExpr) -> Vec<(usize, usize)> {
+        lanes(self.tile.as_ref().map(|t| tiles::depends(e, &t.on)).unwrap_or_default())
+    }
+    fn stand(&mut self, at: (usize, usize)) {
+        if let Some(t) = &mut self.tile {
+            t.at = at;
+        }
+    }
     /// Its variables: each has the same place wherever it is set.
     fn vars(&self, s: &Shader) -> String {
-        let mut used = self.used.clone();
-        used.sort_unstable();
-        used.dedup();
-        used.iter().map(|v| format!("  var v{v}: {};\n", s.name(&self.f.vars[*v].ty))).collect()
+        self.used.iter().map(|(name, v)| format!("  var {name}: {};\n", s.name(&self.f.vars[*v].ty))).collect()
     }
 }
 
@@ -422,11 +513,142 @@ impl<'a> Shader<'a> {
         })
     }
 
+    /// The index of an element. A negative literal counts from the end.
+    fn index(&mut self, b: &mut Body<'a>, arr: &'a TExpr, idx: &'a TExpr) -> String {
+        match (&idx.kind, self.array(b, arr)) {
+            (TKind::Int(n @ ..0), Some(a)) => format!("(i32(u.len{a}) - {})", n.unsigned_abs()),
+            _ => self.expr(b, idx),
+        }
+    }
+
     /// `xs[i]`
-    fn element(&mut self, b: &Body, arr: &TExpr, i: &str) -> String {
+    fn element(&mut self, b: &mut Body, arr: &TExpr, i: &str, sure: bool) -> String {
         let Some(a) = self.array(b, arr) else { return "0".into() };
         self.arrays[a].reads = true;
-        format!("get{a}({i})")
+        let read = if sure { format!("at{a}({i})") } else { format!("get{a}({i})") };
+        // A tile reads once what several of its lanes need.
+        let Some(tile) = &b.tile else { return read };
+        if let Some(known) = tile.loads.get(&read) {
+            return known.clone();
+        }
+        let name = b.keep(&read);
+        b.tile.iter_mut().for_each(|t| {
+            t.loads.insert(read.clone(), name.clone());
+        });
+        name
+    }
+
+    /// The elements that each turn of a loop uses, at an index that goes by
+    /// equal steps: the array, the index and what stands for the place.
+    fn each_turn(&self, var: usize, body: &'a [TStmt]) -> Vec<(&'a TExpr, &'a TExpr, *const TExpr)> {
+        let mut set = HashSet::new();
+        walk(body, &mut |n| {
+            if let Node::Sets(v, _) = n {
+                set.insert(v);
+            }
+        });
+        let mut out = Vec::new();
+        always(body, &mut |arr, idx, place| {
+            let last = matches!(idx.kind, TKind::Int(n) if n < 0);
+            if matches!(arr.kind, TKind::Var(_))
+                && !last
+                && step(idx, var, &set).is_some()
+                && !self.inside.contains(&place)
+            {
+                out.push((arr, idx, place));
+            }
+        });
+        out
+    }
+
+    /// The whole numbers of a loop that go by equal steps, such as `i * n + k`,
+    /// or that do not change. Each is the largest one of its kind.
+    fn even(&self, var: usize, body: &'a [TStmt]) -> Vec<&'a TExpr> {
+        let mut set = HashSet::new();
+        walk(body, &mut |n| {
+            if let Node::Sets(v, _) = n {
+                set.insert(v);
+            }
+        });
+        let mut out: Vec<&'a TExpr> = Vec::new();
+        let mut inside: HashSet<*const TExpr> = HashSet::new();
+        // What is around comes before what is inside.
+        walk(body, &mut |n| {
+            let Node::Expr(e) = n else { return };
+            let (TKind::Bin(_, l, r), Some(_)) = (&e.kind, step(e, var, &set)) else { return };
+            for x in [l, r] {
+                inside.insert(&raw const **x);
+            }
+            let known = |e: *const TExpr| self.sure.contains(&e);
+            if !inside.contains(&(e as *const TExpr)) && !known(e) {
+                out.push(e);
+            }
+        });
+        out
+    }
+    fn steady(&self, var: usize, body: &'a [TStmt]) -> bool {
+        !self.even(var, body).is_empty() || !self.each_turn(var, body).is_empty()
+    }
+
+    /// They fit in 32 bits all along if they do at both ends of the loop. Gives
+    /// those that the loop does not have to check.
+    fn check_ends(
+        &mut self,
+        b: &mut Body<'a>,
+        var: usize,
+        turns: (&str, &str, bool),
+        body: &'a [TStmt],
+    ) -> Vec<*const TExpr> {
+        let all = self.even(var, body);
+        let places = self.each_turn(var, body);
+        if all.is_empty() && places.is_empty() {
+            return Vec::new();
+        }
+        let (first, last, inclusive) = turns;
+        b.line(&format!("if ({first} {} {last}) {{", if inclusive { "<=" } else { "<" }));
+        b.depth += 1;
+        let last = if inclusive { last.to_string() } else { format!("{last} - 1") };
+        for end in [first.to_string(), last] {
+            let v = b.var(var);
+            b.line(&format!("{v} = {end};"));
+            let mut seen = HashSet::new();
+            for e in &all {
+                for lane in b.lanes(e) {
+                    b.stand(lane);
+                    let x = self.expr(b, e);
+                    if seen.insert(x.clone()) {
+                        b.line(&format!("_ = {x};"));
+                    }
+                }
+            }
+            for (arr, idx, _) in &places {
+                let Some(a) = self.array(b, arr) else { continue };
+                for lane in b.lanes(idx) {
+                    b.stand(lane);
+                    let x = format!("u32({}) >= u.len{a}", self.expr(b, idx));
+                    if seen.insert(x.clone()) {
+                        b.line(&format!("if ({x}) {{ fail(); }}"));
+                    }
+                }
+            }
+        }
+        b.depth -= 1;
+        b.line("}");
+        let mut new: Vec<*const TExpr> = Vec::new();
+        for e in all {
+            walk_expr(e, &mut |n| {
+                if let Node::Expr(e) = n
+                    && self.sure.insert(e)
+                {
+                    new.push(e);
+                }
+            });
+        }
+        for (_, _, place) in places {
+            self.inside.insert(place);
+            new.push(place);
+        }
+        new
     }
 
     /// The values of some expressions, computed in this order.
@@ -435,7 +657,7 @@ impl<'a> Shader<'a> {
         for e in all {
             let before = b.text.len();
             let value = self.expr(b, e);
-            if b.text.len() > before {
+            if b.text.len() > before && b.tile.is_none() {
                 // It has statements: what comes before them is computed before.
                 let after = b.text.split_off(before);
                 for x in &mut out {
@@ -446,6 +668,53 @@ impl<'a> Shader<'a> {
             out.push(value);
         }
         out
+    }
+
+    /// The lines for all the lanes of a tile: each line for one lane after the
+    /// other, or once when it gives the same to all of them.
+    fn tile(&mut self, b: &mut Body<'a>, lines: &'a [TStmt]) {
+        for s in lines {
+            b.tile.iter_mut().for_each(|t| t.loads.clear());
+            match s {
+                TStmt::Set { var, .. } => {
+                    for lane in b.lanes_of(*var) {
+                        b.stand(lane);
+                        self.line(b, s);
+                    }
+                }
+                TStmt::Store { .. } => {
+                    for (r, c) in (0..TILE).flat_map(|r| (0..TILE).map(move |c| (r, c))) {
+                        b.stand((r, c));
+                        // Past the end, a lane does the last turn again.
+                        b.line(&format!("if (row + {r} < i32(u.turns) && column + {c} < i32(u.turns2)) {{"));
+                        b.depth += 1;
+                        self.line(b, s);
+                        b.depth -= 1;
+                        b.line("}");
+                        b.tile.iter_mut().for_each(|t| t.loads.clear());
+                    }
+                }
+                _ => self.line(b, s),
+            }
+        }
+        b.tile.iter_mut().for_each(|t| t.loads.clear());
+    }
+
+    /// Does each turn write its element of an array, whatever happens?
+    fn filled(&mut self, turn: usize, lines: &[TStmt]) {
+        for line in lines {
+            if leaves(line) {
+                return;
+            }
+            let TStmt::Store { arr: TExpr { kind: TKind::Var(v), .. }, idx, path, .. } = line else { continue };
+            let mine = |v: usize| v == turn;
+            if let Some(a) = self.arrays.iter_mut().find(|a| a.var == *v)
+                && path.is_empty()
+                && uses(idx, &mine)
+            {
+                a.whole = !a.reads;
+            }
+        }
     }
 
     fn turns(&mut self, b: &mut Body<'a>, body: &'a [TStmt]) {
@@ -471,15 +740,15 @@ impl<'a> Shader<'a> {
             // The largest total starts from the smallest number. One that is still
             // there at the end has seen no turn: the cores know what to do.
             TStmt::Set { var, value: TExpr { kind: TKind::Int(n @ (i64::MIN | i64::MAX)), .. }, .. } if b.total => {
-                b.used.push(*var);
+                let v = b.var(*var);
                 b.firsts.push(*var);
-                b.line(&format!("v{var} = {};", if *n < 0 { LEAST } else { "2147483647" }));
+                b.line(&format!("{v} = {};", if *n < 0 { LEAST } else { "2147483647" }));
             }
             TStmt::Set { var, path, value } => {
                 let x = self.expr(b, value);
                 if self.has(&b.f.vars[*var].ty.clone(), value.span) {
-                    b.used.push(*var);
-                    b.line(&format!("v{var}{} = {x};", fields(path)));
+                    let v = b.var(*var);
+                    b.line(&format!("{v}{} = {x};", fields(path)));
                 }
             }
             TStmt::Store { arr, idx, path, value, .. } => {
@@ -489,13 +758,17 @@ impl<'a> Shader<'a> {
                 }
                 let Some(i) = self.array(b, arr) else { return };
                 self.arrays[i].writes = true;
-                let v = self.list(b, &[idx, value]);
+                let mut v = self.list(b, &[idx, value]);
+                if let TKind::Int(..0) = idx.kind {
+                    v[0] = self.index(b, arr, idx);
+                }
                 if let TKind::Var(from) = value.kind
                     && b.firsts.contains(&from)
                 {
                     b.line(&format!("if (v{from} == {LEAST} || v{from} == 2147483647) {{ fail(); }}"));
                 }
-                b.line(&format!("set{i}({}, {});", v[0], v[1]));
+                let how = if self.inside.contains(&(arr as *const TExpr)) { "put" } else { "set" };
+                b.line(&format!("{how}{i}({}, {});", v[0], v[1]));
             }
             TStmt::Expr(e) => {
                 if let TKind::Nothing = e.kind {
@@ -533,20 +806,31 @@ impl<'a> Shader<'a> {
             TStmt::ForRange { var, from, to, inclusive, body } => {
                 let v = self.list(b, &[from, to]);
                 let last = b.keep(&v[1]);
-                b.used.push(*var);
+                let v = (b.var(*var), v);
                 let test = if *inclusive { "<=" } else { "<" };
                 b.count += 1;
                 let i = format!("i{}", b.count);
-                b.line(&format!("for (var {i} = {}; {i} {test} {last}; {i}++) {{", v[0]));
+                let first = if self.steady(*var, body) { b.keep(&v.1[0]) } else { v.1[0].clone() };
+                let checked = self.check_ends(b, *var, (&first, &last, *inclusive), body);
+                b.line(&format!("for (var {i} = {first}; {i} {test} {last}; {i}++) {{"));
                 b.depth += 1;
-                b.line(&format!("v{var} = {i};"));
+                b.line(&format!("{} = {i};", v.0));
                 if *inclusive {
                     // The one after the last may not exist.
                     b.line(&format!("if ({i} == 2147483647) {{ fail(); break; }}"));
                 }
-                self.turns(b, body);
+                if b.tile.is_some() {
+                    self.tile(b, body)
+                } else {
+                    self.turns(b, body)
+                }
                 b.depth -= 1;
                 b.line("}");
+                // A function can be written again, for other arrays.
+                checked.iter().for_each(|e| {
+                    self.sure.remove(e);
+                    self.inside.remove(e);
+                });
             }
             TStmt::ForEach { var, index, arr, body } if matches!(arr.ty, Ty::Array(_)) => {
                 let Some(a) = self.array(b, arr) else { return };
@@ -554,16 +838,16 @@ impl<'a> Shader<'a> {
                 if !self.has(&own, arr.span) {
                     return;
                 }
-                b.used.push(*var);
+                b.var(*var);
                 b.count += 1;
                 let i = format!("i{}", b.count);
                 if let Some(n) = index {
-                    b.used.push(*n);
+                    b.var(*n);
                     b.line(&format!("v{n} = 0;"));
                 }
                 b.line(&format!("for (var {i} = 0; {i} < i32(u.len{a}); {i}++) {{"));
                 b.depth += 1;
-                let x = self.element(b, arr, &i);
+                let x = self.element(b, arr, &i, true);
                 b.line(&format!("v{var} = {x};"));
                 self.turns(b, body);
                 if let Some(n) = index {
@@ -626,14 +910,15 @@ impl<'a> Shader<'a> {
                     }
                     if e.ty == Ty::Bool { format!("(u.v{v} != 0)") } else { format!("u.v{v}") }
                 }
-                _ => {
-                    b.used.push(*v);
-                    format!("v{v}")
-                }
+                _ => b.var(*v),
             },
             TKind::Bin(op, l, r) => {
                 let v = self.list(b, &[l, r]);
-                self.bin(*op, &l.ty, &v[0], &v[1])
+                let simple = match (op, &r.kind) {
+                    (BinOp::Div | BinOp::Rem, TKind::Int(n)) => !matches!(n, 0 | -1),
+                    _ => self.sure.contains(&(e as *const TExpr)),
+                };
+                self.bin(*op, simple || l.ty != Ty::Int, &v[0], &v[1])
             }
             TKind::And(l, r) | TKind::Or(l, r) => {
                 let and = matches!(e.kind, TKind::And(..));
@@ -659,11 +944,16 @@ impl<'a> Shader<'a> {
             TKind::Not(x) => format!("(!{})", self.expr(b, x)),
             TKind::Neg(x) => {
                 let v = self.expr(b, x);
-                if x.ty == Ty::Int { format!("sub(0, {v})") } else { format!("(-{v})") }
+                if x.ty == Ty::Int && !self.sure.contains(&(e as *const TExpr)) {
+                    format!("sub(0, {v})")
+                } else {
+                    format!("(-{v})")
+                }
             }
             TKind::Index(arr, idx) if matches!(arr.ty, Ty::Array(_)) => {
-                let i = self.expr(b, idx);
-                self.element(b, arr, &i)
+                let i = self.index(b, arr, idx);
+                let sure = self.inside.contains(&(e as *const TExpr));
+                self.element(b, arr, &i, sure)
             }
             TKind::Field(x, n) => format!("{}.f{n}", self.expr(b, x)),
             TKind::Struct(given) => {
@@ -703,8 +993,8 @@ impl<'a> Shader<'a> {
         }
     }
 
-    fn bin(&mut self, op: BinOp, t: &Ty, a: &str, b: &str) -> String {
-        let float = matches!(t, Ty::Float32);
+    /// `simple` when the result always fits.
+    fn bin(&mut self, op: BinOp, simple: bool, a: &str, b: &str) -> String {
         let (sign, call) = match op {
             BinOp::Add => ("+", "add"),
             BinOp::Sub => ("-", "sub"),
@@ -723,7 +1013,11 @@ impl<'a> Shader<'a> {
             BinOp::Gt => (">", ""),
             BinOp::Ge => (">=", ""),
         };
-        if float || call.is_empty() { format!("({a} {sign} {b})") } else { format!("{call}({a}, {b})") }
+        if !sign.is_empty() && simple || call.is_empty() {
+            format!("({a} {sign} {b})")
+        } else {
+            format!("{call}({a}, {b})")
+        }
     }
 
     fn call(&mut self, b: &mut Body<'a>, g: usize, args: &'a [TExpr], at: Span) -> String {
@@ -765,7 +1059,7 @@ impl<'a> Shader<'a> {
                     }
                     head.push(format!("p{i}: {}", self.name(t)));
                     inner.line(&format!("v{i} = p{i};"));
-                    inner.used.push(i);
+                    inner.var(i);
                 }
                 let before = self.errors.len();
                 self.lines(&mut inner, &f.body);
@@ -881,6 +1175,115 @@ impl<'a> Shader<'a> {
             _ => "0".into(),
         }
     }
+}
+
+/// The elements that a loop uses in each of its turns, whatever the values: the
+/// array, the index, and what stands for the place.
+fn always<'a>(lines: &'a [TStmt], see: &mut dyn FnMut(&'a TExpr, &'a TExpr, *const TExpr)) {
+    fn value<'a>(e: &'a TExpr, see: &mut dyn FnMut(&'a TExpr, &'a TExpr, *const TExpr)) {
+        // The second part of an `and` is not always there.
+        let mut maybe: HashSet<*const TExpr> = HashSet::new();
+        walk_expr(e, &mut |n| {
+            if let Node::Expr(TExpr { kind: TKind::And(_, x) | TKind::Or(_, x) | TKind::Do(_, x), .. }) = n {
+                walk_expr(x, &mut |n| {
+                    if let Node::Expr(e) = n {
+                        maybe.insert(e);
+                    }
+                });
+            }
+        });
+        walk_expr(e, &mut |n| {
+            if let Node::Expr(e) = n
+                && let TKind::Index(arr, idx) = &e.kind
+                && !maybe.contains(&(e as *const TExpr))
+            {
+                see(arr, idx, e);
+            }
+        });
+    }
+    for s in lines {
+        match s {
+            TStmt::Set { value: e, .. } | TStmt::Expr(e) => {
+                if matches!(e.kind, TKind::Do(..)) {
+                    return;
+                }
+                value(e, see);
+            }
+            TStmt::Store { arr, idx, value: e, path, .. } => {
+                value(idx, see);
+                value(e, see);
+                if path.is_empty() {
+                    see(arr, idx, &raw const *arr);
+                }
+            }
+            TStmt::ForRange { from, to, body, .. } => {
+                value(from, see);
+                value(to, see);
+                if returns(body) {
+                    return;
+                }
+            }
+            TStmt::If { cond, then, els } => {
+                value(cond, see);
+                if [then, els].iter().any(|b| b.iter().any(ends)) {
+                    return;
+                }
+            }
+            _ => return,
+        }
+    }
+}
+
+/// Can this line end the turn of the loop around it, or the function?
+fn ends(line: &TStmt) -> bool {
+    match line {
+        TStmt::Break | TStmt::Next | TStmt::Return(_) => true,
+        TStmt::If { then, els, .. } => then.iter().chain(els).any(ends),
+        TStmt::Arena(body) => body.iter().any(ends),
+        TStmt::ForRange { body, .. } | TStmt::ForEach { body, .. } | TStmt::While { body, .. } => returns(body),
+        _ => false,
+    }
+}
+fn returns(lines: &[TStmt]) -> bool {
+    lines.iter().any(|s| match s {
+        TStmt::Return(_) => true,
+        TStmt::If { then, els, .. } => returns(then) || returns(els),
+        TStmt::Arena(body) => returns(body),
+        TStmt::ForRange { body, .. } | TStmt::ForEach { body, .. } | TStmt::While { body, .. } => returns(body),
+        _ => false,
+    })
+}
+
+/// Does it go by equal steps when a variable counts? Not when it changes in
+/// another way, as with a variable of `set`.
+fn step(e: &TExpr, var: usize, set: &HashSet<usize>) -> Option<bool> {
+    if e.ty != Ty::Int {
+        return None;
+    }
+    match &e.kind {
+        TKind::Int(n) => i32::try_from(*n).ok().map(|_| false),
+        TKind::Var(v) if *v == var => Some(true),
+        TKind::Var(v) => (!set.contains(v)).then_some(false),
+        TKind::Builtin(Builtin::ArrayLen, _) => Some(false),
+        TKind::Bin(op @ (BinOp::Add | BinOp::Sub | BinOp::Mul), l, r) => {
+            match (step(l, var, set)?, step(r, var, set)?) {
+                (true, true) if *op == BinOp::Mul => None,
+                (l, r) => Some(l || r),
+            }
+        }
+        _ => None,
+    }
+}
+
+fn lanes(on: tiles::On) -> Vec<(usize, usize)> {
+    let count = |on: bool| if on { TILE } else { 1 };
+    (0..count(on.0)).flat_map(|r| (0..count(on.1)).map(move |c| (r, c))).collect()
+}
+
+fn uses(e: &TExpr, which: &dyn Fn(usize) -> bool) -> bool {
+    let mut any = false;
+    walk_expr(e, &mut |n| any |= matches!(n, Node::Expr(TExpr { kind: TKind::Var(v), .. }) if which(*v)));
+    any
 }
 
 fn fields(path: &[usize]) -> String {

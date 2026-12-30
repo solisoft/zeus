@@ -1215,7 +1215,31 @@ print(spread([0, 0, 64, 0, 0], 2))
 [4, 16, 24, 16, 4]
 ```
 
-A trip to the card takes about a millisecond. A loop that the cores do in less stays faster with `parallel for`.
+The card does best with many turns. When the turn is a loop itself, as in a product of matrices written with [a row](#rows) for each turn, the compiler looks at the columns too. If they do not need each other, the card runs rows and columns together, and reads once what several of them share:
+
+```zeus run
+def product(a: Float32[], b: Float32[], n: Int) -> Float32[]
+  let c: Float32[] = Array.new(n * n, 0)
+  gpu for i in 0...n
+    for j in 0...n
+      let sum: Float32 = 0
+      for k in 0...n
+        sum += a[i * n + k] * b[k * n + j]
+      end
+      c[i * n + j] = sum
+    end
+  end
+  c
+end
+
+print(product([1, 2, 3, 4], [5, 6, 7, 8], 2))
+```
+
+```output
+[19, 22, 43, 50]
+```
+
+To start a loop there and wait for it takes about 0.2 ms, and the first trip of an array more. A loop that the cores do in less stays faster with `parallel for`.
 
 ## Tests
 

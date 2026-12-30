@@ -262,6 +262,19 @@ async function open({ memory, asked, loops }) {
     return new Uint8Array(memory.buffer, at, size);
   };
 
+  // A browser looks at the card every 2 ms, or when it is asked something. So
+  // this asks for nothing, again and again: the answer comes in 0.2 ms.
+  const soon = async (answer) => {
+    let waiting = true;
+    const end = performance.now() + 100;
+    const come = answer.finally(() => (waiting = false));
+    while (waiting && performance.now() < end) {
+      card.pushErrorScope("validation");
+      await card.popErrorScope();
+    }
+    return come;
+  };
+
   async function run() {
     const all = new Int32Array(memory.buffer, asked, 6 + PLACES * 9);
     const [, kernel, at, count] = all, places = 6 + PLACES * 2;
@@ -298,15 +311,21 @@ async function open({ memory, asked, loops }) {
       const pipeline = pipelines[kernel];
       if (!pipeline) throw new Error("this card cannot run it");
       const u = new Uint32Array(bytes(at, loops[kernel].words * 4).slice().buffer);
-      const groups = Math.ceil(u[1] / GROUP), across = Math.min(groups, 65535);
-      u[2] = across * GROUP;
+      const { tile } = loops[kernel];
+      let across = Math.ceil(u[4] / tile / SIDE), down = Math.ceil(u[1] / tile / SIDE);
+      if (!tile) {
+        const groups = Math.ceil(u[1] / GROUP);
+        across = Math.min(groups, 65535);
+        down = Math.ceil(groups / across);
+        u[2] = across * GROUP;
+      }
       card.queue.writeBuffer(about, 0, u);
       card.queue.writeBuffer(flag, 0, new Uint32Array(1));
       const entries = [about, flag, ...uses.map((a) => a.buffer)].map((buffer, binding) => ({ binding, resource: { buffer } }));
       const pass = todo.beginComputePass();
       pass.setPipeline(pipeline);
       pass.setBindGroup(0, card.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries }));
-      pass.dispatchWorkgroups(across, Math.ceil(groups / across));
+      pass.dispatchWorkgroups(across, down);
       pass.end();
     }
     if (back[0]?.size < total) back.pop().destroy();
@@ -314,8 +333,9 @@ async function open({ memory, asked, loops }) {
     todo.copyBufferToBuffer(flag, 0, come, 0, 4);
     for (const a of coming) todo.copyBufferToBuffer(a.buffer, 0, come, a.from, a.long);
     card.queue.submit([todo.finish()]);
-    const [, ...wrong] = await Promise.all([come.mapAsync(GPUMapMode.READ, 0, total), card.popErrorScope(), card.popErrorScope()]);
-    const there = come.getMappedRange(0, total), ran = !wrong.some(Boolean);
+    const wrong = [card.popErrorScope(), card.popErrorScope()];
+    await soon(come.mapAsync(GPUMapMode.READ, 0, total));
+    const there = come.getMappedRange(0, total), ran = !(await Promise.all(wrong)).some(Boolean);
     const good = ran && (kernel < 0 || new Uint32Array(there, 0, 1)[0] === 0);
     if (good) for (const a of coming) bytes(a.at, a.size).set(new Uint8Array(there, a.from, a.size));
     come.unmap();

@@ -657,7 +657,7 @@ pub fn module(m: &Module, src: &Sources, name: &str, linked: &Linked) -> Result<
         }
     }
     if !cards.is_empty() {
-        o = o.replace("GROUP", &card::GROUP.to_string());
+        o = o.replace("GROUP", &card::GROUP.to_string()).replace("SIDE", &card::SIDE.to_string());
         for (name, n) in [
             ("ASKED", 1),
             ("DONE", 2),

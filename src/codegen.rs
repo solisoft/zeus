@@ -874,6 +874,21 @@ impl<'a> Gen<'a> {
         let end = self.tmp(&format!("add i64 {from}, {count}"));
         small(self, &end);
         let mut numbers = vec![small(self, from), small(self, &count), "0".into()];
+        // The loop inside, when its turns run at the same time too.
+        let mut turns = count;
+        match &k.across {
+            None => numbers.extend(["0".into(), "1".into()]),
+            Some(a) => {
+                let (from, to) = (self.expr(&a.from), self.expr(&a.to));
+                let some = self.tmp(&format!("icmp {} i64 {from}, {to}", if a.inclusive { "sle" } else { "slt" }));
+                let count = self.tmp(&format!("sub i64 {to}, {from}"));
+                let count = self.tmp(&format!("add i64 {count}, {}", a.inclusive as i32));
+                let count = self.tmp(&format!("select i1 {some}, i64 {count}, i64 0"));
+                small(self, &to);
+                numbers.extend([small(self, &from), small(self, &count)]);
+                turns = self.tmp(&format!("mul i64 {turns}, {count}"));
+            }
+        }
         for (v, t) in &k.scalars {
             let slot = self.vars[*v].clone();
             let x = self.load(t, &slot, "");
@@ -904,9 +919,8 @@ impl<'a> Gen<'a> {
             arrays.push(self.tmp(&format!("ptrtoint ptr {data} to i64")));
             arrays.push(self.tmp(&format!("mul i64 {len}, {}", self.size(&a.item))));
             arrays.push(if a.whole {
-                let first = self.tmp(&format!("icmp eq i64 {from}, 0"));
-                let last = self.tmp(&format!("icmp eq i64 {count}, {len}"));
-                let whole = self.tmp(&format!("and i1 {first}, {last}"));
+                // As many turns as elements, and each one has its own.
+                let whole = self.tmp(&format!("icmp eq i64 {turns}, {len}"));
                 self.tmp(&format!("select i1 {whole}, i64 3, i64 1"))
             } else {
                 (a.writes as i32).to_string()

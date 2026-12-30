@@ -21,6 +21,7 @@ mod parser;
 mod places;
 mod source;
 mod tests;
+mod tiles;
 mod uses;
 mod wasm;
 mod writes;
