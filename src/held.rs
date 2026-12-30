@@ -65,16 +65,41 @@ fn sets(lines: &[TStmt]) -> BTreeMap<usize, usize> {
     all
 }
 
-/// What some code touches: these arrays, and whether it writes them, or any.
-#[derive(Debug, Clone, PartialEq)]
+/// What some code touches.
+#[derive(Debug, Clone)]
 pub enum Touch {
-    These(BTreeMap<usize, bool>),
+    These(These),
+    /// Any array, that it only reads, and these.
+    Reads(These),
+    /// It may write any array.
     Any,
+}
+
+/// The arrays of these variables, and whether it writes them, and those that are
+/// in these fields of a variable.
+#[derive(Debug, Clone, Default)]
+pub struct These {
+    pub vars: BTreeMap<usize, bool>,
+    pub fields: Vec<TExpr>,
 }
 
 impl Touch {
     pub fn nothing(&self) -> bool {
-        matches!(self, Touch::These(all) if all.is_empty())
+        matches!(self, Touch::These(all) if all.vars.is_empty() && all.fields.is_empty())
+    }
+}
+
+/// The variable of `x.a.b`, and the fields. What an optional value has is not
+/// a field: there may be nothing in it.
+fn path(e: &TExpr) -> Option<(usize, Vec<usize>)> {
+    match &e.kind {
+        TKind::Var(v) => Some((*v, Vec::new())),
+        TKind::Field(x, i) if matches!(x.ty, Ty::Struct(_)) => {
+            let (v, mut all) = path(x)?;
+            all.push(*i);
+            Some((v, all))
+        }
+        _ => None,
     }
 }
 
@@ -115,11 +140,14 @@ impl<'a> Held<'a> {
     /// What these lines of the function `id` touch.
     pub fn touched(&self, id: usize, lines: &[TStmt]) -> Touch {
         let f = &self.m.fns[id];
+        let here = sets(lines);
         // The new values of the variables that the lines set, and those that
         // come from inside something else.
         let mut values: BTreeMap<usize, Vec<&TExpr>> = BTreeMap::new();
         let mut taken: BTreeSet<usize> = BTreeSet::new();
-        let (mut used, mut any): (Vec<&TExpr>, bool) = (Vec::new(), false);
+        let (mut used, mut given): (Vec<&TExpr>, Vec<&TExpr>) = (Vec::new(), Vec::new());
+        // A block that this is given can do anything.
+        let mut writes = false;
         walk(lines, &mut |n| match n {
             Node::Value(v, e) => values.entry(v).or_default().push(e),
             Node::Store(arr, _) => used.push(arr),
@@ -130,20 +158,28 @@ impl<'a> Held<'a> {
             Node::Expr(e) => match &e.kind {
                 TKind::Index(arr, _) => used.push(arr),
                 TKind::Block(b) => taken.extend(&b.params),
-                TKind::CallBlock(..) => any = true,
+                TKind::CallBlock(..) => writes = true,
                 TKind::Builtin(Builtin::ArrayLen | Builtin::SameArray, _) => {}
                 TKind::Call(g, _) if self.comes[*g] => {}
                 TKind::Builtin(_, args) | TKind::Call(_, args) => {
                     // A function can look in the arrays that are in what it gets.
-                    any |= args.iter().any(|a| self.deep(&a.ty));
                     used.extend(args);
+                    given.extend(args);
                 }
                 _ => {}
             },
             _ => {}
         });
-        let mut all = BTreeSet::new();
-        while let Some(e) = used.pop().filter(|_| !any) {
+        if writes {
+            return Touch::Any;
+        }
+        let (mut all, mut fields, mut any) = (BTreeSet::new(), Vec::new(), false);
+        // A field of a variable that the lines set may be another one then.
+        let still = |e: &TExpr| path(e).is_some_and(|(v, _)| !here.contains_key(&v) && !taken.contains(&v));
+        for e in given {
+            any |= !self.inside_of(e, still(e), &mut fields);
+        }
+        while let Some(e) = used.pop() {
             if !matches!(&e.ty, Ty::Array(t) if self.kinds.contains(t)) {
                 continue;
             }
@@ -154,6 +190,7 @@ impl<'a> Held<'a> {
                         used.extend(values.get(v).into_iter().flatten());
                     }
                 }
+                TKind::Field(..) if still(e) => fields.push(e.clone()),
                 TKind::Array(_) | TKind::ArrayFill(..) | TKind::ArrayRoom(_) => {}
                 // It is new, or one of those that they are given.
                 TKind::Call(g, _) if !self.comes[*g] => {}
@@ -162,14 +199,42 @@ impl<'a> Held<'a> {
                 _ => any = true,
             }
         }
-        if any {
+        let written = match all.is_empty() && fields.is_empty() && !any {
+            true => BTreeSet::new(),
+            false => writes::changed(self.m, &self.known, f, lines),
+        };
+        // One that is in something else could be any of them.
+        if written.iter().any(|v| taken.contains(v) || self.deep(&f.vars[*v].ty)) {
             return Touch::Any;
         }
         // One that only these lines set has no array yet, or one that is gone.
-        let here = sets(lines);
         all.retain(|v| here.get(v).is_none_or(|n| *n < self.sets[id].get(v).copied().unwrap_or(0)));
-        let written = if all.is_empty() { BTreeSet::new() } else { writes::changed(self.m, &self.known, f, lines) };
-        Touch::These(all.into_iter().map(|v| (v, written.contains(&v))).collect())
+        let vars = all.into_iter().map(|v| (v, written.contains(&v))).collect();
+        let mut seen = BTreeSet::new();
+        fields.retain(|e| seen.insert(path(e)));
+        if any || fields.len() > 16 {
+            return Touch::Reads(These { vars, fields: Vec::new() });
+        }
+        Touch::These(These { vars, fields })
+    }
+
+    /// Finds the arrays that are in the fields of a value, when it is `known`: a
+    /// variable, or a field of one. No when there may be others.
+    fn inside_of(&self, e: &TExpr, known: bool, out: &mut Vec<TExpr>) -> bool {
+        match &e.ty {
+            Ty::Array(t) if self.kinds.contains(t) => {
+                if matches!(e.kind, TKind::Field(..)) && known {
+                    out.push(e.clone());
+                }
+                true // `used` has the others
+            }
+            t if !self.deep(t) => true,
+            Ty::Struct(i) if known => self.m.structs[*i].fields.iter().enumerate().all(|(n, (_, t))| {
+                let field = TExpr { kind: TKind::Field(Box::new(e.clone()), n), ty: t.clone(), ..e.clone() };
+                self.inside_of(&field, known, out)
+            }),
+            _ => false,
+        }
     }
 
     /// Can the card have an array that is inside a value of this type?

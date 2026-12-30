@@ -202,6 +202,77 @@ def seven(name):
     return one or {"Int": "7", "Byte": "7.to_byte"}.get(kind) or f"7.to_i{kind[3:]}"
 
 
+# Arrays that are in something else, for what follows.
+HELD = """struct Held
+  a: Int[]
+  b: Int[]
+  x: Float32[]
+end
+
+struct Holder
+  one: Held
+  more: Held[]
+  maybe: Held?
+end
+
+def look(h: Held) -> Int
+  h.a[0] ^ h.b[h.b.length - 1]
+end
+
+def look_all(t: Holder) -> Int
+  out = look(t.one)
+  for h in t.more
+    out = out ^ look(h) + 1 if out < 1000
+  end
+  last = t.maybe
+  out = out ^ look(last) if last != nil
+  out
+end
+
+def spoil(h: Held, v: Int)
+  h.a[0] = v
+  h.x[0] = 2
+end
+
+def spoil_one(t: Holder, v: Int) -> Held
+  t.more[0].b[0] = v
+  t.more[1]
+end
+
+def run_in(h: Held, n: Int, p: Int) -> Int
+  work(h.a, h.b, h.x, n, p) + 1
+end
+"""
+
+
+def held(r):
+    """The card, the cores, or both, with arrays that are inside structs."""
+    one, two = "Held.new(a: a, b: b, x: x)", "Held.new(a: b, b: a, x: y)"
+    lines = [f"holder = Holder.new(one: {r.choice([one, two])}, more: [{one}, {two}], maybe: {r.choice([one, two, 'nil'])})"]
+    lines.append(f"pair = {r.choice([one, two, 'holder.one', 'holder.more[1]'])}")
+    for _ in range(r.randint(3, 8)):
+        lines += r.choice([
+            ["work(a, b, x, n, p)"],
+            ["work(b, a, y, n, p)"],
+            ["run_in(pair, n, p)"],
+            ["run_in(holder.one, n, p)"],
+            [f"run_in(holder.more[{r.randint(0, 1)}], n, p)"],
+            ["print(look(pair))"],
+            ["print(look(holder.one))"],
+            ["print(look_all(holder))"],
+            ["print(pair.x[n - 1], holder.one.a[0])"],
+            ["spoil(pair, 4)"],
+            ["spoil(holder.one, p)"],
+            ["lent = spoil_one(holder, p)", "lent.a[n - 1] = 3"],
+            ["for h in holder.more", "  run_in(h, n, 2)", "  print(look(h))", "end"],
+            ["print(holder.more.map { |h| look(h) })"],
+            ["if n > 3", "  pair = holder.more[0]", "  run_in(pair, n, p)", "  spoil(pair, 1)", "end"],
+            ["lists = [a, b]", "work(lists[0], lists[1], x, n, 3)", "print(lists[1][0])"],
+            ["lists = [b, a]", "lists[0][0] = 9", "work(a, lists[0], x, n, 3)", "print(lists)"],
+        ])  # fmt: skip
+    return lines
+
+
 def cores(r, names):
     """Something that the cores do with the arrays, between two loops."""
     name = r.choice(sorted(names))
@@ -450,6 +521,7 @@ def program(r):
         "  p + 1",
         "end",
         "",
+        *HELD.split("\n"),
         f"n = {n}",
         f"p = {r.randint(-5, 30)}",
         "let u: Float32 = 1.5",
@@ -466,8 +538,10 @@ def program(r):
     lines += loop(r, some, ["p", "k", "m"], False)[0]
     for _ in range(r.randint(3, 9)):
         way = r.random()
-        if way < 0.35:
+        if way < 0.25:
             lines += cores(r, some)
+        elif way < 0.35:
+            lines += held(r)
         elif way < 0.42:
             lines += large(r)
         elif way < 0.54:

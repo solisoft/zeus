@@ -1267,6 +1267,7 @@ A program with many loops in a row does not wait for each one. When nothing in a
 A program opens the card while it starts, which takes about 15 ms here. Its first loop waits for that, one second at most. After it, the cores do the loops until the card is ready. The variable `ZEUS_CARD` of the environment changes this, with one or several of these words:
 
 - `say` tells at the end which card it was, and what became of the loops
+- `time` adds how long the card worked for each loop, the longest first
 - `off` leaves every loop to the cores
 - `wait` waits for the card as long as it takes
 - `soft` waits too, and accepts a card that the processor plays, as Mesa has one: it is slow, and good for tests
@@ -1277,6 +1278,19 @@ ZEUS_CARD=say ./mandelbrot
 
 ```text
 graphics card: AMD Radeon 780M Graphics (RADV PHOENIX), loops: 1, given back to the cores: 0
+```
+
+To make a program faster, start with `time`. The times are those of the clock of the card, without the copies and the wait. A long loop goes there in parts, and each part counts as one time:
+
+```bash
+ZEUS_CARD=wait,time ./temple
+```
+
+```text
+graphics card: AMD Radeon 780M Graphics (RADV PHOENIX), loops: 120, given back to the cores: 0
+at work: 365.4 ms, between two loops: 117.5 ms
+     261.2 ms      66 times  examples/temple.zs:302
+     104.3 ms      65 times  examples/temple.zs:295
 ```
 
 In a library, an array of Soli, Python or C goes to the card and returns at each call: put the loop on the steps inside the function. One thread has the card at a time, and the calls of the others use the cores.

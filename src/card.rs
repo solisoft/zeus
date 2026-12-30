@@ -155,6 +155,7 @@ pub struct Ready<T> {
     pub tile: usize,
     pub sure: bool,
     pub writes: Vec<bool>,
+    pub at: Span,
 }
 
 /// In the order of `all`.
@@ -172,6 +173,7 @@ fn ready<T>(m: &Module, code: impl Fn(&str) -> T) -> Vec<Ready<T>> {
                     tile: k.across.as_ref().map_or(0, |a| a.size),
                     sure: k.check.is_some(),
                     writes: k.given().map(|a| a.writes).collect(),
+                    at: p.span,
                 });
             }
         });
@@ -1005,26 +1007,34 @@ impl<'a> Shader<'a> {
     /// The turns of a loop, one after the other.
     fn count(&mut self, b: &mut Body<'a>, t: &Turns<'a, '_>) {
         let Turns { v, i, first, last, .. } = *t;
-        if t.test == "<" && t.known.is_none() && is_short(t.body) {
-            // Four turns at once: a card reads four elements that follow as fast
-            // as one, and the drivers put such reads together.
+        let steps: &[u32] = match cost(t.body).filter(|_| t.test == "<" && t.known.is_none() && reads(t.body)) {
+            // The memory of a card gives 64 or 128 bytes at a time. When thousands
+            // of turns each take four numbers of theirs, it can have to give the
+            // same ones again: the others needed the room in between.
+            Some(0..=28) if b.tile.is_none() => &[16, 4],
+            // A card reads four elements that follow as fast as one, and the
+            // drivers put such reads together.
+            Some(0..=80) => &[4],
+            _ => &[],
+        };
+        if !steps.is_empty() {
+            // Several turns at once, then those that are left.
             b.count += 1;
             let n = format!("n{}", b.count);
             b.line(&format!("let {n} = select(0u, u32({last}) - u32({first}), {first} < {last});"));
-            b.line(&format!("for (var {i} = 0u; {i} < ({n} & 4294967292u); {i} = {i} + 4u) {{"));
-            b.depth += 1;
-            for turn in 0..4 {
-                b.line(&format!("{v} = {first} + i32({i} + {turn}u);"));
-                self.turn(b, t.body);
+            let mut start = "0u".to_string();
+            for many in steps.iter().copied().chain([1]) {
+                let end = if many > 1 { format!("({n} & {}u)", !(many - 1)) } else { n.clone() };
+                b.line(&format!("for (var {i} = {start}; {i} < {end}; {i} = {i} + {many}u) {{"));
+                start = end;
+                b.depth += 1;
+                for turn in 0..many {
+                    b.line(&format!("{v} = {first} + i32({i} + {turn}u);"));
+                    self.turn(b, t.body);
+                }
+                b.depth -= 1;
+                b.line("}");
             }
-            b.depth -= 1;
-            b.line("}");
-            b.line(&format!("for (var {i} = {n} & 4294967292u; {i} < {n}; {i} = {i} + 1u) {{"));
-            b.depth += 1;
-            b.line(&format!("{v} = {first} + i32({i});"));
-            self.turn(b, t.body);
-            b.depth -= 1;
-            b.line("}");
             return;
         }
         b.line(&format!("for (var {i} = {first}; {i} {} {last}; {i}++) {{", t.test));
@@ -1855,15 +1865,15 @@ fn always<'a>(lines: &'a [TStmt], see: &mut dyn FnMut(&'a TExpr, &'a TExpr, *con
     }
 }
 
-/// Are these lines few enough to write them several times? They read an array, and
-/// have no call, no long loop and nothing that leaves the turn.
-fn is_short(lines: &[TStmt]) -> bool {
+/// Do these lines read an array?
+fn reads(lines: &[TStmt]) -> bool {
     let mut reads = false;
     walk(lines, &mut |n| reads |= matches!(n, Node::Expr(TExpr { kind: TKind::Index(..), .. })));
-    reads && cost(lines).is_some_and(|n| n <= 80)
+    reads
 }
 
 /// About how many instructions these lines are, with all the turns of their loops.
+/// None for lines that have a call or a long loop, or that leave the turn.
 fn cost(lines: &[TStmt]) -> Option<usize> {
     let value = |e: &TExpr| {
         let mut all = Some(0);

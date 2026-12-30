@@ -100,10 +100,14 @@ void zs_card_touch(const ZArray *xs, int64_t item, int32_t writes) {
   bring((uintptr_t)xs->data, size);
   if (writes) let_go(xs->data, size);
 }
+// The cores are about to read any of them.
+void zs_card_look(void) {
+  if (z_held) bring(1, UINTPTR_MAX - 1);
+}
 // The cores are about to touch anything.
 void zs_card_back(void) {
   if (z_held) {
-    bring(1, UINTPTR_MAX - 1);
+    zs_card_look();
     let_go((void *)1, UINTPTR_MAX - 1);
   }
   free_card();

@@ -158,7 +158,7 @@ def turn(
 end
 
 # How well what one head asks goes with the answer of each piece so far. Each row
-# of `rows` is a piece.
+# of `rows` is a piece, which only sees those up to itself.
 def match_all(
   rows: Float32[],
   asked: Float32[],
@@ -168,6 +168,7 @@ def match_all(
   group: Int,
   groups: Int,
   part: Int,
+  seen: Int,
   past: Int,
   count: Int
 )
@@ -179,33 +180,27 @@ def match_all(
       for i in 0...part
         sum += asked[(t * heads + head) * part + i] * answered[(u * groups + group) * part + i]
       end
-      rows[first + t * past + u] = sum * scale
+      let score: Float32 = -1000000
+      score = sum * scale if u <= seen + t
+      rows[first + t * past + u] = score
     end
   end
 end
 
-# From scores to parts that add up to 1. A piece only sees those up to itself.
-def chances(out: Float32[], rows: Float32[], past: Int, seen: Int, heads: Int, count: Int)
-  gpu for h in 0...heads
-    for t in 0...count
-      at = (h * count + t) * past
-      let best: Float32 = -1000000
-      for u in 0...past
-        x = rows[at + u]
-        best = [best, x].max if u <= seen + t
-      end
-      let sum: Float32 = 0
-      for u in 0...past
-        x = rows[at + u]
-        sum += Math.exp(x - best) if u <= seen + t
-      end
-      by = 1 / sum
-      for u in 0...past
-        x = rows[at + u]
-        let one: Float32 = 0
-        one = Math.exp(x - best) * by if u <= seen + t
-        out[at + u] = one
-      end
+# From scores to parts that add up to 1, for each row.
+def chances(out: Float32[], rows: Float32[], past: Int, count: Int)
+  gpu for t in 0...count
+    let best: Float32 = -1000000
+    for u in 0...past
+      best = [best, rows[t * past + u]].max
+    end
+    let sum: Float32 = 0
+    for u in 0...past
+      sum += Math.exp(rows[t * past + u] - best)
+    end
+    by = 1 / sum
+    for u in 0...past
+      out[t * past + u] = Math.exp(rows[t * past + u] - best) * by
     end
   end
 end

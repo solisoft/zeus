@@ -8,7 +8,7 @@ use crate::ast::{BinOp, FnKind};
 use crate::card;
 use crate::debug::Debug;
 use crate::diag::Span;
-use crate::held::{Held, Touch};
+use crate::held::{Held, These, Touch};
 use crate::ir::*;
 use crate::maths;
 use crate::natives::{self, Kind, Native};
@@ -83,6 +83,7 @@ declare void @zs_parallel(ptr, ptr, i64, i64, i32) nounwind
 declare i32 @zs_card(i32, ptr, ptr, i32, i32) nounwind
 declare void @zs_card_touch(ptr, i64, i32) nounwind
 declare void @zs_card_back() nounwind
+declare void @zs_card_look() nounwind
 declare void @zs_card_start(ptr, i32) nounwind
 declare noalias nonnull ptr @zs_sort(ptr, ptr, i64, ptr, i32) nounwind
 declare noalias nonnull ptr @zs_hash_list(ptr, ptr, i64, i64, i64) nounwind
@@ -431,7 +432,7 @@ fn loop_on(var: usize, lines: &mut [TStmt]) -> Option<&mut Vec<TStmt>> {
 }
 
 /// `ZKernel` in the runtime.
-const CARD: &str = "{ ptr, ptr, i32, i32, i32, i32, i32 }";
+const CARD: &str = "{ ptr, ptr, i32, i32, i32, i32, i32, ptr }";
 
 /// What a variable is, for the checks before a loop: a number, or what a turn
 /// computes once.
@@ -664,8 +665,12 @@ impl<'a> Gen<'a> {
             let (code, plain) = (place("zs_card", &k.code.code), place("zs_plain", &k.code.plain));
             let sizes = [&k.code.code, &k.code.plain].map(|code| 4 * code.len());
             let (words, tile, arrays) = (k.words, k.tile, k.writes.len());
+            let (file, line, _) = self.src.at(k.at.start);
+            let name = format!("{}:{line}", file.path).replace(['\\', '"'], "/");
+            let _ =
+                writeln!(out, "@zs_loop{i} = private unnamed_addr constant [{} x i8] c\"{name}\\00\"", name.len() + 1);
             table.push(format!(
-                "{CARD} {{ ptr {code}, ptr {plain}, i32 {}, i32 {}, i32 {words}, i32 {tile}, i32 {arrays} }}",
+                "{CARD} {{ ptr {code}, ptr {plain}, i32 {}, i32 {}, i32 {words}, i32 {tile}, i32 {arrays}, ptr @zs_loop{i} }}",
                 sizes[0], sizes[1]
             ));
         }
@@ -1006,7 +1011,8 @@ impl<'a> Gen<'a> {
         let ran = self.tmp(&format!("icmp ne i32 {ran}, 0"));
         self.branch(&ran, after, &cores);
         self.open(&cores);
-        self.touch(&Touch::These(k.given().map(|a| (a.var, a.writes)).collect()));
+        let vars = k.given().map(|a| (a.var, a.writes)).collect();
+        self.touch(&Touch::These(These { vars, fields: Vec::new() }));
     }
 
     fn all(&mut self, these: Vec<String>) -> String {
@@ -1075,16 +1081,24 @@ impl<'a> Gen<'a> {
 
     /// The cores are about to touch these arrays: the graphics card gives them back.
     fn touch(&mut self, what: &Touch) {
-        match what {
-            Touch::Any => self.line("call void @zs_card_back()"),
-            Touch::These(all) => {
-                for (v, writes) in all {
-                    let Ty::Array(t) = self.var_types[*v].clone() else { continue };
-                    let array = self.tmp(&format!("load ptr, ptr {}", self.vars[*v]));
-                    let size = self.size(&t);
-                    self.line(&format!("call void @zs_card_touch(ptr {array}, i64 {size}, i32 {})", *writes as i32));
-                }
+        let these = match what {
+            Touch::Any => return self.line("call void @zs_card_back()"),
+            Touch::Reads(these) => {
+                self.line("call void @zs_card_look()");
+                these
             }
+            Touch::These(these) => these,
+        };
+        for (v, writes) in &these.vars {
+            let Ty::Array(t) = self.var_types[*v].clone() else { continue };
+            let array = self.tmp(&format!("load ptr, ptr {}", self.vars[*v]));
+            let size = self.size(&t);
+            self.line(&format!("call void @zs_card_touch(ptr {array}, i64 {size}, i32 {})", *writes as i32));
+        }
+        for e in &these.fields {
+            let Ty::Array(t) = &e.ty else { continue };
+            let (array, size) = (self.expr(e), self.size(t));
+            self.line(&format!("call void @zs_card_touch(ptr {array}, i64 {size}, i32 0)"));
         }
     }
 

@@ -177,9 +177,9 @@ struct Model
       turn(layer.answered, one, layer.answers_level, @small, @across, @along, part / 2, @seen, @seen, groups, count)
       layer.carries.multiplied(layer.carried, near, steps, @seen, count)
       for h in 0...heads
-        match_all(rows, two, layer.answered, h, heads, h * groups / heads, groups, part, past, count)
+        match_all(rows, two, layer.answered, h, heads, h * groups / heads, groups, part, @seen, past, count)
       end
-      chances(parts, rows, past, @seen, heads, count)
+      chances(parts, rows, past, heads * count)
       for h in 0...heads
         take_all(one, parts, layer.carried, h, heads, h * groups / heads, groups, part, past, count)
       end
