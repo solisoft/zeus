@@ -2,9 +2,9 @@
 
 What each version brings, the newest first.
 
-## 1.2
+## 1.2.0, December 30, 2026
 
-Not released yet.
+A loop runs on the graphics card, in a program as in a page.
 
 - [The graphics card](/docs/language#the-graphics-card): `gpu for` gives the turns of a loop to it, through Vulkan in a program or a library, and through WebGPU in a browser. Without a card, all the cores run it. What the card cannot compute, such as a number of more than 32 bits, the cores do, so the answer is always right. The arrays stay on the card between two loops.
 - [A demo](/docs/demos): a temple of marble, computed on the graphics card.
