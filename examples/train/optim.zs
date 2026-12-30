@@ -1,4 +1,7 @@
 # Generic optimizers, learning-rate schedules, and gradient clipping for Tape.
+#
+# An optimizer is made from the arrays of weights, in the order in which each tape
+# gets them with `param`.
 import "tensor.zs"
 
 # Stochastic gradient descent with momentum and optional weight decay.
@@ -27,10 +30,10 @@ struct SGD
   end
 end
 
-def sgd_for(tape: Tape, lr: Float, momentum: Float, weight_decay: Float) -> SGD
+def sgd_for(weights: Float32[][], lr: Float, momentum: Float, weight_decay: Float) -> SGD
   let vel: Float32[][] = []
-  for p in tape.params
-    vel.push(Array.new(tape.nodes[p].data.length, 0))
+  for w in weights
+    vel.push(Array.new(w.length, 0))
   end
   SGD.new(lr: lr, momentum: momentum, weight_decay: weight_decay, velocity: vel)
 end
@@ -74,13 +77,12 @@ struct AdamW
   end
 end
 
-def adamw_for(tape: Tape, lr: Float, weight_decay: Float) -> AdamW
+def adamw_for(weights: Float32[][], lr: Float, weight_decay: Float) -> AdamW
   let m: Float32[][] = []
   let v: Float32[][] = []
-  for p in tape.params
-    n = tape.nodes[p].data.length
-    m.push(Array.new(n, 0))
-    v.push(Array.new(n, 0))
+  for w in weights
+    m.push(Array.new(w.length, 0))
+    v.push(Array.new(w.length, 0))
   end
   AdamW.new(lr: lr, beta1: 0.9, beta2: 0.999, eps: 0.00000001, weight_decay: weight_decay, done: 0, m: m, v: v)
 end
@@ -112,10 +114,10 @@ struct RMSprop
   end
 end
 
-def rmsprop_for(tape: Tape, lr: Float) -> RMSprop
+def rmsprop_for(weights: Float32[][], lr: Float) -> RMSprop
   let sq: Float32[][] = []
-  for p in tape.params
-    sq.push(Array.new(tape.nodes[p].data.length, 0))
+  for w in weights
+    sq.push(Array.new(w.length, 0))
   end
   RMSprop.new(lr: lr, alpha: 0.99, eps: 0.00000001, sq: sq)
 end

@@ -1,155 +1,81 @@
-/*
- * Data-parallel worker driving the Zeus library (`libcluster_worker.so`)
- * and synchronizing gradients over TCP with `cluster_server`.
+/* One of the machines that train a model together. It has its part of the examples,
+ * and `cluster_worker.zs` computes.
  *
- * Each worker computes gradients on its own shard of the XOR dataset,
- * exchanges them via synchronous AllReduce (mean) through the parameter server,
- * and applies the exact same AdamW update so all workers stay identical.
- *
- * Usage:
- *   ./cluster_worker <host> <port> <steps>
- */
-#include <arpa/inet.h>
-#include <math.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <sys/socket.h>
-#include <unistd.h>
-
+ *   cluster_worker ADDRESS PORT      the address and the port of cluster_server */
+#include "cluster.h"
 #include "cluster_worker.h"
 
-static int recv_all(int fd, void *buf, size_t n) {
-  uint8_t *p = (uint8_t *)buf;
-  while (n > 0) {
-    ssize_t got = recv(fd, p, n, 0);
-    if (got <= 0) return -1;
-    p += got;
-    n -= (size_t)got;
-  }
-  return 0;
-}
+#define EXAMPLES 4
+static const float all_x[EXAMPLES * 2] = {0, 0, 0, 1, 1, 0, 1, 1};
+static const float all_y[EXAMPLES] = {0, 1, 1, 0};
 
-static int send_all(int fd, const void *buf, size_t n) {
-  const uint8_t *p = (const uint8_t *)buf;
-  while (n > 0) {
-    ssize_t sent = send(fd, p, n, 0);
-    if (sent <= 0) return -1;
-    p += sent;
-    n -= (size_t)sent;
-  }
-  return 0;
-}
-
-static double cosine_lr(int step, int total, double max_lr, double min_lr, int warmup) {
-  if (warmup > 0 && step < warmup) return max_lr * (double)(step + 1) / (double)warmup;
-  if (step >= total) return min_lr;
-  double progress = (double)(step - warmup) / (double)(total - warmup);
-  return min_lr + 0.5 * (max_lr - min_lr) * (1.0 + cos(3.141592653589793 * progress));
+static void zeus(int failed) {
+  if (!failed) return;
+  fprintf(stderr, "zeus: %s\n", cluster_worker_error());
+  exit(1);
 }
 
 int main(int argc, char **argv) {
-  if (argc != 4) {
-    fprintf(stderr, "usage: %s <host> <port> <steps>\n", argv[0]);
+  if (argc != 3) {
+    fprintf(stderr, "usage: %s ADDRESS PORT\n", argv[0]);
     return 1;
   }
-  const char *host = argv[1];
-  int port = atoi(argv[2]);
-  int steps = atoi(argv[3]);
+  struct sockaddr_in there = address_of(argv[1], argv[2]);
 
-  int fd = socket(AF_INET, SOCK_STREAM, 0);
-  if (fd < 0) {
-    perror("socket");
-    return 1;
-  }
-  struct sockaddr_in addr;
-  memset(&addr, 0, sizeof(addr));
-  addr.sin_family = AF_INET;
-  addr.sin_port = htons((uint16_t)port);
-  if (inet_pton(AF_INET, host, &addr.sin_addr) <= 0) {
-    fprintf(stderr, "invalid host: %s\n", host);
-    return 1;
-  }
-  if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
-    perror("connect");
-    return 1;
-  }
-
-  int32_t rank = 0, world_size = 1;
-  if (recv_all(fd, &rank, sizeof(rank)) < 0 ||
-      recv_all(fd, &world_size, sizeof(world_size)) < 0) {
-    fprintf(stderr, "handshake failed\n");
-    return 1;
-  }
-
-  /* Identical seed on all workers so initial weights match. */
-  int64_t param_count = 0;
-  if (cluster_worker_init_model(11, &param_count)) {
-    fprintf(stderr, "zeus init_model error: %s\n", cluster_worker_error());
-    return 1;
-  }
-
-  /* Full XOR dataset; each worker takes its own shard (sample % world_size == rank). */
-  const float all_x[8] = {0, 0, 0, 1, 1, 0, 1, 1};
-  const float all_y[4] = {0, 1, 1, 0};
-
-  float shard_x[8];
-  float shard_y[4];
-  int64_t shard_n = 0;
-  for (int i = 0; i < 4; i++) {
-    if (i % world_size == rank) {
-      shard_x[shard_n * 2] = all_x[i * 2];
-      shard_x[shard_n * 2 + 1] = all_x[i * 2 + 1];
-      shard_y[shard_n] = all_y[i];
-      shard_n++;
-    }
-  }
-
-  size_t bytes = sizeof(float) * (size_t)param_count;
-  float *grads = (float *)malloc(bytes);
-  float *avg_grads = (float *)malloc(bytes);
-  if (!grads || !avg_grads) return 1;
-
-  for (int s = 0; s < steps; s++) {
-    double local_loss = 0.0;
-    if (cluster_worker_step_grads(shard_x, shard_n * 2, shard_y, shard_n, shard_n,
-                                  grads, param_count, &local_loss)) {
-      fprintf(stderr, "zeus step_grads error: %s\n", cluster_worker_error());
+  /* The server may start a little later. */
+  int fd = -1;
+  for (int tries = WAIT_SECONDS * 10; ; tries--) {
+    fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd >= 0 && !connect(fd, (struct sockaddr *)&there, sizeof there)) break;
+    if (tries == 0) {
+      perror("cannot reach the server");
       return 1;
     }
-
-    /* AllReduce mean via Parameter Server. */
-    if (send_all(fd, grads, bytes) < 0 || recv_all(fd, avg_grads, bytes) < 0) {
-      fprintf(stderr, "[worker %d] network error at step %d\n", rank, s);
-      return 1;
-    }
-
-    double lr = cosine_lr(s, steps, 0.05, 0.005, 20);
-    int64_t done = 0;
-    if (cluster_worker_apply_grads(avg_grads, param_count, lr, 5.0, &done)) {
-      fprintf(stderr, "zeus apply_grads error: %s\n", cluster_worker_error());
-      return 1;
-    }
-
-    if (s % 100 == 0 || s == steps - 1) {
-      printf("[worker %d/%d] step %d: shard_loss = %.5f, lr = %.4f\n",
-             rank, world_size, s, local_loss, lr);
-      fflush(stdout);
-    }
+    close(fd);
+    usleep(100000);
   }
+  set_up(fd);
 
-  float preds[4];
-  double total_loss = 0.0;
-  if (cluster_worker_eval_model((float *)all_x, 8, (float *)all_y, 4, 4, preds, 4, &total_loss)) {
-    fprintf(stderr, "zeus eval_model error: %s\n", cluster_worker_error());
+  struct hello hello;
+  int64_t count = 0;
+  zeus(cluster_worker_param_count(&count));
+  if (receive(fd, &hello, sizeof hello) || hello.world_size < 1 || hello.rank < 0) {
+    fprintf(stderr, "the server did not greet\n");
     return 1;
   }
-  printf("[worker %d] full XOR loss = %.6f | preds = [%.4f, %.4f, %.4f, %.4f]\n",
-         rank, total_loss, preds[0], preds[1], preds[2], preds[3]);
+  if (hello.param_count != count) {
+    fprintf(stderr, "the server expects %d parameters, and this model has %lld\n", hello.param_count, (long long)count);
+    return 1;
+  }
 
-  close(fd);
-  free(grads);
-  free(avg_grads);
+  /* One example in `world_size`. */
+  float x[EXAMPLES * 2], y[EXAMPLES];
+  int64_t mine = 0;
+  for (int i = hello.rank; i < EXAMPLES; i += hello.world_size) {
+    x[mine * 2] = all_x[i * 2];
+    x[mine * 2 + 1] = all_x[i * 2 + 1];
+    y[mine++] = all_y[i];
+  }
+
+  /* How many examples, then their gradients. */
+  float *message = calloc((size_t)count + 1, sizeof *message);
+  if (!message) return 1;
+  message[0] = (float)mine;
+  size_t bytes = (size_t)count * sizeof(float);
+  for (int step = 0; step < hello.steps; step++) {
+    double loss = 0;
+    memset(message + 1, 0, bytes);
+    if (mine) zeus(cluster_worker_step_grads(x, mine * 2, y, mine, mine, message + 1, count, &loss));
+    if (transmit(fd, message, bytes + sizeof(float)) || receive(fd, message + 1, bytes)) {
+      fprintf(stderr, "[worker %d] lost the server at step %d\n", hello.rank, step);
+      return 1;
+    }
+    zeus(cluster_worker_apply_grads(message + 1, count, hello.steps));
+    if (step % 100 == 0) printf("[worker %d] step %d: loss of its %d examples %.5f\n", hello.rank, step, (int)mine, loss);
+  }
+
+  float answers[EXAMPLES];
+  zeus(cluster_worker_predict((float *)all_x, EXAMPLES * 2, EXAMPLES, answers, EXAMPLES));
+  printf("[worker %d] answers %.4f %.4f %.4f %.4f\n", hello.rank, answers[0], answers[1], answers[2], answers[3]);
   return 0;
 }

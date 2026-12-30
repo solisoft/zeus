@@ -348,6 +348,47 @@ fn runs_the_examples() {
     }
 }
 
+/// The library of `examples/train`: its own tests, and a training that learns.
+#[test]
+fn trains_models() {
+    let out = zeus(&["test", &root("examples/train/test_train.zs").to_string_lossy()]);
+    assert!(out.status.success(), "{}{}", text(&out.stdout), text(&out.stderr));
+    let out = zeus(&["run", &root("examples/train/train.zs").to_string_lossy()]);
+    let said = text(&out.stdout);
+    let answers = said.lines().filter_map(|l| l.split_once(" -> ")?.1.split_once(" (expected "));
+    let far = answers.map(|(got, want)| {
+        let want: f64 = want.trim_end_matches(')').parse().unwrap();
+        (got.parse::<f64>().unwrap() - want).abs()
+    });
+    assert_eq!(far.filter(|far| *far < 0.01).count(), 4, "{said}{}", text(&out.stderr));
+}
+
+/// One machine or three, with parts of two sizes: the model is the same.
+#[test]
+#[cfg(target_os = "linux")]
+fn trains_a_model_on_several_machines() {
+    let tmp = Temp::new("cluster");
+    let answers = |workers: &str| {
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = free.local_addr().unwrap().port().to_string();
+        drop(free);
+        let out = Command::new("bash")
+            .arg(root("examples/train/run_cluster.sh"))
+            .envs([("WORKERS", workers), ("STEPS", "30"), ("PORT", &port), ("CFLAGS", "-Werror")])
+            .envs([("ZEUS", env!("CARGO_BIN_EXE_zeus")), ("CC", "clang")])
+            .env("OUT", &tmp.0)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}{}", text(&out.stdout), text(&out.stderr));
+        let said = text(&out.stdout);
+        let all: Vec<_> = said.lines().filter_map(|l| Some(l.split_once("answers ")?.1.to_string())).collect();
+        assert_eq!(all.len().to_string(), workers, "{said}");
+        all
+    };
+    let alone = answers("1");
+    assert!(answers("3").iter().all(|one| *one == alone[0]));
+}
+
 /// Long enough to be compiled in several units, with calls from one to another,
 /// to small functions and to large ones, and a failure in the last unit.
 #[test]

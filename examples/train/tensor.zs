@@ -1,15 +1,21 @@
 # A reverse-mode autograd engine on Float32 tensors, in pure Zeus.
 #
-# Usage:
-#   tape = new_tape()
-#   w = tape.param(2, 4, init_data)
-#   x = tape.value(8, 2, batch_x)
-#   y = tape.matmul(x, w)
-#   loss = tape.mse_loss(y, target)
-#   tape.backward(loss)
+# The weights are arrays that stay. The tape of a step is made in an `arena`, and
+# goes away with it:
 #
-# Put each training step inside an `arena` to free intermediate tensors, or call
-# `tape.reset_to(mark)` to keep only parameters between steps.
+#   weights = rand_weights(2, 4, 1)
+#   for step in 0...steps
+#     arena
+#       tape = new_tape()
+#       w = tape.param(2, 4, weights)
+#       y = tape.matmul(tape.value(8, 2, batch_x), w)
+#       loss = tape.mse_loss(y, tape.value(8, 4, batch_y))
+#       tape.backward(loss)
+#       opt.step(tape)
+#     end
+#   end
+#
+# A tape that lives longer keeps all the tensors of all its steps.
 
 const OP_LEAF = 0
 const OP_ADD = 1
@@ -47,7 +53,7 @@ struct Tape
   nodes: Node[]
   params: Int[]
 
-  # Register a trainable parameter tensor (rows x cols).
+  # Register a trainable parameter tensor (rows x cols). An optimizer changes `data`.
   def param(rows: Int, cols: Int, data: Float32[]) -> Int
     assert(data.length == rows * cols)
     id = @nodes.length
@@ -86,33 +92,10 @@ struct Tape
     id
   end
 
-  # Record the number of nodes so intermediates can be dropped after a step.
-  def mark -> Int
-    @nodes.length
-  end
-
-  # Drop all nodes recorded after `keep` (preserving parameters created before it).
-  def reset_to(keep: Int)
-    assert(keep >= 0 and keep <= @nodes.length)
-    while @nodes.length > keep
-      @nodes.pop
-    end
-  end
-
   # Return the scalar float value of a 1x1 node.
   def item(id: Int) -> Float
     assert(@nodes[id].data.length == 1)
     @nodes[id].data[0].to_f
-  end
-
-  # Zero gradients on all parameters.
-  def zero_grad
-    for p in @params
-      g = @nodes[p].grad
-      for i in 0...g.length
-        g[i] = 0
-      end
-    end
   end
 
   def _push(op: Int, rows: Int, cols: Int, a: Int, b: Int, scalar: Float32, ids: Int[], data: Float32[]) -> Int
@@ -207,17 +190,7 @@ struct Tape
     k = na.cols
     n = nb.cols
     let out: Float32[] = Array.new(m * n, 0)
-    parallel for i in 0...m
-      row_a = i * k
-      row_o = i * n
-      for r in 0...k
-        x = na.data[row_a + r]
-        row_b = r * n
-        for j in 0...n
-          out[row_o + j] += x * nb.data[row_b + j]
-        end
-      end
-    end
+    _add_product(na.data, nb.data, out, m, k, n)
     @_push(OP_MATMUL, m, n, a, b, 0, [], out)
   end
 
@@ -254,8 +227,7 @@ struct Tape
     let out: Float32[] = Array.new(na.data.length, 0)
     for i in 0...out.length
       x = na.data[i]
-      e2 = Math.exp(2.0 * x.to_f)
-      out[i] = ((e2 - 1.0) / (e2 + 1.0)).to_f32
+      out[i] = Math.tanh(x)
     end
     @_push(OP_TANH, na.rows, na.cols, a, -1, 0, [], out)
   end
@@ -427,38 +399,8 @@ struct Tape
       m = na.rows
       k = na.cols
       cols = nb.cols
-      if na.requires_grad
-        ga = na.grad
-        nbd = nb.data
-        ng = n.grad
-        parallel for i in 0...m
-          row_o = i * cols
-          row_a = i * k
-          for r in 0...k
-            sum = 0.0
-            row_b = r * cols
-            for j in 0...cols
-              sum += (ng[row_o + j] * nbd[row_b + j]).to_f
-            end
-            ga[row_a + r] += sum.to_f32
-          end
-        end
-      end
-      if nb.requires_grad
-        gb = nb.grad
-        nad = na.data
-        ng = n.grad
-        parallel for r in 0...k
-          row_b = r * cols
-          for j in 0...cols
-            sum = 0.0
-            for i in 0...m
-              sum += (nad[i * k + r] * ng[i * cols + j]).to_f
-            end
-            gb[row_b + j] += sum.to_f32
-          end
-        end
-      end
+      _add_product(n.grad, _turned(nb.data, k, cols), na.grad, m, cols, k) if na.requires_grad
+      _add_product(_turned(na.data, m, k), n.grad, nb.grad, k, m, cols) if nb.requires_grad
     elsif op == OP_RELU
       na = @nodes[n.a]
       if na.requires_grad
@@ -574,6 +516,33 @@ struct Tape
       end
     end
   end
+end
+
+# Adds a [m, k] @ b [k, n] to out [m, n], in the order of the memory.
+def _add_product(a: Float32[], b: Float32[], out: Float32[], m: Int, k: Int, n: Int)
+  parallel for i in 0...m
+    row_a = i * k
+    row_o = i * n
+    for r in 0...k
+      x = a[row_a + r]
+      row_b = r * n
+      for j in 0...n
+        out[row_o + j] += x * b[row_b + j]
+      end
+    end
+  end
+end
+
+# The columns of a [rows, cols] as rows.
+def _turned(a: Float32[], rows: Int, cols: Int) -> Float32[]
+  let out: Float32[] = Array.new(rows * cols, 0)
+  for r in 0...rows
+    at = r * cols
+    for c in 0...cols
+      out[c * rows + r] = a[at + c]
+    end
+  end
+  out
 end
 
 # Create an empty autograd tape.

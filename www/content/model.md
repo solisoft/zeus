@@ -127,36 +127,48 @@ end
 
 The model answers one visitor at a time, and the others wait for their turn. The conversation is only in the page, which sends it again with each question. The model reads just what is new.
 
-## Training utilities
+## Training your own
 
-[`examples/train`](https://github.com/solisoft/zeus/tree/main/examples/train) provides a small, dependency-free training library in pure Zeus for building and training custom models without writing backward passes by hand:
+[`examples/train`](https://github.com/solisoft/zeus/tree/main/examples/train) trains a model without a line of derivatives. Write what the model computes with the operations of a `Tape`, and `backward` finds the gradient of each weight. It is a small library in Zeus, to read and to change:
 
 | File | |
 |---|---|
-| `tensor.zs` | dynamic reverse-mode autograd `Tape` on `Float32` tensors (`add`, `add_bias`, `sub`, `mul`, `scale`, `matmul`, `relu`, `silu`, `tanh_op`, `rmsnorm`, `embedding`, `sum_all`, `mean_all`, `mse_loss`, `cross_entropy_rows`) |
-| `optim.zs` | `SGD`, `AdamW`, `RMSprop`, `clip_grad_norm`, and `cosine_lr` warmup/decay schedule |
-| `data.zs` | `DataLoader` (paired dense mini-batches with deterministic shuffle) and `TextLoader` (shifted token sequences for language models) |
-| `train.zs` | end-to-end XOR example using `Tape`, `AdamW`, `cosine_lr`, `clip_grad_norm`, and `DataLoader` |
-| `test_train.zs` | tests including finite-difference gradient checks for every operation |
+| `tensor.zs` | the `Tape` and its operations: `add`, `add_bias`, `sub`, `mul`, `scale`, `matmul`, `relu`, `silu`, `tanh_op`, `rmsnorm`, `embedding`, `sum_all`, `mean_all`, `mse_loss`, `cross_entropy_rows` |
+| `optim.zs` | `SGD`, `AdamW`, `RMSprop`, `clip_grad_norm`, and `cosine_lr` with its warmup |
+| `data.zs` | `DataLoader`, which shuffles pairs in the same way for the same seed, and `TextLoader` |
+| `mlp.zs`, `train.zs` | a network of two layers, and its training on XOR |
+| `test_train.zs` | the tests: the gradient of each operation is compared with what a small change of each input does |
 
 ```bash
 zeus test examples/train/test_train.zs
 zeus run examples/train/train.zs
 ```
 
-Between batches, call `tape.reset_to(mark)` to drop intermediate nodes while keeping the model's parameters. `matmul` uses [`parallel for`](/docs/language#several-cores) in both the forward and backward passes.
+The weights stay, and each step makes its own tape in an [`arena`](/docs/memory). All that the step computed goes away with it, so a long training takes no more memory than a short one:
 
-### Clustered training (Parameter Server)
+```zeus from examples/train/train.zs
+    arena
+      batch = loader.next_batch
+      tape = new_tape()
+      pred = model.predict(tape, tape.value(batch.size, 2, batch.x))
+      loss = tape.mse_loss(pred, tape.value(batch.size, 1, batch.y))
+      tape.backward(loss)
+      clip_grad_norm(tape, 5.0)
+      opt.step(tape)
+```
 
-Because Zeus exposes `export def` functions as a C shared library (`zeus build --lib`), a small POSIX TCP driver can synchronize gradients across multiple processes or machines without Python, CUDA, or MPI:
+### On several machines
+
+Each machine computes the gradients of its part of the examples. A server gives all of them the mean, where each example counts the same, and they all make the same step. So the training gives the same model with one machine or with five.
 
 | File | |
 |---|---|
-| `cluster_worker.zs` | Zeus library keeping model weights and AdamW state across calls; builds a fresh `Tape` per step so intermediates are freed when the call returns |
-| `cluster_server.c` | minimal synchronous TCP parameter server that averages gradients across workers and broadcasts the result |
-| `cluster_worker.c` | worker driver that shards the dataset by rank, computes gradients in Zeus, exchanges them over TCP, and applies the shared update |
-| `run_cluster.sh` | builds the library and C binaries, then runs 1 server and 2 workers locally on `127.0.0.1` |
+| `cluster_worker.zs` | what a machine computes. The weights [stay from one call to the next](/docs/language#what-a-library-keeps) |
+| `cluster_worker.c`, `cluster_server.c`, `cluster.h` | carry the gradients over TCP |
+| `run_cluster.sh` | builds them, and trains with two workers on your machine |
 
 ```bash
-./examples/train/run_cluster.sh
+WORKERS=3 examples/train/run_cluster.sh
 ```
+
+This is a prototype that trains the 33 weights of XOR. A machine that stops, or that says nothing for a minute, ends the training for all. The server asks nobody who they are and nothing is encrypted: it listens on `127.0.0.1` unless you give it another address, and that one should be on a private network.
