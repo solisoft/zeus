@@ -19,6 +19,10 @@ use crate::ir::*;
 /// is too large. See `Gen::totals`.
 pub const LARGEST: u64 = 1 << 62;
 
+/// The most that a turn adds, for the graphics card to add it up without a check
+/// at each turn: it has 32 bits.
+pub const SMALL: u64 = 1 << 20;
+
 pub struct Total {
     pub var: usize,
     /// What one turn adds is not larger, with or without its sign.

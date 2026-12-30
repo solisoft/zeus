@@ -349,6 +349,77 @@ def rows(r, n):
     ]
 
 
+def fours(r, n):
+    """Products of small numbers, which a card may do four at a time."""
+    h, w, deep = r.choice([1, 3, 4, 9]), r.choice([1, 2, 4, 7]), r.choice([0, 1, 3, 4, 8, 32, 33, 70])
+    kinds = [r.choice(["Int8", "Int8", "Byte", "Int16"])] * 2
+    if r.random() < 0.2:
+        kinds[1] = r.choice(["Int8", "Byte", "Int32"])
+    blocks = r.choice([1, 1, 2, 3])
+    from_a, from_b = (r.choice([0, 0, 0, 1, 4]) for _ in "ab")
+    size = max(h, w) * blocks * max(deep, 1) + 4
+    one, two, out = f"one{n}", f"two{n}", f"out{n}"
+    lines = [f"let {out}: Int[] = Array.new({h * w}, 0)"]
+    for xs, kind in ((one, kinds[0]), (two, kinds[1])):
+        low, high, to = {
+            "Int8": (-128, 127, "to_i8"),
+            "Byte": (0, 255, "to_byte"),
+            "Int16": (-300, 32767, "to_i16"),
+            "Int32": (-(2**31), 2**31 - 1, "to_i32"),
+        }[kind]
+        same = r.choice([low, high])
+        some = f"q * {r.randint(3, 99)} % {high - low} + {low}" if kind != "Byte" else f"q * {r.randint(3, 99)} % 256"
+        value = r.choice([some, some, f"[{same}, {some}].max", f"{same}"])
+        lines += [f"let {xs}: {kind}[] = Array.new({size}, 0)", f"for q in 0...{size}", f"  {xs}[q] = ({value}).{to}", "end"]
+    # Totals that start close to what 32 bits hold go back to the cores.
+    start = r.choice(["0", "0", "0", "i - j", "-7", "2_147_483_000", "-2_147_483_600"])
+    lines += [f"h = {h}", f"w = {w}", f"deep = {deep}", f"blocks = {blocks}"]
+    size = r.choice(["deep", str(deep)])
+    end = f"0...{size}" if r.random() < 0.8 or not deep else f"0..{size if size == 'deep' else deep - 1}"
+    if end == "0..deep":
+        lines += ["deep -= 1"]
+        size = "(deep + 1)"
+    a, b = (f"({v} * blocks + block) * {size}" for v in "ij")
+    a, b = (e + (f" + {more}" if more else "") for e, more in ((a, from_a), (b, from_b)))
+    if r.random() < 0.5:
+        first, a, b = [f"at = {a}", f"to = {b}"], "at", "to"
+    else:
+        first = []
+    x, y = f"{one}[{a} + kk]", f"{two}[{b} + kk]"
+    sign = r.choice("++-")
+    add = r.choice([
+        [f"part {sign}= {x} * {y}"],
+        [f"part {sign}= {x} * {y}"],
+        [f"part {sign}= {y} * {x}"],
+        [f"pp = {x}", f"qq = {y}", f"part {sign}= pp * qq"],
+        [f"part {sign}= {x}", f"rest += {y}"],
+        [f"part += {x} * {x}", f"rest -= {x} * {y}"],
+    ])  # fmt: skip
+    rest = any("rest" in l for l in add)
+    place = r.choice(["i * w + j", "j * h + i"])
+    turn = ["gpu for i in 0...h", "  for j in 0...w", "    sum = 0"]
+    if r.random() < 0.2:
+        turn = ["gpu for place in 0...h * w", "    i = place / w", "    j = place % w", "    sum = 0"]
+        place = "place"
+    return [
+        *lines,
+        *turn,
+        "    for block in 0...blocks",
+        *["      " + l for l in first],
+        f"      part = {start}",
+        *["      rest = 0"] * rest,
+        f"      for kk in {end}",
+        *["        " + l for l in add],
+        "      end",
+        f"      sum += part % 100_000{' - rest % 1000' if rest else ''}",
+        "    end",
+        f"    {out}[{place}] = sum",
+        *["  end"] * (place != "place"),
+        "end",
+        f"print({out})",
+    ]
+
+
 def program(r):
     n = r.choice([1, 2, 5, 17, 64, 65, 200])
     some = {"a", "b", "x", "y"} | set(r.sample(sorted(KINDS), 4))
@@ -399,8 +470,10 @@ def program(r):
             lines += cores(r, some)
         elif way < 0.42:
             lines += large(r)
-        elif way < 0.6:
+        elif way < 0.54:
             lines += rows(r, len(lines))
+        elif way < 0.62:
+            lines += fours(r, len(lines))
         elif way < 0.67:
             lines += total(r, some)
         elif way < 0.8:
@@ -429,7 +502,8 @@ def source(r, work: Work, name):
 def one(r, work: Work):
     source(r, work, "program.zs")
     # One that the processor plays is enough. "apart": as if it had its own memory.
-    ways = ("off", r.choice(["soft,say", "soft,apart,say"]))
+    # "plain": without the products of four small numbers.
+    ways = ("off", r.choice(["soft,say", "soft,apart,say", "soft,plain,say"]))
     if r.random() < 0.2:
         made = watched.build(work, "program.zs", watched.MEMORY, watched.kept(watched.MEMORY), "program")
         cores, card = (watched.run(work, made, ZEUS_CARD=how) for how in ways)

@@ -32,6 +32,7 @@ enum { // the first number of a structure
   COMMAND_BUFFER_ALLOCATE_INFO = 40,
   COMMAND_BUFFER_BEGIN_INFO = 42,
   MEMORY_BARRIER = 46,
+  INTEGER_DOT_PRODUCT_FEATURES = 1000280000,
 };
 enum { VK_1_1 = 1 << 22 | 1 << 12 };
 enum { INTEGRATED = 1, DISCRETE = 2, VIRTUAL = 3, SOFTWARE = 4 };           // what a device is
@@ -55,6 +56,8 @@ typedef struct {
   int32_t type; const void *next; uint32_t flags, family, count; const float *priorities;
 } VkDeviceQueueCreateInfo;
 typedef struct { uint32_t robust, others[54]; } VkPhysicalDeviceFeatures;
+typedef struct { int32_t type; const void *next; uint32_t on; } VkPhysicalDeviceShaderIntegerDotProductFeatures;
+typedef struct { char name[256]; uint32_t version; } VkExtensionProperties;
 typedef struct {
   int32_t type; const void *next; uint32_t flags, queues; const VkDeviceQueueCreateInfo *queue;
   uint32_t layers; const char *const *layer_names; uint32_t extensions;
@@ -138,6 +141,8 @@ typedef struct {
   F(void, vkGetPhysicalDeviceProperties, VkPhysicalDevice, VkPhysicalDeviceProperties *) \
   F(void, vkGetPhysicalDeviceMemoryProperties, VkPhysicalDevice, VkPhysicalDeviceMemoryProperties *) \
   F(void, vkGetPhysicalDeviceQueueFamilyProperties, VkPhysicalDevice, uint32_t *, VkQueueFamilyProperties *) \
+  F(int32_t, vkEnumerateDeviceExtensionProperties, VkPhysicalDevice, const char *, uint32_t *, \
+    VkExtensionProperties *) \
   F(int32_t, vkCreateDevice, VkPhysicalDevice, const VkDeviceCreateInfo *, const void *, VkDevice *) \
   F(void, vkDestroyDevice, VkDevice, const void *) \
   F(void, vkDestroyInstance, VkInstance, const void *) \
@@ -181,8 +186,8 @@ VULKAN(DECLARE)
 
 // The code of a loop. The compiler makes a table of them.
 typedef struct {
-  const uint32_t *code;
-  int32_t size;   // of the code, in bytes
+  const uint32_t *code, *plain; // the second one without `z_vk.fours`, or NULL
+  int32_t size, plain_size; // of the code, in bytes
   int32_t words;  // how many numbers `u` has
   int32_t tile;   // the side of the tiles of a loop on rows and columns, or 0
   int32_t arrays; // how many it receives
@@ -206,6 +211,7 @@ static struct {
   // What the loops read and answer, the arrays, a copy of those that they may
   // spoil, and what goes there and comes back.
   ZRoom numbers, flag, held[PLACES], spare[USES], go, come;
+  int32_t fours; // it multiplies four numbers of 8 bits at a time
   int32_t lost; // it does not answer any more
 } z_vk;
 
@@ -220,7 +226,7 @@ static _Atomic int z_taken;      // a thread has the card
 static _Thread_local int z_mine; // and it is this one
 static ZThread z_opener;
 static int z_opens; // it was started
-static int z_waits, z_software, z_apart, z_says; // what ZEUS_CARD asks for
+static int z_waits, z_software, z_apart, z_plain, z_says; // what ZEUS_CARD asks for
 
 // ---- its memory ------------------------------------------------------------
 
@@ -316,6 +322,17 @@ static int find_queue(VkPhysicalDevice card, uint32_t *to) {
   return best;
 }
 
+static int has_extension(VkPhysicalDevice card, const char *name) {
+  uint32_t count = 0;
+  if (vkEnumerateDeviceExtensionProperties(card, NULL, &count, NULL) || !count) return 0;
+  VkExtensionProperties *all = malloc(count * sizeof *all);
+  int found = 0;
+  if (all && vkEnumerateDeviceExtensionProperties(card, NULL, &count, all) >= 0)
+    for (uint32_t i = 0; i < count && !found; i++) found = !strcmp(all[i].name, name);
+  free(all);
+  return found;
+}
+
 static int open_card(void) {
   void *library = open_vulkan();
   if (!library) return 0;
@@ -337,7 +354,18 @@ static int open_card(void) {
   float first = 1;
   VkDeviceQueueCreateInfo queue = {DEVICE_QUEUE_CREATE_INFO, NULL, 0, family, 1, &first};
   VkDeviceCreateInfo device = {DEVICE_CREATE_INFO, .queues = 1, .queue = &queue, .features = &features};
-  if (vkCreateDevice(card, &device, NULL, &z_vk.device)) return 0;
+  const char *products = "VK_KHR_shader_integer_dot_product";
+  VkPhysicalDeviceShaderIntegerDotProductFeatures fours = {INTEGER_DOT_PRODUCT_FEATURES, NULL, 1};
+  int wanted = 0;
+  for (int32_t i = 0; i < z_kernel_count; i++) wanted |= z_kernels[i].plain != NULL;
+  if (wanted && !z_plain && has_extension(card, products))
+    device.next = &fours, device.extensions = 1, device.extension_names = &products;
+  if (vkCreateDevice(card, &device, NULL, &z_vk.device)) {
+    if (!device.extensions) return 0;
+    device.next = NULL, device.extensions = 0;
+    if (vkCreateDevice(card, &device, NULL, &z_vk.device)) return 0;
+  }
+  z_vk.fours = device.extensions;
   vkGetDeviceQueue(z_vk.device, family, 0, &z_vk.queue);
 
   // All the loops see the same: `u`, the flag, then the arrays.
@@ -381,6 +409,7 @@ static int make(const ZKernel *k, VkHandle *to) {
   if ((uint32_t)k->words * 4 > z_vk.about.limits.uniform_range) return 0;
   VkHandle module;
   VkShaderModuleCreateInfo code = {SHADER_MODULE_CREATE_INFO, NULL, 0, (size_t)k->size, k->code};
+  if (k->plain && !z_vk.fours) code.size = (size_t)k->plain_size, code.code = k->plain;
   if (vkCreateShaderModule(z_vk.device, &code, NULL, &module)) return 0;
   VkComputePipelineCreateInfo info = {
       .type = COMPUTE_PIPELINE_CREATE_INFO,
@@ -453,6 +482,7 @@ void zs_card_start(const ZKernel *all, int32_t count) {
   z_says = strstr(asked, "say") != NULL;
   z_software = strstr(asked, "soft") != NULL;
   z_apart = strstr(asked, "apart") != NULL;
+  z_plain = strstr(asked, "plain") != NULL;
   z_waits = z_software || strstr(asked, "wait");
   z_kernels = all, z_kernel_count = count < KERNELS ? count : KERNELS;
   z_at_end = end_card;

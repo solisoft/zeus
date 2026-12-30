@@ -764,22 +764,31 @@ fn has_webassembly() -> bool {
 #[test]
 fn runs_on_a_graphics_card() {
     let tmp = Temp::new("vulkan");
-    let program = tmp.file("gpu");
-    assert_eq!(text(&zeus(&["build", "tests/run/gpu.zs", "-o", &program]).stderr), "");
-    let run = |how: &str| Command::new(&program).env("ZEUS_CARD", how).output().unwrap();
-    let (out, apart, cores) = (run("soft,say"), run("soft,apart"), run("off"));
-    assert_eq!(text(&cores.stderr), "");
-    same("the cores", &text(&cores.stdout), &read(root("tests/run/gpu.out"))).unwrap();
-    same("the card", &text(&out.stdout), &text(&cores.stdout)).unwrap();
-    same("a card with its own memory", &text(&apart.stdout), &text(&cores.stdout)).unwrap();
-    let said = text(&out.stderr);
-    if said == "graphics card: none, loops: 0, given back to the cores: 0\n" {
-        eprintln!("Vulkan has no card here: a program without a browser is not tested on one");
-        return;
+    for (name, loops, back) in ON_A_CARD {
+        let program = tmp.file(name);
+        assert_eq!(text(&zeus(&["build", &format!("tests/run/{name}.zs"), "-o", &program]).stderr), "");
+        let run = |how: &str| Command::new(&program).env("ZEUS_CARD", how).output().unwrap();
+        let cores = run("off");
+        assert_eq!(text(&cores.stderr), "");
+        same("the cores", &text(&cores.stdout), &read(root(&format!("tests/run/{name}.out")))).unwrap();
+        // One with its own memory, and one without the products of four numbers.
+        for how in ["soft,say", "soft,apart,say", "soft,plain,say"] {
+            let out = run(how);
+            same(how, &text(&out.stdout), &text(&cores.stdout)).unwrap();
+            let said = text(&out.stderr);
+            if said == "graphics card: none, loops: 0, given back to the cores: 0\n" {
+                eprintln!("Vulkan has no card here: a program without a browser is not tested on one");
+                return;
+            }
+            // The loops that it cannot compute come back, and only those.
+            let end = format!(", loops: {loops}, given back to the cores: {back}\n");
+            assert!(said.ends_with(&end), "{name} {how}: {said}");
+        }
     }
-    // The loops that it cannot compute come back, and only those.
-    assert!(said.ends_with(", loops: 34, given back to the cores: 3\n"), "{said}");
 }
+
+/// Programs for a card: how many loops it gets, and how many it gives back.
+const ON_A_CARD: [(&str, u32, u32); 2] = [("gpu", 34, 3), ("fours", 9, 2)];
 
 /// A library uses the card for the arrays of its host, and gives them back.
 #[test]
@@ -816,17 +825,24 @@ fn runs_on_a_graphics_card_in_a_browser() {
         return;
     }
     let tmp = Temp::new("card");
-    let js = tmp.file("gpu.js");
-    let built = zeus(&["build", "tests/run/gpu.zs", "--wasm", "-o", &js]);
-    assert_eq!(text(&built.stderr), "");
-    let out = Command::new("node").args(["tests/wasm/card.mjs", "--soft", &js]).output().unwrap();
+    let mut files = Vec::new();
+    for (name, ..) in ON_A_CARD {
+        let js = tmp.file(&format!("{name}.js"));
+        let built = zeus(&["build", &format!("tests/run/{name}.zs"), "--wasm", "-o", &js]);
+        assert_eq!(text(&built.stderr), "");
+        files.push(js);
+    }
+    let out = Command::new("node").args(["tests/wasm/card.mjs", "--soft"]).args(&files).output().unwrap();
     if out.status.code() == Some(3) {
         eprintln!("Chromium is not here: the graphics card is not tested");
         return;
     }
     assert!(out.status.success(), "{}", text(&out.stderr));
-    assert_eq!(text(&out.stdout), "gpu.js: 34 on the card, 3 given back\n");
-    same("the card", &read(js + ".out"), &read(root("tests/run/gpu.out"))).unwrap();
+    let said = ON_A_CARD.map(|(name, on, back)| format!("{name}.js: {on} on the card, {back} given back\n"));
+    assert_eq!(text(&out.stdout), said.concat());
+    for ((name, ..), js) in ON_A_CARD.into_iter().zip(files) {
+        same("the card", &read(js + ".out"), &read(root(&format!("tests/run/{name}.out")))).unwrap();
+    }
 }
 
 /// A module without what each version of clang does in its own way: where a byte

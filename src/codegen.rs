@@ -431,7 +431,7 @@ fn loop_on(var: usize, lines: &mut [TStmt]) -> Option<&mut Vec<TStmt>> {
 }
 
 /// `ZKernel` in the runtime.
-const CARD: &str = "{ ptr, i32, i32, i32, i32 }";
+const CARD: &str = "{ ptr, ptr, i32, i32, i32, i32, i32 }";
 
 struct Loop {
     next: String,
@@ -645,10 +645,21 @@ impl<'a> Gen<'a> {
     fn kernels(&self) -> String {
         let (mut out, mut table) = (String::new(), Vec::new());
         for (i, k) in card::binaries(self.m).iter().enumerate() {
-            let (n, code) = (k.code.len(), k.code.iter().map(|w| format!("i32 {w}")).collect::<Vec<_>>());
-            let _ = writeln!(out, "@zs_card{i} = private unnamed_addr constant [{n} x i32] [{}]", code.join(", "));
+            let mut place = |name: &str, code: &[u32]| {
+                if code.is_empty() {
+                    return "null".into();
+                }
+                let (n, code) = (code.len(), code.iter().map(|w| format!("i32 {w}")).collect::<Vec<_>>());
+                let _ = writeln!(out, "@{name}{i} = private unnamed_addr constant [{n} x i32] [{}]", code.join(", "));
+                format!("@{name}{i}")
+            };
+            let (code, plain) = (place("zs_card", &k.code.code), place("zs_plain", &k.code.plain));
+            let sizes = [&k.code.code, &k.code.plain].map(|code| 4 * code.len());
             let (words, tile, arrays) = (k.words, k.tile, k.writes.len());
-            table.push(format!("{CARD} {{ ptr @zs_card{i}, i32 {}, i32 {words}, i32 {tile}, i32 {arrays} }}", 4 * n));
+            table.push(format!(
+                "{CARD} {{ ptr {code}, ptr {plain}, i32 {}, i32 {}, i32 {words}, i32 {tile}, i32 {arrays} }}",
+                sizes[0], sizes[1]
+            ));
         }
         let _ = writeln!(out, "@zs_cards = hidden constant [{} x {CARD}] [{}]", table.len(), table.join(", "));
         out

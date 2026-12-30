@@ -671,7 +671,11 @@ pub fn module(m: &Module, src: &Sources, name: &str, linked: &Linked) -> Result<
         ] {
             o = o.replace(name, &n.to_string());
         }
-        o = o.replace("LOOPS", &card::list(m));
+        let list = card::list(m);
+        let plain = card::WITHOUT_FOURS.iter().filter(|(has, _)| list.contains(has));
+        let plain: Vec<String> = plain.map(|(has, plain)| format!("[\"{has}\", \"{plain}\"]")).collect();
+        o = o.replace("PLAIN", &format!("[{}]", plain.join(", ")));
+        o = o.replace("LOOPS", &list);
     }
     o = o
         .replace("PROGRAM", src.route(0, 0).trim_start_matches("./"))

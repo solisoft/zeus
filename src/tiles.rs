@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::ast::BinOp;
 use crate::ir::*;
+use crate::sums;
 
 pub struct Tiles<'a> {
     /// What comes before the loop inside: it only names values.
@@ -44,7 +45,13 @@ pub struct Shared<'a> {
 /// What a value depends on: the row, the column.
 pub type On = (bool, bool);
 
-pub fn find<'a>(turn: usize, own: &std::ops::Range<usize>, lines: &'a [TStmt]) -> Option<Tiles<'a>> {
+/// `wide` when the turns are those of `0...wide`.
+pub fn find<'a>(
+    turn: usize,
+    own: &std::ops::Range<usize>,
+    wide: Option<&TExpr>,
+    lines: &'a [TStmt],
+) -> Option<Tiles<'a>> {
     let (last, before) = lines.split_last()?;
     let TStmt::ForRange { var, from, to, inclusive, body } = last else { return None };
     // The bounds are the same for all the rows, and the program knows them
@@ -100,7 +107,8 @@ pub fn find<'a>(turn: usize, own: &std::ops::Range<usize>, lines: &'a [TStmt]) -
             _ => {}
         }
     });
-    good &= !spots.is_empty() && spots.values().all(|all| values.apart(*var, all));
+    good &=
+        !spots.is_empty() && spots.values().all(|all| values.apart(*var, all) || values.column(turn, *var, wide, all));
     if !good {
         return None;
     }
@@ -213,6 +221,19 @@ impl<'a> Values<'a> {
         common.is_some_and(|(_, step)| size.is_some_and(|size| size < step.saturating_abs()))
     }
 
+    /// Is it `ys[j * wide + i]`, where the loop on `i` is on `0...wide`? The one on
+    /// `j` then goes from one row to the next.
+    fn column(&self, turn: usize, var: usize, wide: Option<&TExpr>, places: &[&TExpr]) -> bool {
+        let Some(wide) = wide.and_then(|e| self.sum(e)) else { return false };
+        let mut place = Sum::from([(vec![Atom::Var(turn)], 1)]);
+        for (by, n) in &wide {
+            let mut by = [&by[..], &[Atom::Var(var)]].concat();
+            by.sort();
+            place.insert(by, *n);
+        }
+        places.iter().all(|e| self.sum(e).as_ref() == Some(&place))
+    }
+
     /// A place as what does not change, a step, and the smallest and the largest
     /// number to add.
     fn window(&self, var: usize, e: &TExpr) -> Option<(Sum, i64, i64, i64)> {
@@ -303,6 +324,9 @@ const MOST: usize = 16;
 /// Its own bounds have to be the same for all of them.
 fn shares(lines: &[TStmt], on: &HashMap<usize, On>) -> bool {
     let (mut shares, mut good, mut parts) = (false, true, 0);
+    // The totals of small numbers are checked once for many turns.
+    let mut small: HashSet<*const TExpr> = HashSet::new();
+    totals(lines, &mut small);
     let mut look = |s: &TStmt| {
         walk(std::slice::from_ref(s), &mut |n| {
             let Node::Expr(e) = n else { return };
@@ -312,13 +336,43 @@ fn shares(lines: &[TStmt], on: &HashMap<usize, On>) -> bool {
                 TKind::Index(_, idx) => shares |= depends(idx, on) != (true, true),
                 TKind::Call(..) => good = false,
                 // Whole numbers have to be checked, one by one.
-                TKind::Bin(..) | TKind::Neg(_) => good &= !(both && e.ty.is_whole()),
+                TKind::Bin(..) | TKind::Neg(_) => {
+                    let fits = small.contains(&(e as *const TExpr))
+                        || sums::most(e).is_some_and(|most| most <= i32::MAX as u64);
+                    good &= !(both && e.ty.is_whole()) || fits;
+                }
                 _ => {}
             }
         });
     };
     let even = loops(lines, on, false, &mut look);
     shares && good && even && parts <= MOST
+}
+
+/// The additions to the totals of small numbers, if their indexes are good ones.
+fn totals(lines: &[TStmt], out: &mut HashSet<*const TExpr>) {
+    for s in lines {
+        let TStmt::ForRange { body, .. } = s else { continue };
+        totals(body, out);
+        let mut sure = HashSet::new();
+        walk(body, &mut |n| {
+            if let Node::Expr(TExpr { kind: TKind::Index(_, idx), .. }) = n {
+                walk_expr(idx, &mut |n| {
+                    if let Node::Expr(e) = n {
+                        sure.insert(e as *const TExpr);
+                    }
+                });
+            }
+        });
+        let found = sums::find(body, &sure);
+        for s in body {
+            if let TStmt::Set { var, value, .. } = s
+                && found.iter().any(|t| t.var == *var && t.most <= sums::SMALL)
+            {
+                out.insert(value);
+            }
+        }
+    }
 }
 
 /// Shows the lines that are in loops. Are the bounds the same for all the pairs?

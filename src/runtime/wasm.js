@@ -237,7 +237,9 @@ async function open({ memory, asked, loops }) {
   const card = await adapter.requestDevice({ requiredLimits });
   const { MAP_READ, COPY_SRC, COPY_DST, UNIFORM, STORAGE } = GPUBufferUsage;
   const pipelines = [];
+  const fours = navigator.gpu.wgslLanguageFeatures?.has("packed_4x8_integer_dot_product");
   const ready = loops.map(async ({ code, writes }, i) => {
+    if (!fours) for (const [has, plain] of PLAIN) code = code.replace(has, plain);
     const kinds = ["uniform", "storage", ...writes.map((w) => (w ? "storage" : "read-only-storage"))];
     const entries = kinds.map((type, binding) => ({ binding, visibility: GPUShaderStage.COMPUTE, buffer: { type } }));
     const layout = card.createPipelineLayout({ bindGroupLayouts: [card.createBindGroupLayout({ entries })] });

@@ -110,6 +110,9 @@ mod op {
     pub const MEMBER_DECORATE: u32 = 72;
     pub const COMPOSITE_CONSTRUCT: u32 = 80;
     pub const COMPOSITE_EXTRACT: u32 = 81;
+    pub const EXTENSION: u32 = 10;
+    pub const S_DOT: u32 = 4450;
+    pub const U_DOT: u32 = 4451;
     pub const CONVERT_F_TO_S: u32 = 110;
     pub const CONVERT_S_TO_F: u32 = 111;
     pub const CONVERT_U_TO_F: u32 = 112;
@@ -236,6 +239,8 @@ struct Writer<'a> {
     /// Where `break` and `continue` go.
     loops: Vec<(u32, u32)>,
     maths: u32,
+    /// It multiplies four numbers of 8 bits at a time.
+    fours: bool,
 }
 
 /// The binary of a kernel that `card.rs` wrote.
@@ -259,6 +264,7 @@ pub fn words(code: &str) -> Done<Vec<u32>> {
         acts: 0,
         loops: Vec::new(),
         maths: 0,
+        fours: false,
     };
     w.maths = w.fresh();
     let size = w.module()?;
@@ -273,6 +279,11 @@ pub fn words(code: &str) -> Done<Vec<u32>> {
     // The version 1.3, that Vulkan 1.1 takes.
     let mut all = vec![0x0723_0203, 0x0001_0300, 0, w.next, 0];
     write(&mut all, op::CAPABILITY, &[1]); // Shader
+    if w.fours {
+        write(&mut all, op::CAPABILITY, &[6019]); // DotProduct
+        write(&mut all, op::CAPABILITY, &[6018]); // DotProductInput4x8BitPacked
+        write(&mut all, op::EXTENSION, &letters("SPV_KHR_integer_dot_product"));
+    }
     let mut maths = vec![w.maths];
     maths.extend(letters("GLSL.std.450"));
     write(&mut all, op::EXT_INST_IMPORT, &maths);
@@ -1163,6 +1174,12 @@ impl<'a> Writer<'a> {
             ("extractBits", [x, U32, U32]) => {
                 let code = if **x == I32 { op::BITS_SIGNED } else { op::BITS_UNSIGNED };
                 return Ok(self.value(code, (*x).clone(), &ids));
+            }
+            ("dot4I8Packed" | "dot4U8Packed", [U32, U32]) => {
+                self.fours = true;
+                let (code, back) = if name == "dot4I8Packed" { (op::S_DOT, I32) } else { (op::U_DOT, U32) };
+                // The last one says that a word has four numbers of 8 bits.
+                return Ok(self.value(code, back, &[ids[0], ids[1], 0]));
             }
             ("quantizeToF16", [F32]) => return Ok(self.value(op::QUANTIZE_TO_F16, F32, &ids)),
             ("abs", [F32]) => (F_ABS, F32),
