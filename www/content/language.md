@@ -1268,7 +1268,7 @@ It does the same for three loops, one in the other, when each turn of the first 
 
 To start a loop there and wait for it takes about 0.05 ms in a program and 0.2 in a browser, and the first trip of an array more. A loop that the cores do in less stays faster with `parallel for`.
 
-A program with many loops in a row does not wait for each one. When nothing in a loop can fail but an index at one of its ends, the cores look at these ends first, then the program sends the loop to the card and goes on. The next one takes about 0.01 ms to leave. The program waits when it reads an array that a loop has written. For this, keep to `Float32` numbers, to indexes that are sums and products of the counters, and to inner loops whose ends are not in an array.
+A program with many loops in a row does not wait for each one. When nothing in a loop can fail but an index at one of its ends, the cores look at these ends first, then the program sends the loop to the card and goes on. The next one takes about 0.01 ms to leave. The program waits when it reads an array that a loop has written. For this, keep to `Float32` numbers, to indexes that are sums and products of the counters, and to inner loops whose ends are not in an array. Read the arrays in the loop itself, and not in a function that it calls.
 
 A program opens the card while it starts, which takes about 15 ms here. Its first loop waits for that, one second at most. After it, the cores do the loops until the card is ready. The variable `ZEUS_CARD` of the environment changes this, with one or several of these words:
 

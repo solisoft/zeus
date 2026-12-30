@@ -5,6 +5,8 @@
 // compiler says when the cores are about to touch one (`zs_card_touch`), and
 // only then does it come back.
 enum { PLACES = 1024, USES = 64, KERNELS = 256 };
+// The side of a tile, and with how many of them a loop does as well without.
+enum { TILE = 4, FEW = 1024 };
 enum { SEND = 1, WRITE = 2, SAVE = 4, BRING = 8, BLANK = 16 }; // what to do with an array
 
 // An array on the card.
@@ -138,11 +140,26 @@ static ZThere *place_for(uintptr_t at, uintptr_t size) {
 
 _Bool zs_card_ready(void) { return !z_inside && has_card(); }
 
+// Another loop does the same as this one without tiles, for when there are few.
+static int32_t which(int32_t kernel, uint32_t *u) {
+  int32_t small = kernel >> 16;
+  uint64_t down = ((uint64_t)u[1] + TILE - 1) / TILE, across = ((uint64_t)u[4] + TILE - 1) / TILE;
+  kernel &= 0xffff;
+  if (!small || small >= KERNELS || down * across >= FEW) return kernel;
+  if (u[2]) {
+    // Tables: it has a turn for each of their rows, which should not be long.
+    if (down * across * u[2] >= FEW || u[4] > 2 * TILE) return kernel;
+    u[3] = u[0], u[4] = u[1], u[0] = 0, u[1] = u[2], u[2] = 0;
+  }
+  return small;
+}
+
 // Did the card run the loop? If not, nothing has changed, and the cores do it.
 // Each array has its address, its size in bytes, and 1 if the loop writes it, or
 // 3 if it writes all of it and does not read it. When it is `sure`, the loop
 // cannot fail: the next one can go before this one has ended.
 int32_t zs_card(int32_t kernel, uint32_t *numbers, int64_t (*arrays)[3], int32_t count, int32_t sure) {
+  kernel = which(kernel, numbers);
   if (z_inside || count > USES / 2 || kernel >= KERNELS || !take_card(kernel)) return 0;
   if (z_tries[kernel].waits) return z_tries[kernel].waits--, 0;
   // Two names for the same numbers would be two copies there.

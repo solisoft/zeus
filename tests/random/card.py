@@ -229,6 +229,28 @@ def look_all(t: Holder) -> Int
   out
 end
 
+def made(a: Int[], n: Int) -> Int[]
+  let out: Int[] = Array.new(n, 0)
+  gpu for i in 0...n
+    out[i] = a[i] % 1000 + i % 3
+    a[i] = a[i] - 1
+  end
+  out
+end
+
+def total(xs: Int[]) -> Int
+  xs.reduce(fn(sum, v) (sum + v) % 100_000, 0)
+end
+
+def spoil_all(xs: Int[]) -> Int
+  xs[0] = 7
+  xs[xs.length - 1]
+end
+
+def same(xs: Int[]) -> Int[]
+  xs
+end
+
 def spoil(h: Held, v: Int)
   h.a[0] = v
   h.x[0] = 2
@@ -319,6 +341,42 @@ def blocks(r):
     last = r.choice(["turn", "a[0]", "b[n - 1]", "work(a, b, x, n, p)"])
     lines = [f"{before}{what} do |turn|", *["  " + l for l in lines], f"  {last}", f"end{after}"]
     return lines + (["print(got)"] if before.startswith("got") else [])
+
+
+def mixed(r, n):
+    """A line where the card and the cores work on the same arrays."""
+
+    def part(depth=0):
+        xs = r.choice(["a", "b", "pair.a"] + ["made(a, n)", "made(b, n)", "same(made(a, n))", "same(b)"] * 2)
+        one = r.choice([
+            f"total({xs})",
+            f"spoil_all({xs})",
+            f"{xs}[{r.choice(['0', 'n - 1'])}]",
+            "work(a, b, x, n, p)",
+            "work(b, a, y, n, 2)",
+            f"{xs}.map {{ |v| v % 10 + a[0] % 10 }}[0]",
+            "run_in(pair, n, p)",
+            "look(pair)",
+        ])  # fmt: skip
+        if depth < 2 and r.random() < 0.25:
+            lines = r.choice(["work(a, b, x, n, turn)", "b[0] += turn; made(b, n)[0]", "total(made(b, n)) ^ b[0]"])
+            return f"again({r.randint(1, 3)}) {{ |turn| {lines.split('; ')[-1]} }}"
+        return one
+
+    parts = " ^ ".join(part() for _ in range(r.randint(2, 4)))
+    lines = [f"pair{n} = Held.new(a: b, b: a, x: x)"]
+    lines += r.choice([
+        [f"print({parts})"],
+        [f"got{n} = {parts}", f"print(got{n}, a[0], b[n - 1])"],
+        [f"a[0] = {parts}"],
+        [f"print(a[0]) if {parts} > 5"],
+        [f"print({part()}, {part()}, {part()})"],
+        [f"for q in 0...3", f"  b[n - 1] = {parts}", "end"],
+        ["a = same(made(b, n))", f"print({parts})"],
+        [f"b = made(a, n) if {parts} > 50", "print(b[0])"],
+        [f"k{n} = 0", f"while {part()} % 7 > 2 and k{n} < 4", f"  k{n} += 1", "end"],
+    ])  # fmt: skip
+    return [l.replace("pair", f"pair{n}") if not l.startswith("pair") else l for l in lines]
 
 
 def cores(r, names):
@@ -585,6 +643,101 @@ def fours(r, n):
     ]
 
 
+def pieces(r, n):
+    """Numbers of 16 bits that a card reads by two, from an even place or not, and
+    numbers of 8 bits that it writes by four, with sizes that change."""
+    kind = r.choice(["Float16", "Float16", "Int16"])
+    f = kind == "Float16"
+    wide, h = r.choice([1, 2, 3, 5, 8, 18, 33]), r.choice([1, 2, 7, 65])
+    one, two, near, out = (f"{name}{n}" for name in ("one", "two", "near", "out"))
+    small = r.choice(["Int8", "Byte"])
+    block = r.choice([4, 8, 16, 32, 32, 6])
+    size = (h + 2) * (wide + block) * 2 + 80
+    room = (h + 1) * block + 4
+    to = "to_i8" if small == "Int8" else "to_byte"
+    number = lambda e: f"({e}).to_f32" if f else f"({e})"
+    lines = [
+        *[f"let {xs}: {kind}[] = Array.new({size}, {'0.to_f32.to_f16' if f else '0'})" for xs in (one, two)],
+        f"let {near}: {small}[] = Array.new({room}, 7{'.to_byte' if small == 'Byte' else ''})",
+        f"let {out}: {'Float32' if f else 'Int'}[] = Array.new({max(h * 2, 8)}, 0)",
+        f"for q in 0...{size}",
+        *[
+            f"  {xs}[q] = " + (f"((q * {m} % 61 - 30).to_f32 / 4).to_f16" if f else f"(q * {m} % 601 - 300).to_i16")
+            for xs, m in ((one, r.randint(3, 50)), (two, r.randint(3, 50)))
+        ],
+        "end",
+        f"h = {h}",
+        f"wide = {wide}",
+        f"more = {r.choice([0, 0, 1, 2, 3])}",
+    ]
+    places = ["i * wide + kk", "kk + i", "i * 2 + kk", "kk + more", "i * wide * 2 + kk", "at + kk", "from + kk", "kk"]
+    a, b = f"{one}[{r.choice(places)}]", f"{two}[{r.choice(places)}]"
+    add = r.choice([
+        [f"sum += {a} * {b}"],
+        [f"sum += {a} * {a}"],
+        [f"sum += {a} * {b}", f"rest = [rest, {b}].max"],
+        [f"sum += {a} if kk != 2", f"rest -= {b}"],
+        [f"part = {a}", f"sum += part * {b}"],
+    ])  # fmt: skip
+    first = r.choice(["0", "0", "0", "1", "more"])
+    sums = [
+        "gpu for i in 0...h",
+        "  at = i * more",
+        f"  let sum: {'Float32' if f else 'Int'} = 0",
+        f"  let rest: {'Float32' if f else 'Int'} = 0",
+        f"  for kk in {first}...wide",
+        "    from = i + more * 2" if any("from" in l for l in add) else "    from = 0",
+        *["    " + l for l in add],
+        "  end",
+        f"  {out}[i] = {'((sum + rest) * 16).round.to_f32' if f else 'sum + rest'}",
+        "end",
+    ]
+    # One that also reads what it writes has to go one by one.
+    x = f"{one}[i * {block} + kk]"
+    x = f"({x} * 2).round" if f else x
+    value = r.choice([f"{x} % 100", f"({x} + kk) % 100", f"{near}[i * {block} + kk] % 50 + {x} % 50", f"i + kk"])
+    if small == "Byte":
+        value = f"({value}).abs"
+    target = r.choice([f"i * {block} + kk", f"i * {block} + kk", f"kk + i * {block}", f"i * {block} + kk + 1", f"at + kk"])
+    middle = r.choice([[], [f"part = {value}"], [f"part = {value}", f"part = part % 40"]])
+    fill = [
+        "gpu for i in 0...h",
+        f"  at = i * {block}",
+        f"  for kk in {r.choice(['0', '0', '0', '1'])}...{block}",
+        *["    " + l for l in middle],
+        f"    {near}[{target}] = ({'part' if middle else value}).{to}",
+        "  end",
+        "end",
+    ]
+    both = r.choice([sums + fill, fill + sums, fill, sums])
+    # The same loops with other sizes, and one that needs nothing of the others.
+    turns = [
+        f"for round in 0...{r.randint(1, 6)}",
+        *["  " + l for l in both],
+        *r.choice([[], [f"  wide = [wide - 1, 1].max"], [f"  h = h / 2 + 1"], [f"  more = 1 - more % 2"]]),
+        *r.choice([[], ["  gpu for i in 0...n", "    x[i] = x[i] + round", "  end"]]),
+        *r.choice([[], [f"  print({near}[0], {out}[0])"]]),
+        "end",
+    ]
+    return [*lines, *turns, f"print({near}, {out})"]
+
+
+def branches(r, n):
+    """A loop in one branch and the cores in the other: each has its own arrays."""
+    way = r.choice(["p > 5", "n > 17", "a[0] % 2 == 0", "round % 2 == 0"])
+    one = r.choice([["work(a, b, x, n, p)"], ["gpu for i in 0...n", "  a[i] = i * p", "end"], ["b[0] += 1"]])
+    two = r.choice([["work(b, a, y, n, p)"], ["gpu for i in 0...n", "  y[i] = x[i] + 1", "end"], ["print(a[0])"], []])
+    return [
+        f"for round in 0...{r.randint(1, 4)}",
+        f"  if {way}",
+        *["    " + l for l in one],
+        *(["  else", *["    " + l for l in two]] if two else []),
+        "  end",
+        "  p += 1",
+        "end",
+    ]
+
+
 def program(r):
     n = r.choice([1, 2, 5, 17, 64, 65, 200])
     some = {"a", "b", "x", "y"} | set(r.sample(sorted(KINDS), 4))
@@ -632,8 +785,10 @@ def program(r):
     lines += loop(r, some, ["p", "k", "m"], False)[0]
     for _ in range(r.randint(3, 9)):
         way = r.random()
-        if way < 0.25:
+        if way < 0.19:
             lines += cores(r, some)
+        elif way < 0.25:
+            lines += mixed(r, len(lines))
         elif way < 0.31:
             lines += held(r)
         elif way < 0.36:
@@ -644,9 +799,13 @@ def program(r):
             lines += (rows if r.random() < 0.6 else tables)(r, len(lines))
         elif way < 0.62:
             lines += fours(r, len(lines))
-        elif way < 0.67:
+        elif way < 0.65:
             lines += total(r, some)
-        elif way < 0.8:
+        elif way < 0.73:
+            lines += pieces(r, len(lines))
+        elif way < 0.76:
+            lines += branches(r, len(lines))
+        elif way < 0.86:
             body, writes = loop(r, some, ["p", "k", "m"], True)
             lines += ["try", *["  " + l for l in body], "catch wrong", "  print(wrong)"]
             # Which turns ran before the error is not always the same.

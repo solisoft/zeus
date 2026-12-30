@@ -315,11 +315,14 @@ enum Asks {
     No,
     /// Each line asks for what it touches.
     Each,
-    /// They touch arrays all along: each loop gives back everything at its end.
-    Always,
+    /// They touch arrays all along: they ask again after each loop. `after` has
+    /// what they touch.
+    Again,
     /// The loops are in blocks that this line gives, whose lines ask for
     /// themselves.
     InBlocks,
+    /// The same in a line that touches arrays after such a block.
+    AfterBlocks,
 }
 
 /// How the code says a place: see `ZAt` in the runtime.
@@ -460,10 +463,13 @@ struct Gen<'a> {
     here: Option<usize>,
     /// The loops for the graphics card: the function and the variable of each.
     cards: Vec<(usize, usize)>,
+    /// For each of them, the number of another one for few turns, or 0.
+    small: Vec<usize>,
     /// Where the cores need what is there, and whether the lines being written
     /// have to ask for it.
     held: Option<Held<'a>>,
     asks: Asks,
+    after: Touch,
     // The function being written.
     id: usize,
     /// The file it is in, and its first line in it.
@@ -503,8 +509,10 @@ impl<'a> Gen<'a> {
             src,
             opts,
             held: (!cards.is_empty()).then(|| Held::new(m)),
+            small: if cards.is_empty() { Vec::new() } else { card::small(m) },
             cards,
             asks: Asks::No,
+            after: Touch::Any,
             debug: opts.debug.then(|| Debug::new(src)),
             here: None,
             id: 0,
@@ -684,7 +692,7 @@ impl<'a> Gen<'a> {
     /// What starts the card, in a function that is called from outside.
     fn card_start(&self) -> String {
         let comes = self.held.as_ref().is_some_and(|h| h.comes[self.id]) && !self.opts.wasm;
-        let count = self.cards.len();
+        let count = self.cards.len() + self.small.iter().filter(|n| **n > 0).count();
         if comes { format!("  call void @zs_card_start(ptr @zs_cards, i32 {count})\n") } else { String::new() }
     }
 
@@ -1016,13 +1024,15 @@ impl<'a> Gen<'a> {
         };
         let (numbers, arrays) = (list(self, "i32", &numbers), list(self, "i64", &arrays));
         let count = k.given().count();
-        let ran =
-            self.tmp(&format!("call i32 @zs_card(i32 {kernel}, ptr {numbers}, ptr {arrays}, i32 {count}, i32 {sure})"));
+        let ran = self.tmp(&format!(
+            "call i32 @zs_card(i32 {}, ptr {numbers}, ptr {arrays}, i32 {count}, i32 {sure})",
+            kernel | (self.small[kernel as usize] as i32) << 16
+        ));
         let ran = self.tmp(&format!("icmp ne i32 {ran}, 0"));
         self.branch(&ran, after, &cores);
         self.open(&cores);
         let vars = k.given().map(|a| (a.var, a.writes)).collect();
-        self.touch(&Touch::These(These { vars, fields: Vec::new() }));
+        self.touch(&Touch::These(These { vars, ..These::default() }));
     }
 
     fn all(&mut self, these: Vec<String>) -> String {
@@ -1119,27 +1129,28 @@ impl<'a> Gen<'a> {
         let before = self.asks;
         let (Asks::Each, Some(held)) = (before, &self.held) else { return before };
         let inside = held.inside(lines);
-        if inside && split {
+        // The lines of an `if` may not run: each one asks for itself then.
+        if split && (inside || matches!(lines, [TStmt::If { .. }])) {
             return before;
         }
         if inside && held.in_blocks(lines) {
             // The one that runs the block asks after it, if it touches arrays.
-            let what = held.blind_call(lines).map_or(Touch::Any, |others| held.touched(self.id, &others));
+            let (what, asks) = match held.only_call(lines) {
+                Some((g, others)) if held.is_blind(g) => (held.touched(self.id, &others), Asks::InBlocks),
+                Some(_) => (Touch::Any, Asks::InBlocks),
+                None => (Touch::Any, Asks::AfterBlocks),
+            };
             self.touch(&what);
-            self.asks = Asks::InBlocks;
+            self.asks = asks;
             return before;
         }
         let what = held.touched(self.id, lines);
         if inside && what.nothing() {
             return before;
         }
-        if inside {
-            self.touch(&Touch::Any);
-            self.asks = Asks::Always;
-        } else {
-            self.touch(&what);
-            self.asks = Asks::No;
-        }
+        self.touch(&what);
+        self.asks = if inside { Asks::Again } else { Asks::No };
+        self.after = what;
         before
     }
     fn asked(&mut self, e: &TExpr) -> String {
@@ -1169,7 +1180,25 @@ impl<'a> Gen<'a> {
 
     /// After a loop for the graphics card, or a call that may run one.
     fn settle(&mut self) {
-        if self.asks == Asks::Always {
+        if self.asks == Asks::Again {
+            let what = std::mem::replace(&mut self.after, Touch::Any);
+            self.touch(&what);
+            self.after = what;
+        }
+    }
+
+    /// What such a call gives comes back too, when the line touches it.
+    fn settle_value(&mut self, value: &str, t: &Ty) {
+        let given = match &self.after {
+            Touch::These(all) | Touch::Reads(all) if self.asks == Asks::Again => all.given,
+            _ => return,
+        };
+        let Some(held) = &self.held else { return };
+        if held.has(t) {
+            let (Some(writes), Ty::Array(item)) = (given, t) else { return };
+            let size = self.size(item);
+            self.line(&format!("call void @zs_card_touch(ptr {value}, i64 {size}, i32 {})", writes as i32));
+        } else if held.deep(t) {
             self.touch(&Touch::Any);
         }
     }
@@ -1293,7 +1322,7 @@ impl<'a> Gen<'a> {
     /// the variables it uses.
     fn block_value(&mut self, b: &Block, span: Span) -> String {
         let asks = self.asks;
-        if asks == Asks::InBlocks {
+        if matches!(asks, Asks::InBlocks | Asks::AfterBlocks) {
             self.asks = Asks::Each;
         }
         let Inside { name, env, .. } =
@@ -1364,6 +1393,8 @@ impl<'a> Gen<'a> {
         let (body, slots) = (std::mem::take(&mut self.body), std::mem::take(&mut self.slots));
         let (arenas, loops) = (std::mem::take(&mut self.arenas), std::mem::take(&mut self.loops));
         let (vars, outer_ret, exit) = (self.vars.clone(), self.ret.clone(), self.exit.take());
+        // It does not have all the variables of the line around it.
+        let after = std::mem::replace(&mut self.after, Touch::Any);
         if what != Inner::Try {
             self.ret = ret.clone();
         }
@@ -1439,7 +1470,7 @@ impl<'a> Gen<'a> {
         );
         self.blocks.push_str(&code);
         (self.body, self.slots, self.arenas, self.loops) = (body, slots, arenas, loops);
-        (self.vars, self.ret, self.here, self.done) = (vars, outer_ret, here, false);
+        (self.vars, self.ret, self.here, self.done, self.after) = (vars, outer_ret, here, false, after);
         let used = std::mem::replace(&mut self.exit, exit).map_or([false; 4], |e| e.used);
         if let (Some(d), Some((_, outer))) = (&mut self.debug, outer) {
             d.back(outer);
@@ -2407,9 +2438,13 @@ impl<'a> Gen<'a> {
                 };
                 if comes {
                     self.settle();
+                    self.settle_value(&value, &f.ret);
                 }
                 if args.iter().any(|a| matches!(a.ty, Ty::Fn(..)) && !matches!(a.kind, TKind::Block(_))) {
                     self.after_block();
+                }
+                if self.asks == Asks::AfterBlocks && args.iter().any(|a| matches!(a.kind, TKind::Block(_))) {
+                    self.touch(&Touch::Any);
                 }
                 value
             }

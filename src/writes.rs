@@ -35,6 +35,19 @@ pub fn known(m: &Module) -> Known {
     Known(uses(m))
 }
 
+impl Known {
+    /// These functions say themselves what they write.
+    pub fn forget(&mut self, those: &[bool]) {
+        for (f, _) in self.0.iter_mut().zip(those).filter(|(_, yes)| **yes) {
+            f.iter_mut().for_each(|u| u.writes = false);
+        }
+    }
+    /// Does the function `id` only read the array it gets there, and forget it?
+    pub fn only_reads(&self, id: usize, param: usize) -> bool {
+        self.0[id].get(param).is_some_and(|u| !u.writes && !u.gives)
+    }
+}
+
 /// The variables of a function whose arrays these lines may write.
 pub fn changed(m: &Module, known: &Known, f: &Func, lines: &[TStmt]) -> BTreeSet<usize> {
     let alias = (0..f.vars.len()).map(|v| [v].into()).collect();

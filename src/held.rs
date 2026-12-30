@@ -83,11 +83,14 @@ pub enum Touch {
 pub struct These {
     pub vars: BTreeMap<usize, bool>,
     pub fields: Vec<TExpr>,
+    /// The arrays that functions with a loop for the card give, and whether it
+    /// writes them. The code asks for each when it is there.
+    pub given: Option<bool>,
 }
 
 impl Touch {
     pub fn nothing(&self) -> bool {
-        matches!(self, Touch::These(all) if all.vars.is_empty() && all.fields.is_empty())
+        matches!(self, Touch::These(all) if all.vars.is_empty() && all.fields.is_empty() && all.given.is_none())
     }
 }
 
@@ -122,6 +125,7 @@ impl<'a> Held<'a> {
             }
             h.comes = now;
         }
+        h.known.forget(&h.comes);
         let one = |(f, comes): (&Func, &bool)| {
             let mut all = if *comes { sets(&f.body) } else { BTreeMap::new() };
             // Who calls sets the parameters.
@@ -165,13 +169,18 @@ impl<'a> Held<'a> {
         loops(lines) == inside
     }
 
-    /// The other arguments of a line that only calls a function with blocks, when
-    /// this function touches no array of the card: they can stay there.
-    pub fn blind_call(&self, lines: &[TStmt]) -> Option<Vec<TStmt>> {
+    /// The function that these lines call with their blocks, and its other
+    /// arguments, when nothing else can touch an array after a block has run.
+    pub fn only_call(&self, lines: &[TStmt]) -> Option<(usize, Vec<TStmt>)> {
         let [TStmt::Expr(e) | TStmt::Set { value: e, .. } | TStmt::Return(Some(e))] = lines else { return None };
         let TKind::Call(g, args) = &e.kind else { return None };
         let others = args.iter().filter(|a| !matches!(a.kind, TKind::Block(_)));
-        self.blind(*g, &mut BTreeSet::new()).then(|| others.map(|a| TStmt::Expr(a.clone())).collect())
+        let others: Vec<TStmt> = others.map(|a| TStmt::Expr(a.clone())).collect();
+        (!self.inside(&others)).then_some((*g, others))
+    }
+    /// Does this function touch no array of the card? They can stay there.
+    pub fn is_blind(&self, id: usize) -> bool {
+        self.blind(id, &mut BTreeSet::new())
     }
     fn blind(&self, id: usize, seen: &mut BTreeSet<usize>) -> bool {
         let mut blind = !self.comes[id];
@@ -194,7 +203,7 @@ impl<'a> Held<'a> {
     /// Does the function `id` have to ask for its arrays after it has run a block
     /// of its caller?
     pub fn asks_after(&self, id: usize) -> bool {
-        self.lent && !self.blind(id, &mut BTreeSet::new())
+        self.lent && !self.is_blind(id)
     }
 
     /// Is there a loop for the card in these lines, or in what they call?
@@ -221,6 +230,10 @@ impl<'a> Held<'a> {
         let (mut used, mut given): (Vec<&TExpr>, Vec<&TExpr>) = (Vec::new(), Vec::new());
         // A block that this is given can do anything.
         let mut writes = false;
+        // The arrays that come from a loop for the card, and those of them that
+        // are only read.
+        let (mut come, mut quiet) = (0, 0);
+        let comes = |e: &TExpr| matches!(e.kind, TKind::Call(g, _) if self.comes[g]);
         walk(lines, &mut |n| match n {
             Node::Value(v, e) => values.entry(v).or_default().push(e),
             Node::Store(arr, _) => used.push(arr),
@@ -229,12 +242,19 @@ impl<'a> Held<'a> {
                 used.push(arr);
             }
             Node::Expr(e) => match &e.kind {
-                TKind::Index(arr, _) => used.push(arr),
+                TKind::Index(arr, _) => {
+                    quiet += comes(arr) as usize;
+                    used.push(arr);
+                }
                 TKind::Block(b) => taken.extend(&b.params),
                 TKind::CallBlock(..) => writes = true,
                 TKind::Builtin(Builtin::ArrayLen | Builtin::SameArray, _) => {}
                 TKind::Call(g, _) if self.comes[*g] => {}
                 TKind::Builtin(_, args) | TKind::Call(_, args) => {
+                    if let TKind::Call(g, _) = e.kind {
+                        let reads = |(i, a): &(usize, &TExpr)| comes(a) && self.known.only_reads(g, *i);
+                        quiet += args.iter().enumerate().filter(reads).count();
+                    }
                     // A function can look in the arrays that are in what it gets.
                     used.extend(args);
                     given.extend(args);
@@ -267,11 +287,13 @@ impl<'a> Held<'a> {
                 TKind::Array(_) | TKind::ArrayFill(..) | TKind::ArrayRoom(_) => {}
                 // It is new, or one of those that they are given.
                 TKind::Call(g, _) if !self.comes[*g] => {}
+                TKind::Call(..) => come += 1,
                 TKind::Builtin(..) => {}
                 TKind::Do(_, value) => used.push(value),
                 _ => any = true,
             }
         }
+        let given = (come > 0).then_some(come > quiet);
         let written = match all.is_empty() && fields.is_empty() && !any {
             true => BTreeSet::new(),
             false => writes::changed(self.m, &self.known, f, lines),
@@ -280,15 +302,25 @@ impl<'a> Held<'a> {
         if written.iter().any(|v| taken.contains(v) || self.deep(&f.vars[*v].ty)) {
             return Touch::Any;
         }
+        // What a variable had when a loop ran may not be what it has after it.
+        if self.inside(lines) {
+            let within = match lines {
+                [TStmt::Set { value, .. }] => sets(&[TStmt::Expr(value.clone())]),
+                _ => here.clone(),
+            };
+            if all.iter().any(|v| within.contains_key(v)) {
+                return Touch::Any;
+            }
+        }
         // One that only these lines set has no array yet, or one that is gone.
         all.retain(|v| here.get(v).is_none_or(|n| *n < self.sets[id].get(v).copied().unwrap_or(0)));
         let vars = all.into_iter().map(|v| (v, written.contains(&v))).collect();
         let mut seen = BTreeSet::new();
         fields.retain(|e| seen.insert(path(e)));
         if any || fields.len() > 16 {
-            return Touch::Reads(These { vars, fields: Vec::new() });
+            return Touch::Reads(These { vars, fields: Vec::new(), given });
         }
-        Touch::These(These { vars, fields })
+        Touch::These(These { vars, fields, given })
     }
 
     /// Finds the arrays that are in the fields of a value, when it is `known`: a
@@ -310,8 +342,13 @@ impl<'a> Held<'a> {
         }
     }
 
+    /// Can the card have this array?
+    pub fn has(&self, t: &Ty) -> bool {
+        matches!(t, Ty::Array(t) if self.kinds.contains(t))
+    }
+
     /// Can the card have an array that is inside a value of this type?
-    fn deep(&self, t: &Ty) -> bool {
+    pub fn deep(&self, t: &Ty) -> bool {
         match t {
             Ty::Array(t) => self.holds(t, &mut Vec::new()),
             _ => self.holds(t, &mut Vec::new()),

@@ -28,13 +28,29 @@ pub struct Shared {
     /// How many elements of its own each turn writes, whatever happens. When the
     /// turns have all of them, what was in there does not matter.
     pub whole: usize,
-    /// Its numbers of 8 bits are read by four.
+    /// Its numbers of 8 bits are read by four, those of 16 bits by two, and those
+    /// of 8 bits are written by four.
     fours: bool,
+    twos: bool,
+    words: bool,
 }
 
 impl Shared {
     pub fn used(&self) -> bool {
         self.reads || self.writes
+    }
+    /// The same array, before a loop does anything with it.
+    fn unused(&self) -> Shared {
+        Shared {
+            var: self.var,
+            item: self.item.clone(),
+            reads: false,
+            writes: false,
+            whole: 0,
+            fours: false,
+            twos: false,
+            words: false,
+        }
     }
 }
 
@@ -76,7 +92,7 @@ pub struct Within {
 }
 
 /// A number from outside: a variable, or a field of one.
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Scalar {
     pub var: usize,
     pub path: Vec<usize>,
@@ -164,27 +180,57 @@ pub struct Ready<T> {
     pub at: Span,
 }
 
-/// In the order of `all`.
+/// In the order of `all`, then those of `small`.
 fn ready<T>(m: &Module, code: impl Fn(&str) -> T) -> Vec<Ready<T>> {
+    let (mut out, mut small) = (Vec::new(), Vec::new());
+    for f in m.fns.iter().filter(|f| !f.generic) {
+        walk(&f.body, &mut |n| {
+            let Node::Parallel(p) = n else { return };
+            let Some(Ok(k)) = p.card.then(|| kernel(m, f, p)) else { return };
+            let one = |k: &Kernel| Ready {
+                code: code(&k.code),
+                words: 5 + k.scalars.len() + k.arrays.len(),
+                tile: k.across.as_ref().map_or(0, |a| a.size),
+                sure: k.check.is_some(),
+                writes: k.given().map(|a| a.writes).collect(),
+                at: p.span,
+            };
+            small.extend(without_tiles(m, f, p, &k).map(|k| one(&k)));
+            out.push(one(&k));
+        });
+    }
+    out.extend(small);
+    out
+}
+
+/// For each loop, the number of the one that does the same without tiles, or 0.
+pub fn small(m: &Module) -> Vec<usize> {
+    let all = all(m);
+    let mut next = all.len();
     let mut out = Vec::new();
     for f in m.fns.iter().filter(|f| !f.generic) {
         walk(&f.body, &mut |n| {
-            if let Node::Parallel(p) = n
-                && p.card
-                && let Ok(k) = kernel(m, f, p)
-            {
-                out.push(Ready {
-                    code: code(&k.code),
-                    words: 5 + k.scalars.len() + k.arrays.len(),
-                    tile: k.across.as_ref().map_or(0, |a| a.size),
-                    sure: k.check.is_some(),
-                    writes: k.given().map(|a| a.writes).collect(),
-                    at: p.span,
-                });
-            }
+            let Node::Parallel(p) = n else { return };
+            let Some(Ok(k)) = p.card.then(|| kernel(m, f, p)) else { return };
+            let other = without_tiles(m, f, p, &k).is_some();
+            out.push(if other { next } else { 0 });
+            next += other as usize;
         });
     }
     out
+}
+
+/// The same loop with a turn of the card for each of its own, or for each row of
+/// its tables. Few tiles would leave most of the card without work.
+fn without_tiles(m: &Module, f: &Func, p: &Parallel, k: &Kernel) -> Option<Kernel> {
+    let tiles = k.across.as_ref().is_some_and(|a| a.size > 1);
+    let other = tiles.then(|| write(m, f, p, k.check.is_some(), Some(k)))?.ok()?;
+    // It gets the same numbers and the same arrays.
+    let same = other.scalars == k.scalars
+        && other.check.is_some() == k.check.is_some()
+        && other.arrays.len() == k.arrays.len()
+        && other.arrays.iter().zip(&k.arrays).all(|(a, b)| (a.var, a.used(), a.writes) == (b.var, b.used(), b.writes));
+    same.then_some(other)
 }
 
 /// The loops for JavaScript.
@@ -217,19 +263,20 @@ pub struct Binary {
 }
 
 pub fn kernel(m: &Module, f: &Func, p: &Parallel) -> Result<Kernel, Vec<Diag>> {
-    match write(m, f, p, true) {
+    match write(m, f, p, true, None) {
         Ok(k) if k.check.is_some() => Ok(k),
-        _ => write(m, f, p, false),
+        _ => write(m, f, p, false, None),
     }
 }
 
 /// With `ahead`, what the turns have to check is for the cores, before the loop.
-fn write(m: &Module, f: &Func, p: &Parallel, ahead: bool) -> Result<Kernel, Vec<Diag>> {
+/// With `like`, it gets the same numbers and arrays as this one, and has no tiles.
+fn write(m: &Module, f: &Func, p: &Parallel, ahead: bool, like: Option<&Kernel>) -> Result<Kernel, Vec<Diag>> {
     let mut s = Shader {
         m,
         errors: Vec::new(),
-        scalars: Vec::new(),
-        arrays: Vec::new(),
+        scalars: like.map_or(Vec::new(), |k| k.scalars.clone()),
+        arrays: like.map_or(Vec::new(), |k| k.arrays.iter().map(Shared::unused).collect()),
         structs: Vec::new(),
         fns: Vec::new(),
         sure: HashSet::new(),
@@ -261,7 +308,13 @@ fn write(m: &Module, f: &Func, p: &Parallel, ahead: bool) -> Result<Kernel, Vec<
     // Three loops, when the last two are worth tiles: the card runs all the
     // tables of the first one together.
     let mut deep = None;
-    if matches!(p.from.kind, TKind::Int(0))
+    if like.is_some()
+        && let Some(t) = &mut tiles
+    {
+        t.shared = None;
+    }
+    if like.is_none()
+        && matches!(p.from.kind, TKind::Int(0))
         && let Some(t) = &tiles
         && let Some(inside) = t.inside(&p.turns.own, &some)
     {
@@ -521,6 +574,16 @@ fn access(i: usize, a: &Shared, binding: usize) -> String {
             let word = if shared { format!("atomicLoad(&{word})") } else { word };
             let _ = writeln!(out, "fn four{i}(i: i32) -> u32 {{ return {word}; }}");
         }
+        if a.twos {
+            // The element that comes `k` after an even one.
+            let word = format!("a{i}[u32(i) / 2u + k / 2u]");
+            let word = if shared { format!("atomicLoad(&{word})") } else { word };
+            let get = match a.item {
+                Ty::Float16 => format!("let w = unpack2x16float({word}); return select(w.x, w.y, k % 2u == 1u);"),
+                _ => format!("return extractBits(bitcast<i32>({word}), k % 2u * 16u, 16u);"),
+            };
+            let _ = writeln!(out, "fn two{i}(i: i32, k: u32) -> {value} {{ {get} }}");
+        }
         let _ = writeln!(out, "fn get{i}(i: i32) -> {value} {{ {} return at{i}(i); }}", past(zero));
     }
     if a.writes {
@@ -541,6 +604,14 @@ fn access(i: usize, a: &Shared, binding: usize) -> String {
         };
         let _ = writeln!(out, "fn put{i}(i: i32, x: {value}) {{ {set} }}");
         let _ = writeln!(out, "fn set{i}(i: i32, x: {value}) {{ {} put{i}(i, x); }}", past(""));
+        if a.words {
+            let part = |x: &str, at: u32| format!("(bitcast<u32>({x}) & 0xffu) << {at}u");
+            let all = [part("x", 0), part("y", 8), part("z", 16), part("w", 24)].map(|x| format!("({x})")).join(" | ");
+            let _ = writeln!(
+                out,
+                "fn word{i}(i: i32, x: i32, y: i32, z: i32, w: i32) {{ atomicStore(&a{i}[u32(i) / 4u], {all}); }}"
+            );
+        }
     }
     out
 }
@@ -592,6 +663,9 @@ struct Body<'a> {
     /// largest number.
     total: bool,
     firsts: Vec<usize>,
+    /// The turn that is being written among several at once, and the elements of 16
+    /// bits that all of them read from an even place on.
+    run: Option<(u32, HashSet<*const TExpr>)>,
     /// What stands for some variables, in the checks before a loop.
     once: HashMap<String, String>,
     /// These checks are being written.
@@ -606,6 +680,7 @@ struct Body<'a> {
 /// How a loop is written: its variable, what counts, the first number, the last
 /// one, and how the two are compared.
 struct Turns<'a, 'b> {
+    var: usize,
     v: &'b str,
     i: &'b str,
     first: &'b str,
@@ -683,6 +758,7 @@ impl<'a> Body<'a> {
             loops: 0,
             total: false,
             firsts: Vec::new(),
+            run: None,
             once: HashMap::new(),
             checks: false,
             around: Around::default(),
@@ -828,6 +904,8 @@ impl<'a> Shader<'a> {
                             writes: false,
                             whole: 0,
                             fours: false,
+                            twos: false,
+                            words: false,
                         });
                         self.arrays.len() - 1
                     }
@@ -949,6 +1027,19 @@ impl<'a> Shader<'a> {
         new
     }
 
+    /// What a turn computes once, for what comes before the first one.
+    fn stand_once(&mut self, b: &mut Body<'a>, once: &[(usize, &'a TExpr)]) {
+        for (v, value) in once {
+            for lane in b.lanes_of(*v) {
+                b.stand(lane);
+                let name = b.var(*v);
+                let x = self.expr(b, value);
+                let x = b.keep(&x);
+                b.once.insert(name, x);
+            }
+        }
+    }
+
     /// The checks at both ends of a loop that has a turn, and at both ends of
     /// those inside each time.
     fn check(&mut self, b: &mut Body<'a>, nest: &Nest<'a>, (first, last, inclusive): (&str, &str, bool)) {
@@ -958,15 +1049,7 @@ impl<'a> Shader<'a> {
             b.once.clone_from(&before.0);
             let v = b.var(nest.steps.var);
             b.line(&format!("{v} = {end};"));
-            for (v, value) in &nest.steps.once {
-                for lane in b.lanes_of(*v) {
-                    b.stand(lane);
-                    let name = b.var(*v);
-                    let x = self.expr(b, value);
-                    let x = b.keep(&x);
-                    b.once.insert(name, x);
-                }
-            }
+            self.stand_once(b, &nest.steps.once);
             let mut seen = HashSet::new();
             for e in &nest.all {
                 for lane in b.lanes(e) {
@@ -1048,6 +1131,9 @@ impl<'a> Shader<'a> {
     /// The turns of a loop, one after the other.
     fn count(&mut self, b: &mut Body<'a>, t: &Turns<'a, '_>) {
         let Turns { v, i, first, last, .. } = *t;
+        if self.by_words(b, t) {
+            return;
+        }
         let steps: &[u32] = match cost(t.body).filter(|_| t.test == "<" && t.known.is_none() && reads(t.body)) {
             // The memory of a card gives 64 or 128 bytes at a time. When thousands
             // of turns each take four numbers of theirs, it can have to give the
@@ -1063,19 +1149,38 @@ impl<'a> Shader<'a> {
             b.count += 1;
             let n = format!("n{}", b.count);
             b.line(&format!("let {n} = select(0u, u32({last}) - u32({first}), {first} < {last});"));
+            let twos = self.twos(b, t);
+            let even = (!twos.is_empty()).then(|| self.even_places(b, t, &twos));
+            let outer = b.run.take();
             let mut start = "0u".to_string();
             for many in steps.iter().copied().chain([1]) {
                 let end = if many > 1 { format!("({n} & {}u)", !(many - 1)) } else { n.clone() };
-                b.line(&format!("for (var {i} = {start}; {i} < {end}; {i} = {i} + {many}u) {{"));
-                start = end;
-                b.depth += 1;
-                for turn in 0..many {
-                    b.line(&format!("{v} = {first} + i32({i} + {turn}u);"));
-                    self.turn(b, t.body);
+                let ways = match &even {
+                    Some(even) if many > 1 => vec![(format!("if ({even}) {{"), true), ("} else {".into(), false)],
+                    _ => vec![(String::new(), false)],
+                };
+                let apart = ways.len() > 1;
+                for (head, by_two) in ways {
+                    if apart {
+                        b.line(&head);
+                    }
+                    b.line(&format!("for (var {i} = {start}; {i} < {end}; {i} = {i} + {many}u) {{"));
+                    b.depth += 1;
+                    for turn in 0..many {
+                        b.line(&format!("{v} = {first} + i32({i} + {turn}u);"));
+                        b.run = by_two.then(|| (turn, twos.clone()));
+                        self.turn(b, t.body);
+                    }
+                    b.run = None;
+                    b.depth -= 1;
+                    b.line("}");
                 }
-                b.depth -= 1;
-                b.line("}");
+                if apart {
+                    b.line("}");
+                }
+                start = end;
             }
+            b.run = outer;
             return;
         }
         b.line(&format!("for (var {i} = {first}; {i} {} {last}; {i}++) {{", t.test));
@@ -1088,6 +1193,115 @@ impl<'a> Shader<'a> {
         self.turn(b, t.body);
         b.depth -= 1;
         b.line("}");
+    }
+
+    /// The elements of 16 bits that a loop reads from one to the next. A word of the
+    /// card has two of them.
+    fn twos(&mut self, b: &mut Body<'a>, t: &Turns<'a, '_>) -> HashSet<*const TExpr> {
+        let steps = Steps::new(t.var, t.body);
+        let mut all = Vec::new();
+        walk(t.body, &mut |n| {
+            if let Node::Expr(e) = n
+                && let TKind::Index(arr, idx) = &e.kind
+                && matches!(&arr.ty, Ty::Array(t) if matches!(**t, Ty::Float16 | Ty::Int16))
+                && self.inside.contains(&(e as *const TExpr))
+                && steps.by_one(idx)
+            {
+                all.push((&**arr, e as *const TExpr));
+            }
+        });
+        let mut found = HashSet::new();
+        for (arr, e) in all {
+            if let Some(a) = self.array(b, arr) {
+                self.arrays[a].twos = true;
+                found.insert(e);
+            }
+        }
+        found
+    }
+
+    /// Do all these start at an even place? What says it in the code.
+    fn even_places(&mut self, b: &mut Body<'a>, t: &Turns<'a, '_>, twos: &HashSet<*const TExpr>) -> String {
+        let mut all = Vec::new();
+        walk(t.body, &mut |n| {
+            if let Node::Expr(e) = n
+                && let TKind::Index(_, idx) = &e.kind
+                && twos.contains(&(e as *const TExpr))
+            {
+                all.push(&**idx);
+            }
+        });
+        b.line(&format!("{} = {};", t.v, t.first));
+        // As in the checks before a loop: no turn has set its variables yet.
+        let before = (b.once.clone(), std::mem::replace(&mut b.checks, true));
+        self.stand_once(b, &Steps::new(t.var, t.body).once);
+        let mut at = BTreeSet::new();
+        for idx in all {
+            for lane in b.lanes(idx) {
+                b.stand(lane);
+                at.insert(self.expr(b, idx));
+            }
+        }
+        (b.once, b.checks) = before;
+        let at: Vec<String> = at.into_iter().collect();
+        b.keep(&format!("(({}) & 1) == 0", at.join(" | ")))
+    }
+
+    /// A loop that fills whole words with numbers of 8 bits: it writes four of them
+    /// at once. One by one, each has to spare the others of its word.
+    fn by_words(&mut self, b: &mut Body<'a>, t: &Turns<'a, '_>) -> bool {
+        let Some((first, last)) = t.known.filter(|(first, last)| first % 4 == 0 && last > first && last % 4 == 0)
+        else {
+            return false;
+        };
+        let Some((TStmt::Store { arr, idx, path, value, .. }, before)) = t.body.split_last() else { return false };
+        let small = matches!(&arr.ty, Ty::Array(t) if matches!(**t, Ty::Int8 | Ty::Byte));
+        let plain = before.iter().all(|s| matches!(s, TStmt::Set { .. }));
+        if t.test != "<" || !small || !plain || !path.is_empty() || b.tile.is_some() {
+            return false;
+        }
+        let steps = Steps::new(t.var, t.body);
+        let whole = by_four(idx, &|v| if v == t.var { Some(true) } else { None }, &b.ones);
+        if !whole || !steps.by_one(idx) || !self.inside.contains(&(arr as *const TExpr)) {
+            return false;
+        }
+        // What it reads of the same array would come from before the four.
+        let mut used = Vec::new();
+        let mut see = |n: Node<'a>| {
+            if let Node::Expr(e) = n
+                && let Ty::Array(_) = e.ty
+            {
+                used.push(e);
+            }
+        };
+        walk(before, &mut see);
+        walk_expr(idx, &mut see);
+        walk_expr(value, &mut see);
+        let Some(a) = self.array(b, arr) else { return false };
+        if used.into_iter().any(|e| self.array(b, e) == Some(a)) {
+            return false;
+        }
+        self.arrays[a].writes = true;
+        self.arrays[a].words = true;
+        let Turns { v, i, .. } = *t;
+        b.line(&format!("for (var {i} = {first}; {i} < {last}; {i} = {i} + 4) {{"));
+        b.depth += 1;
+        let mut place = String::new();
+        let mut parts = Vec::new();
+        for turn in 0..4 {
+            b.line(&format!("{v} = {i} + {turn};"));
+            self.turns(b, before);
+            if turn == 0 {
+                let at = self.expr(b, idx);
+                place = b.keep(&at);
+            }
+            let x = self.expr(b, value);
+            parts.push(b.keep(&x));
+        }
+        b.line(&format!("word{a}({place}, {});", parts.join(", ")));
+        b.depth -= 1;
+        b.line("}");
+        true
     }
 
     /// One turn of a loop inside, for each lane of a tile.
@@ -1481,7 +1695,7 @@ impl<'a> Shader<'a> {
                     (TKind::Int(from), TKind::Int(to)) => Some((*from, *to)),
                     _ => None,
                 };
-                let turns = Turns { v: &v.0, i: &i, first: &first, last: &last, test, known, body, here };
+                let turns = Turns { var: *var, v: &v.0, i: &i, first: &first, last: &last, test, known, body, here };
                 let totals = self.totals(body);
                 self.around(b, s, |s, b| match totals.is_empty() {
                     true => s.count(b, &turns),
@@ -1625,6 +1839,14 @@ impl<'a> Shader<'a> {
             }
             TKind::Index(arr, idx) if matches!(arr.ty, Ty::Array(_)) => {
                 let i = self.index(b, arr, idx);
+                if let Some((turn, twos)) = &b.run
+                    && twos.contains(&(e as *const TExpr))
+                    && let Some(a) = self.array(b, arr)
+                {
+                    let read = format!("two{a}(({i}) - {turn}, {turn}u)");
+                    self.arrays[a].reads = true;
+                    return b.load(read);
+                }
                 let sure = self.inside.contains(&(e as *const TExpr));
                 self.element(b, arr, &i, sure)
             }
