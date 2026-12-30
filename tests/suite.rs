@@ -778,8 +778,7 @@ fn runs_on_a_graphics_card() {
         return;
     }
     // The loops that it cannot compute come back, and only those.
-    let loops = said.split_once(", ").map(|(_, l)| l);
-    assert_eq!(loops, Some("loops: 34, given back to the cores: 3\n"), "{said}");
+    assert!(said.ends_with(", loops: 34, given back to the cores: 3\n"), "{said}");
 }
 
 /// A library uses the card for the arrays of its host, and gives them back.
@@ -828,6 +827,25 @@ fn runs_on_a_graphics_card_in_a_browser() {
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(text(&out.stdout), "gpu.js: 34 on the card, 3 given back\n");
     same("the card", &read(js + ".out"), &read(root("tests/run/gpu.out"))).unwrap();
+}
+
+/// A module without what each version of clang does in its own way: where a byte
+/// is, how much room a thread needs, and which function of `Math` comes first.
+fn without_clang(js: &str) -> String {
+    let mut out = String::new();
+    for line in js.lines().filter(|l| !l.trim_start().starts_with("env: {")) {
+        let mut rest = line;
+        for from in ["$code[", "$wasm.room(", "own: stack - "] {
+            if let Some(at) = rest.find(from) {
+                let (before, after) = rest.split_at(at + from.len());
+                out.push_str(before);
+                rest = after.trim_start_matches(|c: char| c.is_ascii_digit());
+            }
+        }
+        out.push_str(rest);
+        out.push('\n');
+    }
+    out
 }
 
 /// Every program gives the same answer in WebAssembly, and its functions are
@@ -921,8 +939,10 @@ fn runs_in_webassembly() {
         let name = file.rsplit('/').next().unwrap();
         let js = fresh.join(format!("{name}.js"));
         build(&format!("examples/{file}.zs"), &js.to_string_lossy(), "").unwrap();
+        let (made, there) = (without_clang(&read(js)), without_clang(&read(kept.join(format!("{name}.js")))));
+        let other = made.lines().zip(there.lines()).find(|(a, b)| a != b);
         let again = format!("run zeus build examples/{file}.zs --wasm -o www/public/js/zeus/{name}.js");
-        assert!(read(js) == read(kept.join(format!("{name}.js"))), "{again}");
+        assert!(made == there, "{again}\nthe first lines that differ: {other:?}");
     }
     for folder in [kept, fresh] {
         let both = [folder, root("www/public/js/plain")].map(|f| f.to_string_lossy().into_owned());
