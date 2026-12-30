@@ -97,6 +97,10 @@ declare i64 @llvm.fptosi.sat.i64.f32(float)
 declare i64 @llvm.fptosi.sat.i64.f64(double)
 declare i64 @llvm.abs.i64(i64, i1)
 declare double @llvm.fabs.f64(double)
+declare double @llvm.floor.f64(double)
+declare float @llvm.floor.f32(float)
+declare double @llvm.ceil.f64(double)
+declare float @llvm.ceil.f32(float)
 declare float @llvm.fabs.f32(float)
 declare double @llvm.sqrt.f64(double)
 declare float @llvm.sqrt.f32(float)
@@ -2489,6 +2493,13 @@ impl<'a> Gen<'a> {
                 };
                 let by = self.tmp(&format!("call {t} @llvm.copysign.{size}({t} {half}, {t} {})", v[0]));
                 let x = self.tmp(&format!("fadd {t} {}, {by}", v[0]));
+                self.whole(&args[0].ty, &x)
+            }
+            // One instruction there. The oldest x86 processors do not have it.
+            B::Floor | B::Ceil if self.opts.wasm || cfg!(target_arch = "aarch64") => {
+                let (t, size) = if args[0].ty == Ty::Float32 { ("float", "f32") } else { ("double", "f64") };
+                let name = if b == B::Floor { "floor" } else { "ceil" };
+                let x = self.tmp(&format!("call {t} @llvm.{name}.{size}({t} {})", v[0]));
                 self.whole(&args[0].ty, &x)
             }
             B::Floor | B::Ceil => {

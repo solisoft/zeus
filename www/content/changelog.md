@@ -2,6 +2,12 @@
 
 What each version brings, the newest first.
 
+## 1.1
+
+Not released yet.
+
+- In WebAssembly and on ARM, `floor` and `ceil` are one instruction. A program for the browser that places points in a grid takes 160 ms instead of 273.
+
 ## 1.0.0, December 30, 2026
 
 All that versions 0.3 to 0.8 bring, below, and what was repaired since. From this version on, a program [keeps its meaning](/docs/specification#the-promise). The documentation was read again from end to end, and every figure in it measured again.
