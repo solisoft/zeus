@@ -546,7 +546,7 @@ fn f5(p0: S0, p1: S0, p2: f32) -> S0 {
   for (var i4 = t5; i4 < t3; i4++) {
     v20 = i4;
     v21 = (1.0f - f32(v20));
-    v22 = (((0.022f + (v21 * 0.03f)) + (sin(((v19 * f32((3 + v20))) + f32((v20 * 2)))) * 0.017f)) + (sin(((v19 * 11.0f) + f32((v20 * 4)))) * 0.006f));
+    v22 = (((0.022f + (v21 * 0.03f)) + (sin(((v19 * f32((v20 + 3))) + f32((v20 * 2)))) * 0.017f)) + (sin(((v19 * 11.0f) + f32((v20 * 4)))) * 0.006f));
     if ((v0.f1 < (v22 + (sin(((v19 * 37.0f) + f32(v20))) * 0.0022f)))) {
       v23 = f3(S0(0.2f, 0.27f, 0.36f), S0(0.3f, 0.2f, 0.27f), v2);
       v13 = f3(v23, v7, (0.28f + (v21 * 0.24f)));
@@ -1318,17 +1318,40 @@ fn f18(p0: f32) -> i32 {
 }
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) id: vec3u) {
+  let u_start = u.start;
+  let u_start2 = u.start2;
+  let u_turns = u.turns;
+  let u_turns2 = u.turns2;
+  let u_v1 = u.v1;
+  let u_v10_0 = u.v10_0;
+  let u_v10_1 = u.v10_1;
+  let u_v10_2 = u.v10_2;
+  let u_v15 = u.v15;
+  let u_v20_0_0 = u.v20_0_0;
+  let u_v20_0_1 = u.v20_0_1;
+  let u_v20_0_2 = u.v20_0_2;
+  let u_v20_1_0 = u.v20_1_0;
+  let u_v20_1_1 = u.v20_1_1;
+  let u_v20_1_2 = u.v20_1_2;
+  let u_v20_2_0 = u.v20_2_0;
+  let u_v20_2_1 = u.v20_2_1;
+  let u_v20_2_2 = u.v20_2_2;
+  let u_v20_3_0 = u.v20_3_0;
+  let u_v20_3_1 = u.v20_3_1;
+  let u_v20_3_2 = u.v20_3_2;
+  let u_v20_4 = u.v20_4;
+  let u_v20_5 = u.v20_5;
   let row = i32(id.y) * 1;
   let column = i32(id.x) * 1;
-  if (row >= i32(u.turns) || column >= i32(u.turns2)) { return; }
+  if (row >= i32(u_turns) || column >= i32(u_turns2)) { return; }
   var v24: i32;
   var v25: i32;
   var v26: S0;
-  v24 = u.start + min(row + 0, i32(u.turns) - 1);
-  v25 = u.start2 + min(column + 0, i32(u.turns2) - 1);
+  v24 = u_start + min(row + 0, i32(u_turns) - 1);
+  v25 = u_start2 + min(column + 0, i32(u_turns2) - 1);
   loop {
-    v26 = f17(S0(u.v20_0_0, u.v20_0_1, u.v20_0_2), f2(S2(S0(u.v20_0_0, u.v20_0_1, u.v20_0_2), S0(u.v20_1_0, u.v20_1_1, u.v20_1_2), S0(u.v20_2_0, u.v20_2_1, u.v20_2_2), S0(u.v20_3_0, u.v20_3_1, u.v20_3_2), u.v20_4, u.v20_5), (f32(v25) + 0.5f), (f32(v24) + 0.5f)), S0(u.v10_0, u.v10_1, u.v10_2), u.v15);
-    set0(add(mul(v24, u.v1), v25), ((shl(f18(v26.f0), 16) | shl(f18(v26.f1), 8)) | f18(v26.f2)));
+    v26 = f17(S0(u_v20_0_0, u_v20_0_1, u_v20_0_2), f2(S2(S0(u_v20_0_0, u_v20_0_1, u_v20_0_2), S0(u_v20_1_0, u_v20_1_1, u_v20_1_2), S0(u_v20_2_0, u_v20_2_1, u_v20_2_2), S0(u_v20_3_0, u_v20_3_1, u_v20_3_2), u_v20_4, u_v20_5), (f32(v25) + 0.5f), (f32(v24) + 0.5f)), S0(u_v10_0, u_v10_1, u_v10_2), u_v15);
+    set0(add(mul(v24, u_v1), v25), ((shl(f18(v26.f0), 16) | shl(f18(v26.f1), 8)) | f18(v26.f2)));
     break;
   }
   if (bad) { atomicStore(&flag, 1u); }
@@ -1546,7 +1569,7 @@ fn f6(p0: S0, p1: S0, p2: f32) -> S0 {
   for (var i4 = t5; i4 < t3; i4++) {
     v20 = i4;
     v21 = (1.0f - f32(v20));
-    v22 = (((0.022f + (v21 * 0.03f)) + (sin(((v19 * f32((3 + v20))) + f32((v20 * 2)))) * 0.017f)) + (sin(((v19 * 11.0f) + f32((v20 * 4)))) * 0.006f));
+    v22 = (((0.022f + (v21 * 0.03f)) + (sin(((v19 * f32((v20 + 3))) + f32((v20 * 2)))) * 0.017f)) + (sin(((v19 * 11.0f) + f32((v20 * 4)))) * 0.006f));
     if ((v0.f1 < (v22 + (sin(((v19 * 37.0f) + f32(v20))) * 0.0022f)))) {
       v23 = f4(S0(0.2f, 0.27f, 0.36f), S0(0.3f, 0.2f, 0.27f), v2);
       v13 = f4(v23, v7, (0.28f + (v21 * 0.24f)));
@@ -2318,9 +2341,33 @@ fn f19(p0: f32) -> i32 {
 }
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) id: vec3u) {
+  let u_start = u.start;
+  let u_start2 = u.start2;
+  let u_turns = u.turns;
+  let u_turns2 = u.turns2;
+  let u_v1 = u.v1;
+  let u_v10_0 = u.v10_0;
+  let u_v10_1 = u.v10_1;
+  let u_v10_2 = u.v10_2;
+  let u_v15 = u.v15;
+  let u_v20_0_0 = u.v20_0_0;
+  let u_v20_0_1 = u.v20_0_1;
+  let u_v20_0_2 = u.v20_0_2;
+  let u_v20_1_0 = u.v20_1_0;
+  let u_v20_1_1 = u.v20_1_1;
+  let u_v20_1_2 = u.v20_1_2;
+  let u_v20_2_0 = u.v20_2_0;
+  let u_v20_2_1 = u.v20_2_1;
+  let u_v20_2_2 = u.v20_2_2;
+  let u_v20_3_0 = u.v20_3_0;
+  let u_v20_3_1 = u.v20_3_1;
+  let u_v20_3_2 = u.v20_3_2;
+  let u_v20_4 = u.v20_4;
+  let u_v20_5 = u.v20_5;
+  let u_v6 = u.v6;
   let row = i32(id.y) * 1;
   let column = i32(id.x) * 1;
-  if (row >= i32(u.turns) || column >= i32(u.turns2)) { return; }
+  if (row >= i32(u_turns) || column >= i32(u_turns2)) { return; }
   var v29: i32;
   var v30: i32;
   var v31: i32;
@@ -2354,16 +2401,16 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   var v59: f32;
   var v60: f32;
   var v61: S0;
-  v29 = u.start + min(row + 0, i32(u.turns) - 1);
-  v30 = u.start2 + min(column + 0, i32(u.turns2) - 1);
+  v29 = u_start + min(row + 0, i32(u_turns) - 1);
+  v30 = u_start2 + min(column + 0, i32(u_turns2) - 1);
   loop {
-    v31 = add(mul(v29, u.v1), v30);
+    v31 = add(mul(v29, u_v1), v30);
     v32 = get0(v31);
     v33 = shr(v32, 16);
     v34 = (shr(v32, 8) & 255);
     v35 = (v32 & 255);
     let t2 = v32;
-    let t1 = mul(v29, u.v1);
+    let t1 = mul(v29, u_v1);
     v36 = sub(v30, 1);
     v37 = 0;
     v38 = v36;
@@ -2373,9 +2420,9 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     v39 = f0(t2, get0(add(t1, v38)));
     v43 = v39;
     let t4 = v32;
-    let t3 = mul(v29, u.v1);
+    let t3 = mul(v29, u_v1);
     v40 = add(v30, 1);
-    v41 = sub(u.v1, 1);
+    v41 = sub(u_v1, 1);
     v42 = v40;
     if ((v41 < v42)) {
       v42 = v41;
@@ -2394,7 +2441,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     if ((v47 > v48)) {
       v48 = v47;
     }
-    v50 = f0(t5, get0(add(mul(v48, u.v1), v30)));
+    v50 = f0(t5, get0(add(mul(v48, u_v1), v30)));
     v51 = v49;
     if ((v50 > v51)) {
       v51 = v50;
@@ -2403,12 +2450,12 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     v55 = v39;
     let t6 = v32;
     v52 = add(v29, 1);
-    v53 = sub(u.v6, 1);
+    v53 = sub(u_v6, 1);
     v54 = v52;
     if ((v53 < v54)) {
       v54 = v53;
     }
-    v56 = f0(t6, get0(add(mul(v54, u.v1), v30)));
+    v56 = f0(t6, get0(add(mul(v54, u_v1), v30)));
     v57 = v55;
     if ((v56 > v57)) {
       v57 = v56;
@@ -2427,7 +2474,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         v58 = i8;
         v59 = ((f32(v30) + 0.17f) + (f32(v58) * 0.33f));
         v60 = ((f32(v29) + 0.17f) + (f32((((v58 * 2) + 1) % 3)) * 0.33f));
-        v61 = f18(S0(u.v20_0_0, u.v20_0_1, u.v20_0_2), f3(S2(S0(u.v20_0_0, u.v20_0_1, u.v20_0_2), S0(u.v20_1_0, u.v20_1_1, u.v20_1_2), S0(u.v20_2_0, u.v20_2_1, u.v20_2_2), S0(u.v20_3_0, u.v20_3_1, u.v20_3_2), u.v20_4, u.v20_5), v59, v60), S0(u.v10_0, u.v10_1, u.v10_2), u.v15);
+        v61 = f18(S0(u_v20_0_0, u_v20_0_1, u_v20_0_2), f3(S2(S0(u_v20_0_0, u_v20_0_1, u_v20_0_2), S0(u_v20_1_0, u_v20_1_1, u_v20_1_2), S0(u_v20_2_0, u_v20_2_1, u_v20_2_2), S0(u_v20_3_0, u_v20_3_1, u_v20_3_2), u_v20_4, u_v20_5), v59, v60), S0(u_v10_0, u_v10_1, u_v10_2), u_v15);
         v33 = add(v33, f19(v61.f0));
         v34 = add(v34, f19(v61.f1));
         v35 = add(v35, f19(v61.f2));

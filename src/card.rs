@@ -9,6 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 
+use crate::around::{Around, Sum};
 use crate::ast::BinOp;
 use crate::diag::{Diag, Span};
 use crate::even;
@@ -314,6 +315,7 @@ fn write(m: &Module, f: &Func, p: &Parallel, ahead: bool) -> Result<Kernel, Vec<
         main.vars(&s)
     );
     let _ = write!(code, "  loop {{\n{}    break;\n  }}\n", main.text);
+    code = read_once(code);
     check = check.filter(|_| !can_fail(&code) && even::is_even(m, lines));
     if check.is_none() {
         code += "  if (bad) { atomicStore(&flag, 1u); }\n";
@@ -321,6 +323,32 @@ fn write(m: &Module, f: &Func, p: &Parallel, ahead: bool) -> Result<Kernel, Vec<
     code += "}\n";
     let across = tiles.map(|t| Across { from: t.from.clone(), to: t.to.clone(), inclusive: t.inclusive, size });
     Ok(Kernel { code, scalars: s.scalars, arrays: s.arrays, across, check })
+}
+
+/// The numbers of the loop, at the start of `main`: a card reads them each time
+/// they are used.
+fn read_once(code: String) -> String {
+    let (before, main) = code.split_at(code.find("\nfn main(").unwrap_or(code.len()));
+    let (head, body) = main.split_at(main.find("{\n").map_or(main.len(), |i| i + 2));
+    let mut names = BTreeSet::new();
+    let mut out = String::new();
+    let mut last = ' ';
+    let mut left = body;
+    while let Some(c) = left.chars().next() {
+        if let Some(name) = left.strip_prefix("u.").filter(|_| !last.is_alphanumeric() && last != '_') {
+            let name = &name[..name.find(|c: char| !c.is_alphanumeric() && c != '_').unwrap_or(name.len())];
+            names.insert(name);
+            let _ = write!(out, "u_{name}");
+            left = &left[2 + name.len()..];
+            last = '_';
+        } else {
+            out.push(c);
+            last = c;
+            left = &left[c.len_utf8()..];
+        }
+    }
+    let first: String = names.iter().map(|name| format!("  let u_{name} = u.{name};\n")).collect();
+    format!("{before}{head}{first}{out}")
 }
 
 /// Does the code come to `fail` in some way?
@@ -523,6 +551,9 @@ struct Body<'a> {
     firsts: Vec<usize>,
     /// What stands for some variables, in the checks before a loop.
     once: HashMap<String, String>,
+    /// These checks are being written.
+    checks: bool,
+    around: Around,
     /// The variables that the function sets once, and to what.
     ones: HashMap<usize, &'a TExpr>,
     /// The lines of this block that come before this one.
@@ -610,6 +641,8 @@ impl<'a> Body<'a> {
             total: false,
             firsts: Vec::new(),
             once: HashMap::new(),
+            checks: false,
+            around: Around::default(),
             ones: ones(f),
             here: &[],
         }
@@ -877,9 +910,9 @@ impl<'a> Shader<'a> {
     /// those inside each time.
     fn check(&mut self, b: &mut Body<'a>, nest: &Nest<'a>, (first, last, inclusive): (&str, &str, bool)) {
         let last = if inclusive { last.to_string() } else { format!("{last} - 1") };
-        let before = b.once.clone();
+        let before = (b.once.clone(), std::mem::replace(&mut b.checks, true));
         for end in [first.to_string(), last] {
-            b.once.clone_from(&before);
+            b.once.clone_from(&before.0);
             let v = b.var(nest.steps.var);
             b.line(&format!("{v} = {end};"));
             for (v, value) in &nest.steps.once {
@@ -923,12 +956,77 @@ impl<'a> Shader<'a> {
                 b.line("}");
             }
         }
-        b.once = before;
+        (b.once, b.checks) = before;
+    }
+
+    /// Writes the loop `s`, after what its turns would compute again each time.
+    fn around(&mut self, b: &mut Body<'a>, s: &'a TStmt, write: impl FnOnce(&mut Self, &mut Body<'a>)) {
+        let mut sets = HashSet::new();
+        walk(std::slice::from_ref(s), &mut |n| {
+            if let Node::Sets(v, _) = n {
+                sets.insert(v);
+            }
+        });
+        let before = std::mem::take(&mut b.text);
+        b.around.enter(sets);
+        write(self, b);
+        let inside = std::mem::replace(&mut b.text, before);
+        for (name, value) in b.around.leave() {
+            b.line(&format!("let {name} = {value};"));
+        }
+        b.text += &inside;
+    }
+
+    /// A whole number that needs no check, as a sum of products of variables.
+    fn sum(&mut self, b: &mut Body<'a>, e: &'a TExpr) -> Option<Sum> {
+        if e.ty != Ty::Int {
+            return None;
+        }
+        if let Some((var, path)) = from_outside(b, e) {
+            return Some(b.around.name(None, self.given(var, path, &e.ty)));
+        }
+        match &e.kind {
+            TKind::Int(n) => i32::try_from(*n).ok().map(Sum::number),
+            TKind::Var(v) => {
+                let name = b.var(*v);
+                Some(b.around.name(Some(*v), name))
+            }
+            TKind::Bin(op @ (BinOp::Add | BinOp::Sub | BinOp::Mul), l, r) => {
+                let (l, r) = (self.sum(b, l)?, self.sum(b, r)?);
+                match op {
+                    BinOp::Mul => l.times(&r),
+                    _ => Some(l.plus(r, if *op == BinOp::Add { 1 } else { -1 })),
+                }
+            }
+            _ => None,
+        }
     }
 
     /// The turns of a loop, one after the other.
     fn count(&mut self, b: &mut Body<'a>, t: &Turns<'a, '_>) {
-        let Turns { i, first, last, .. } = *t;
+        let Turns { v, i, first, last, .. } = *t;
+        if t.test == "<" && t.known.is_none() && is_short(t.body) {
+            // Four turns at once: a card reads four elements that follow as fast
+            // as one, and the drivers put such reads together.
+            b.count += 1;
+            let n = format!("n{}", b.count);
+            b.line(&format!("let {n} = select(0u, u32({last}) - u32({first}), {first} < {last});"));
+            b.line(&format!("for (var {i} = 0u; {i} < ({n} & 4294967292u); {i} = {i} + 4u) {{"));
+            b.depth += 1;
+            for turn in 0..4 {
+                b.line(&format!("{v} = {first} + i32({i} + {turn}u);"));
+                self.turn(b, t.body);
+            }
+            b.depth -= 1;
+            b.line("}");
+            b.line(&format!("for (var {i} = {n} & 4294967292u; {i} < {n}; {i} = {i} + 1u) {{"));
+            b.depth += 1;
+            b.line(&format!("{v} = {first} + i32({i});"));
+            self.turn(b, t.body);
+            b.depth -= 1;
+            b.line("}");
+            return;
+        }
         b.line(&format!("for (var {i} = {first}; {i} {} {last}; {i}++) {{", t.test));
         b.depth += 1;
         b.line(&format!("{} = {i};", t.v));
@@ -936,13 +1034,14 @@ impl<'a> Shader<'a> {
             // The one after the last may not exist.
             b.line(&format!("if ({i} == 2147483647) {{ fail(); break; }}"));
         }
-        if b.tile.is_some() {
-            self.tile(b, t.body)
-        } else {
-            self.turns(b, t.body)
-        }
+        self.turn(b, t.body);
         b.depth -= 1;
         b.line("}");
+    }
+
+    /// One turn of a loop inside, for each lane of a tile.
+    fn turn(&mut self, b: &mut Body<'a>, body: &'a [TStmt]) {
+        if b.tile.is_some() { self.tile(b, body) } else { self.turns(b, body) }
     }
 
     /// The totals of small numbers that a loop computes, and nothing else.
@@ -1053,11 +1152,7 @@ impl<'a> Shader<'a> {
         b.line(&format!("for (var i{k} = {done}; i{k} < {n}; i{k}++) {{"));
         b.depth += 1;
         b.line(&format!("{v} = {from} + i{k};"));
-        if b.tile.is_some() {
-            self.tile(b, t.body)
-        } else {
-            self.turns(b, t.body)
-        }
+        self.turn(b, t.body);
         b.depth -= 1;
         b.line("}");
         for e in &plain {
@@ -1288,14 +1383,16 @@ impl<'a> Shader<'a> {
                 b.line("}");
             }
             TStmt::While { cond, body, .. } => {
-                b.line("loop {");
-                b.depth += 1;
-                b.line("if (bad || endless()) { break; }");
-                let x = self.expr(b, cond);
-                b.line(&format!("if (!{x}) {{ break; }}"));
-                self.turns(b, body);
-                b.depth -= 1;
-                b.line("}");
+                self.around(b, s, |s, b| {
+                    b.line("loop {");
+                    b.depth += 1;
+                    b.line("if (bad || endless()) { break; }");
+                    let x = s.expr(b, cond);
+                    b.line(&format!("if (!{x}) {{ break; }}"));
+                    s.turns(b, body);
+                    b.depth -= 1;
+                    b.line("}");
+                });
             }
             TStmt::ForRange { var, from, to, inclusive, body } => {
                 let here = b.here;
@@ -1317,11 +1414,10 @@ impl<'a> Shader<'a> {
                 };
                 let turns = Turns { v: &v.0, i: &i, first: &first, last: &last, test, known, body, here };
                 let totals = self.totals(body);
-                if totals.is_empty() {
-                    self.count(b, &turns);
-                } else {
-                    self.add_up(b, *var, &turns, &totals);
-                }
+                self.around(b, s, |s, b| match totals.is_empty() {
+                    true => s.count(b, &turns),
+                    false => s.add_up(b, *var, &turns, &totals),
+                });
                 // A function can be written again, for other arrays.
                 checked.iter().for_each(|e| {
                     self.sure.remove(e);
@@ -1340,16 +1436,18 @@ impl<'a> Shader<'a> {
                 if let Some(n) = index {
                     b.var(*n);
                 }
-                b.line(&format!("for (var {i} = 0; {i} < i32(u.len{a}); {i}++) {{"));
-                b.depth += 1;
-                let x = self.element(b, arr, &i, true);
-                b.line(&format!("v{var} = {x};"));
-                if let Some(n) = index {
-                    b.line(&format!("v{n} = {i};"));
-                }
-                self.turns(b, body);
-                b.depth -= 1;
-                b.line("}");
+                self.around(b, s, |s, b| {
+                    b.line(&format!("for (var {i} = 0; {i} < i32(u.len{a}); {i}++) {{"));
+                    b.depth += 1;
+                    let x = s.element(b, arr, &i, true);
+                    b.line(&format!("v{var} = {x};"));
+                    if let Some(n) = index {
+                        b.line(&format!("v{n} = {i};"));
+                    }
+                    s.turns(b, body);
+                    b.depth -= 1;
+                    b.line("}");
+                });
             }
             TStmt::Arena(body) => self.lines(b, body),
             TStmt::Return(Some(e)) => {
@@ -1409,6 +1507,13 @@ impl<'a> Shader<'a> {
             TKind::Bool(x) => x.to_string(),
             TKind::Var(v) => b.var(*v),
             TKind::Bin(op, l, r) => {
+                if self.sure.contains(&(e as *const TExpr))
+                    && !b.checks
+                    && !b.around.is_empty()
+                    && let Some(sum) = self.sum(b, e)
+                {
+                    return b.around.write(sum);
+                }
                 let v = self.list(b, &[l, r]);
                 let simple = match (op, &r.kind) {
                     (BinOp::Div | BinOp::Rem, TKind::Int(n)) => !matches!(n, 0 | -1),
@@ -1750,6 +1855,47 @@ fn always<'a>(lines: &'a [TStmt], see: &mut dyn FnMut(&'a TExpr, &'a TExpr, *con
     }
 }
 
+/// Are these lines few enough to write them several times? They read an array, and
+/// have no call, no long loop and nothing that leaves the turn.
+fn is_short(lines: &[TStmt]) -> bool {
+    let mut reads = false;
+    walk(lines, &mut |n| reads |= matches!(n, Node::Expr(TExpr { kind: TKind::Index(..), .. })));
+    reads && cost(lines).is_some_and(|n| n <= 80)
+}
+
+/// About how many instructions these lines are, with all the turns of their loops.
+fn cost(lines: &[TStmt]) -> Option<usize> {
+    let value = |e: &TExpr| {
+        let mut all = Some(0);
+        walk_expr(e, &mut |n| {
+            if let Node::Expr(e) = n {
+                all = match &e.kind {
+                    TKind::Call(..) => None,
+                    TKind::Do(lines, _) => all.zip(cost(lines)).map(|(a, b)| a + b),
+                    _ => all.map(|n| n + 1),
+                };
+            }
+        });
+        all
+    };
+    lines.iter().try_fold(0, |sum, s| {
+        let more = match s {
+            TStmt::Set { value: e, .. } | TStmt::Expr(e) => value(e)?,
+            TStmt::Store { idx, value: e, .. } => value(idx)? + value(e)?,
+            TStmt::If { cond, then, els } => value(cond)? + cost(then)? + cost(els)?,
+            TStmt::ForRange { from, to, inclusive: false, body, .. } => match (&from.kind, &to.kind) {
+                (TKind::Int(from), TKind::Int(to)) if (1..=4).contains(&(to - from)) => {
+                    cost(body)? * (to - from) as usize
+                }
+                _ => return None,
+            },
+            TStmt::Arena(body) => cost(body)?,
+            _ => return None,
+        };
+        Some(sum + more)
+    })
+}
+
 /// Shows what these lines only compute in some turns.
 fn sometimes<'a>(lines: &'a [TStmt], see: &mut dyn FnMut(Node<'a>)) {
     for s in lines {
@@ -2013,6 +2159,8 @@ impl<'a> Steps<'a> {
                 (true, true) if *op == BinOp::Mul => None,
                 (l, r) => Some(l || r),
             },
+            // `0...n / 4` is a loop on blocks of 4.
+            TKind::Bin(BinOp::Div, l, by) if matches!(by.kind, TKind::Int(1..)) => self.moves(l).filter(|moves| !moves),
             _ => None,
         }
     }

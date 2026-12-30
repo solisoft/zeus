@@ -17,6 +17,41 @@ pub struct Held<'a> {
     pub comes: Vec<bool>,
     /// How many times each of these sets each of its variables.
     sets: Vec<BTreeMap<usize, usize>>,
+    /// What is in the arrays of these loops. The card has no other array, so
+    /// nobody asks about one of another kind.
+    kinds: Vec<Ty>,
+}
+
+/// What is in the arrays that the loops for the card use, and the functions that
+/// they call.
+fn kinds(m: &Module) -> Vec<Ty> {
+    let (mut all, mut seen, mut left) = (Vec::new(), BTreeSet::new(), Vec::new());
+    for f in m.fns.iter().filter(|f| !f.generic) {
+        walk(&f.body, &mut |n| {
+            if let Node::Parallel(p) = n
+                && p.card
+            {
+                left.push(&p.turns.body[..]);
+            }
+        });
+    }
+    while let Some(lines) = left.pop() {
+        walk(lines, &mut |n| {
+            let Node::Expr(e) = n else { return };
+            if let Ty::Array(t) = &e.ty
+                && !all.contains(&**t)
+            {
+                all.push((**t).clone());
+            }
+            if let TKind::Call(g, _) = e.kind
+                && seen.insert(g)
+            {
+                left.push(&m.fns[g].body);
+            }
+        });
+    }
+    all.retain(|t| !matches!(t, Ty::Array(_) | Ty::Hash(..) | Ty::Struct(_) | Ty::Opt(_)));
+    all
 }
 
 /// How many times these lines set each variable.
@@ -45,7 +80,8 @@ impl Touch {
 
 impl<'a> Held<'a> {
     pub fn new(m: &'a Module) -> Held<'a> {
-        let mut h = Held { m, known: writes::known(m), comes: vec![false; m.fns.len()], sets: Vec::new() };
+        let mut h =
+            Held { m, known: writes::known(m), comes: vec![false; m.fns.len()], sets: Vec::new(), kinds: kinds(m) };
         loop {
             let now: Vec<bool> = m.fns.iter().map(|f| !f.generic && h.inside(&f.body)).collect();
             if now == h.comes {
@@ -108,7 +144,7 @@ impl<'a> Held<'a> {
         });
         let mut all = BTreeSet::new();
         while let Some(e) = used.pop().filter(|_| !any) {
-            if !matches!(e.ty, Ty::Array(_)) || self.deep(&e.ty) {
+            if !matches!(&e.ty, Ty::Array(t) if self.kinds.contains(t)) {
                 continue;
             }
             match &e.kind {
@@ -136,20 +172,24 @@ impl<'a> Held<'a> {
         Touch::These(all.into_iter().map(|v| (v, written.contains(&v))).collect())
     }
 
-    fn arrays(&self, t: &Ty) -> bool {
-        match t {
-            Ty::Array(_) | Ty::Hash(..) => true,
-            Ty::Struct(i) => self.m.structs[*i].fields.iter().any(|(_, t)| self.arrays(t)),
-            Ty::Opt(t) => self.arrays(t),
-            _ => false,
-        }
-    }
-    /// Are there arrays inside it?
+    /// Can the card have an array that is inside a value of this type?
     fn deep(&self, t: &Ty) -> bool {
         match t {
-            Ty::Array(t) => self.arrays(t),
-            Ty::Hash(k, v) => self.arrays(k) || self.arrays(v),
-            _ => self.arrays(t),
+            Ty::Array(t) => self.holds(t, &mut Vec::new()),
+            _ => self.holds(t, &mut Vec::new()),
+        }
+    }
+    fn holds(&self, t: &Ty, seen: &mut Vec<usize>) -> bool {
+        match t {
+            Ty::Array(t) => self.kinds.contains(t) || self.holds(t, seen),
+            Ty::Hash(k, v) => self.holds(k, seen) || self.holds(v, seen),
+            Ty::Opt(t) => self.holds(t, seen),
+            // A struct can have an array of its own kind.
+            Ty::Struct(i) if !seen.contains(i) => {
+                seen.push(*i);
+                self.m.structs[*i].fields.iter().any(|(_, t)| self.holds(t, seen))
+            }
+            _ => false,
         }
     }
 }

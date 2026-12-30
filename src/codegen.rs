@@ -1056,6 +1056,9 @@ impl<'a> Gen<'a> {
             },
             TKind::Bin(op, l, r) => {
                 let (l, r) = (self.at_end(l, known, good), self.at_end(r, known, good));
+                if *op == BinOp::Div {
+                    return self.tmp(&format!("sdiv i64 {l}, {r}")); // by a number that is not 0
+                }
                 let how = match op {
                     BinOp::Add => "add",
                     BinOp::Sub => "sub",
