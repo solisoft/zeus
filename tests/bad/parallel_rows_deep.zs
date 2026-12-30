@@ -23,7 +23,7 @@ def f(xs: Int[], n: Int, m: Int, k: Int)
   parallel for i in 0...n
     for a in 0...m
       for b in 0...k
-        xs[(i * m + a) * k + b + 1] = 1  #! E0214
+        xs[(i * m + a) * k + b * 2] = 1  #! E0214
       end
     end
   end

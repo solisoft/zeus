@@ -1,7 +1,8 @@
 //! Which elements of an array belong to one turn of a parallel loop: `xs[i]`, or
 //! a row, `xs[i * n + j]` where `j` is one of `0...n`. No other turn has them.
 //! A row can have rows itself, as in `xs[(i * n + j) * m + k]`. A turn can have a
-//! column too, `xs[j * n + i]`, when the loop is on `0...n`.
+//! column too, `xs[j * n + i]`, when the loop is on `0...n`. All of them can go
+//! after a start that is the same for all the turns, as in `xs[start + i]`.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -9,14 +10,62 @@ use std::ops::Range;
 use crate::ast::BinOp;
 use crate::ir::*;
 
-/// What a turn has of an array from outside.
+/// What a turn has of an array from outside. Two turns never have the same
+/// element, as long as all of them have equal ones.
 #[derive(Clone, PartialEq)]
-pub enum Place<'a> {
+pub struct Place<'a> {
+    pub shape: Shape<'a>,
+    /// What comes before the first turn, for all of them.
+    start: Start<'a>,
+}
+
+#[derive(Clone, PartialEq)]
+pub enum Shape<'a> {
     Item,
     /// A row of this many elements.
     Row(Term<'a>),
     /// A column of a table with rows of this many elements.
     Column(Term<'a>),
+}
+
+/// A sum: numbers that the program computes, taken away when `true`, and one that
+/// it has.
+#[derive(Clone, Default)]
+struct Start<'a> {
+    parts: Vec<(bool, &'a TExpr)>,
+    number: i64,
+}
+
+impl Place<'_> {
+    /// How to write it, for the turn `i`, with `text` for each part.
+    pub fn text(&self, i: &str, text: impl Fn(&TExpr) -> String) -> String {
+        let shape = match &self.shape {
+            Shape::Item => i.to_string(),
+            Shape::Row(n) => format!("{i} * {} + j", n.text(&text)),
+            Shape::Column(n) => format!("j * {} + {i}", n.text(&text)),
+        };
+        let (less, more): (Vec<_>, Vec<_>) = self.start.parts.iter().partition(|(less, _)| *less);
+        let mut out: String = more.iter().map(|(_, e)| text(e) + " + ").collect();
+        out += &shape;
+        less.iter().for_each(|(_, e)| out += &format!(" - {}", text(e)));
+        match self.start.number {
+            0 => out,
+            n if n < 0 => format!("{out} - {}", n.unsigned_abs()),
+            n => format!("{out} + {n}"),
+        }
+    }
+}
+
+impl PartialEq for Start<'_> {
+    fn eq(&self, o: &Self) -> bool {
+        let mut left = o.parts.clone();
+        let mut has = |(less, a): &(bool, &TExpr)| {
+            let at = left.iter().position(|(l, b)| l == less && same(a, b));
+            at.map(|i| left.swap_remove(i)).is_some()
+        };
+        let all = self.parts.iter().all(&mut has);
+        self.number == o.number && all && left.is_empty()
+    }
 }
 
 /// A product: a number, times what the program does not write as a number.
@@ -85,19 +134,70 @@ impl<'a> Places<'a> {
     }
 
     /// The place of the `count` elements that start at `idx`, if they are all of
-    /// this turn. A row starts at `i * n`, and what is added to that has to stay
-    /// below `n`.
+    /// this turn.
     pub fn of(&self, idx: &'a TExpr, count: usize) -> Option<Place<'a>> {
-        if count == 1 && self.is_turn(self.value(idx)) {
-            return Some(Place::Item);
+        if let Some(shape) = self.shape(&[idx], count) {
+            return Some(Place { shape, start: Start::default() });
         }
-        if count == 1
-            && let Some(wide) = self.column(idx)
+        // What is the same for all the turns goes in the start, and a number only
+        // if it has to: in `xs[i * 4 + 1]` it is a place in the row.
+        let (mut start, mut rest) = (Start::default(), Vec::new());
+        self.split(idx, &mut start, &mut rest)?;
+        let (numbers, rest): (Vec<_>, Vec<_>) = rest.into_iter().partition(|e| matches!(e.kind, TKind::Int(_)));
+        let all = [&rest[..], &numbers[..]].concat();
+        if !start.parts.is_empty()
+            && let Some(shape) = self.shape(&all, count)
         {
-            return Some(Place::Column(wide));
+            return Some(Place { shape, start });
+        }
+        for e in numbers {
+            if let TKind::Int(n) = e.kind {
+                start.number = start.number.checked_add(n)?;
+            }
+        }
+        let shape = self.shape(&rest, count)?;
+        Some(Place { shape, start })
+    }
+
+    /// The parts of a sum: those that go in the start, and the others.
+    fn split(&self, e: &'a TExpr, start: &mut Start<'a>, rest: &mut Vec<&'a TExpr>) -> Option<()> {
+        let e = self.value(e);
+        match &e.kind {
+            TKind::Bin(BinOp::Add, a, b) => {
+                self.split(a, start, rest)?;
+                self.split(b, start, rest)?;
+            }
+            TKind::Bin(BinOp::Sub, a, b) if self.stays(self.value(b)) => {
+                self.split(a, start, rest)?;
+                match self.value(b).kind {
+                    TKind::Int(n) => start.number = start.number.checked_sub(n)?,
+                    _ => start.parts.push((true, self.value(b))),
+                }
+            }
+            TKind::Int(_) => rest.push(e),
+            _ if self.stays(e) => start.parts.push((false, e)),
+            _ => rest.push(e),
+        }
+        Some(())
+    }
+
+    /// What the elements from the sum of `parts` on are to the turn. A row starts
+    /// at `i * n`, and what is added to that has to stay below `n`.
+    fn shape(&self, parts: &[&'a TExpr], count: usize) -> Option<Shape<'a>> {
+        if let [one] = parts
+            && count == 1
+            && self.is_turn(self.value(one))
+        {
+            return Some(Shape::Item);
+        }
+        let sum: Vec<Term> = parts.iter().map(|e| self.sum(e)).collect::<Option<Vec<_>>>()?.concat();
+        if count == 1
+            && let Some(wide) = self.column(&sum)
+        {
+            return Some(Shape::Column(wide));
         }
         let (mut row, mut counters, mut end) = (None, Vec::new(), count as i64);
-        for mut term in self.sum(idx)? {
+        for mut term in sum {
             let counts = |e: &&TExpr| self.is_turn(e) || matches!(e.kind, TKind::Var(v) if self.loops.contains_key(&v));
             let counter = term.by.iter().position(counts).map(|i| term.by.swap_remove(i));
             if !term.by.iter().all(|e| self.stays(e)) {
@@ -114,14 +214,14 @@ impl<'a> Places<'a> {
             }
         }
         let row = row?;
-        self.fits(&row, &counters, end).then_some(Place::Row(row))
+        self.fits(&row, &counters, end).then_some(Shape::Row(row))
     }
 
     /// In `j * n + i`, the turn is the only part that is not a number of rows: it
     /// is what is left when the index is divided by `n`.
-    fn column(&self, idx: &'a TExpr) -> Option<Term<'a>> {
+    fn column(&self, sum: &[Term<'a>]) -> Option<Term<'a>> {
         let wide = self.product(self.wide?)?;
-        let mut parts = self.sum(idx)?;
+        let mut parts = sum.to_vec();
         let turn = parts.iter().position(|t| t.times == 1 && matches!(t.by[..], [e] if self.is_turn(e)))?;
         parts.swap_remove(turn);
         let whole = |part: &Term<'a>| {

@@ -20,7 +20,7 @@ rows = [[1], [2]]
 h = {"a": 1}
 b = Box.new(xs: xs)
 parallel for i in 0...n
-  xs[i + 1] = i  #! E0214
+  xs[i / 2] = i  #! E0214
 end
 parallel for i in 0...n
   fill(xs, i)  #! E0214

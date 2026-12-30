@@ -131,7 +131,7 @@ def places(r):
     """Turns that write near each other. Returns the program, and the places
     that each turn writes and reads."""
     turns = r.randint(2, 5)
-    named = {"w": r.randint(1, 6), "h": r.randint(1, 4)}
+    named = {"w": r.randint(1, 6), "h": r.randint(1, 4), "s": r.randint(0, 9)}
     loops = [("j", r.choice(["w", "h", str(r.randint(1, 6))]))]
     if r.random() < 0.4:
         loops.append(("k", r.choice(["w", "h", str(r.randint(1, 4))])))
@@ -151,8 +151,15 @@ def places(r):
             inside = " + j"
         if r.random() < 0.3:
             inside += f" + {r.randint(0, 2)}"
-        return text + inside
+        text += inside
+        return r.choice(["i", "i", text]) if alone else text
 
+    def after(text):
+        """After a start that is the same for all the turns, or not."""
+        same = r.choice(["s", "s * w", "(w + h)", "3", "s + 2"])
+        return r.choice([f"{same} + {text}", f"{text} + {same}", f"{text} - s", f"{text} - 1", f"i % 2 + {text}", f"s - {text}"])
+
+    alone = r.random() < 0.2
     write = index()
     end = "turns"
     if r.random() < 0.3:
@@ -161,19 +168,23 @@ def places(r):
         count = r.choice([end, end, end, "w", "h", "5"])
         write = r.choice([f"j * {count} + i", f"i + {count} * j", f"j * 2 * {count} + i", f"j * {count} + i + 1", f"j * {count} + i * 2"])
         turns = eval(end, {}, named)
+    if r.random() < 0.4:
+        write = after(write)
     read = r.choice([write, write, index()])
-    lines = ["def work(xs: Int[], w: Int, h: Int, turns: Int)", f"  parallel for i in 0...{end}"]
+    if r.random() < 0.15:
+        read = after(read)
+    lines = ["def work(xs: Int[], w: Int, h: Int, s: Int, turns: Int)", f"  parallel for i in 0...{end}"]
     for depth, (name, count) in enumerate(loops):
         lines.append("  " * (depth + 2) + f"for {name} in 0...{count}")
     lines.append("  " * (len(loops) + 2) + f"xs[{write}] = xs[{read}] + 1")
     lines += ["  " * (depth + 2) + "end" for depth in reversed(range(len(loops)))]
-    lines += ["  end", "end", "", "xs = Array.new(2000, 0)", f"work(xs, {named['w']}, {named['h']}, {turns})", "print(xs.sum)", ""]
+    lines += ["  end", "end", "", "xs = Array.new(2000, 0)", f"work(xs, {named['w']}, {named['h']}, {named['s']}, {turns})", "print(xs.sum)", ""]
 
     def touched(text, i):
         all = [{**named, "i": i}]
         for name, count in loops:
             all = [{**names, name: n} for names in all for n in range(eval(count, {}, named))]
-        return {eval(text, {}, names) for names in all}
+        return {eval(text.replace("/", "//"), {}, names) for names in all}
 
     return "\n".join(lines), [(touched(write, i), touched(read, i)) for i in range(turns)]
 

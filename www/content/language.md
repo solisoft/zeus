@@ -1060,7 +1060,7 @@ print(steps.sum, steps[26])
 
 The result is the one of the same loop without `parallel`. To make sure of it, the compiler refuses a turn that could touch what another one uses:
 
-- A turn can write `xs[i]`, its own element, or a field of it. It can also write [a row](#rows). It cannot write another element, or `push` to an array from outside.
+- A turn can write `xs[i]`, its own element, or a field of it. It can also write [a row or a column](#rows). It cannot write another element, or `push` to an array from outside.
 - It can add to a [total](#totals). It cannot change a variable from outside in another way.
 - It can read everything else. Of an array that the loop writes, it can only read what it writes, and `xs.length`.
 - It can read files. It cannot write them, read the input, `print` or `exit`, nor leave the loop with `break` or `return`. `next` ends the turn.
@@ -1099,7 +1099,28 @@ print(product([1, 2, 3, 4], [5, 6, 7, 8], 2))
 
 The compiler wants to see that no other turn has the element. The index is `i * n + j`, where `j` counts in a loop that stops before `n`, and `n` is a number or a variable that no turn changes. The order of the terms does not matter, and a part can be in a variable, as in `row = i * n`. All the places where the loop uses this array have the same `n`.
 
+A turn can have a column too, `xs[j * n + i]`, when the loop is on `0...n`.
+
 A row can have rows itself, as in `xs[(i * rows + j) * columns + k]`, with `j` in `0...rows` and `k` in `0...columns`.
+
+All of these can go after a start that is the same for all the turns: `xs[start + i]`, `xs[start + i * n + j]` or `xs[i - 1]`. The start is then the same wherever the loop uses this array:
+
+```zeus run
+# Writes `more` in `all`, from `start` on.
+def put_at(all: Int[], more: Int[], start: Int)
+  parallel for i in 0...more.length
+    all[start + i] = more[i] * 10
+  end
+end
+
+let all: Int[] = Array.new(6, 0)
+put_at(all, [1, 2, 3], 2)
+print(all)
+```
+
+```output
+[0, 0, 10, 20, 30, 0]
+```
 
 For [vectors](#vectors), the index is `i * n + j * 8`, where `j` is one of `0...n / 8`. A second loop on `n / 8 * 8...n` does the elements that are left. To compute several vectors in a turn, take steps of 64: `i * n + j * 64 + 8`, with `j` in `0...n / 64`.
 

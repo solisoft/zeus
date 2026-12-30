@@ -18,7 +18,7 @@ parallel for i in 0...n
 end
 parallel for i in 0...n
   for j in 0...n
-    xs[j * n + i + 1] = 1  #! E0214
+    xs[j * n + i / 2] = 1  #! E0214
   end
 end
 parallel for i in 0...n

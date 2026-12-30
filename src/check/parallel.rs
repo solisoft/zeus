@@ -173,11 +173,7 @@ impl Checker<'_> {
         for (v, at) in written.keys().filter_map(|v| Some((v, read.get(v)?))) {
             let name = &self.vars[*v].name;
             let i = &self.vars[turn].name;
-            let idx = match &has[v] {
-                Place::Item => i.clone(),
-                Place::Row(n) => format!("{i} * {} + j", n.text(|e| self.src.slice(e.span).to_string())),
-                Place::Column(n) => format!("j * {} + {i}", n.text(|e| self.src.slice(e.span).to_string())),
-            };
+            let idx = has[v].text(i, |e| self.src.slice(e.span).to_string());
             let msg = format!("the turns write `{name}` at the same time, so a turn can only use `{name}[{idx}]`");
             errors.push(Diag::new("E0214", *at, msg).help("read one array and write another"));
         }
