@@ -16,7 +16,7 @@ use crate::even;
 use crate::ir::*;
 use crate::spirv;
 use crate::sums;
-use crate::tiles;
+use crate::tiles::{self, Tiles};
 
 /// An array that the turns use.
 pub struct Shared {
@@ -40,8 +40,9 @@ impl Shared {
 
 /// A loop for the card. The code finds its numbers in `u`: where the turns
 /// start, how many there are, how wide a row of them is, the same for the loop
-/// inside when it runs `across`, then the `scalars`,
-/// then the length of each array.
+/// inside when it runs `across`, then the `scalars`, then the length of each
+/// array. For tables, those are their rows, and the third number says how many
+/// tables there are.
 pub struct Kernel {
     pub code: String,
     pub scalars: Vec<Scalar>,
@@ -89,12 +90,17 @@ impl Scalar {
 }
 
 /// The loop inside a turn whose turns run at the same time too, by tiles of
-/// `size` by `size`.
+/// `size` by `size`. With `rows`, the turns are tables of so many rows.
 pub struct Across {
+    pub rows: Option<Ends>,
+    pub columns: Ends,
+    pub size: usize,
+}
+
+pub struct Ends {
     pub from: TExpr,
     pub to: TExpr,
     pub inclusive: bool,
-    pub size: usize,
 }
 
 const NUMBERS: &str = "the graphics card has arrays of numbers only";
@@ -242,7 +248,25 @@ fn write(m: &Module, f: &Func, p: &Parallel, ahead: bool) -> Result<Kernel, Vec<
         s.trust(&nest);
         check = nest.check();
     }
-    let mut tiles = if main.total { None } else { tiles::find(turn, &p.turns.own, p.wide.as_ref(), lines) };
+    // There is a turn, and the program stopped before if one of these is 0.
+    let mut some: Vec<&TExpr> = p.wide.iter().collect();
+    for guard in &p.guards {
+        if let TStmt::If { cond: TExpr { kind: TKind::Bin(BinOp::Eq, e, zero), .. }, .. } = guard
+            && matches!(zero.kind, TKind::Int(0))
+        {
+            some.push(e);
+        }
+    }
+    let mut tiles = if main.total { None } else { tiles::find(turn, &p.turns.own, &some, lines) };
+    // Three loops, when the last two are worth tiles: the card runs all the
+    // tables of the first one together.
+    let mut deep = None;
+    if matches!(p.from.kind, TKind::Int(0))
+        && let Some(t) = &tiles
+        && let Some(inside) = t.inside(&p.turns.own, &some)
+    {
+        deep = tiles.replace(inside);
+    }
     let start = match &mut tiles {
         None => {
             let line = format!("{} = u.start + i32(turn);", main.var(turn));
@@ -254,6 +278,11 @@ fn write(m: &Module, f: &Func, p: &Parallel, ahead: bool) -> Result<Kernel, Vec<
             let shared = t.shared.take();
             main.tile = shared.as_ref().map(|s| Tile { on: s.on.clone(), at: (0, 0), loads: HashMap::new() });
             let mut start = Vec::new();
+            if deep.is_some() {
+                start.push(format!("{} = deep;", main.var(turn)));
+            }
+            let turn = deep.as_ref().map_or(turn, |d| d.var);
+            let first = deep.as_ref().map_or(&[][..], |d| d.before);
             for d in 0..if main.tile.is_some() { TILE } else { 1 } {
                 if let Some(tile) = &mut main.tile {
                     tile.at = (d, d);
@@ -263,11 +292,12 @@ fn write(m: &Module, f: &Func, p: &Parallel, ahead: bool) -> Result<Kernel, Vec<
                 start.push(format!("{column} = u.start2 + min(column + {d}, i32(u.turns2) - 1);"));
             }
             match shared {
-                None => [t.before, t.body].iter().for_each(|lines| s.lines(&mut main, lines)),
+                None => [first, t.before, t.body].iter().for_each(|lines| s.lines(&mut main, lines)),
                 Some(shared) => {
+                    s.tile(&mut main, first);
                     s.tile(&mut main, t.before);
                     s.tile(&mut main, shared.first);
-                    s.one_by_one(&mut main, (turn, t.var), &[t.before, shared.first], shared.then);
+                    s.one_by_one(&mut main, (turn, t.var), &[first, t.before, shared.first], shared.then);
                 }
             }
             s.filled(t.body);
@@ -306,8 +336,18 @@ fn write(m: &Module, f: &Func, p: &Parallel, ahead: bool) -> Result<Kernel, Vec<
         Some(_) => (
             format!("{SIDE}, {SIDE}"),
             format!(
-                "let row = i32(id.y) * {size};\n  let column = i32(id.x) * {size};\n  \
-                 if (row >= i32(u.turns) || column >= i32(u.turns2)) {{ return; }}"
+                "{} * {size};\n  let column = i32(id.x) * {size};\n  \
+                 if (row >= i32(u.turns) || column >= i32(u.turns2)) {{ return; }}",
+                if deep.is_some() {
+                    let tiles = SIDE * size;
+                    format!(
+                        "let high = (u.turns + {}u) / {tiles}u * {SIDE}u;\n  let deep = i32(id.y / high);\n  \
+                         let row = i32(id.y % high)",
+                        tiles - 1
+                    )
+                } else {
+                    "let row = i32(id.y)".into()
+                }
             ),
         ),
     };
@@ -323,7 +363,8 @@ fn write(m: &Module, f: &Func, p: &Parallel, ahead: bool) -> Result<Kernel, Vec<
         code += "  if (bad) { atomicStore(&flag, 1u); }\n";
     }
     code += "}\n";
-    let across = tiles.map(|t| Across { from: t.from.clone(), to: t.to.clone(), inclusive: t.inclusive, size });
+    let one = |t: Tiles| Ends { from: t.from.clone(), to: t.to.clone(), inclusive: t.inclusive };
+    let across = tiles.map(|t| Across { rows: deep.map(one), columns: one(t), size });
     Ok(Kernel { code, scalars: s.scalars, arrays: s.arrays, across, check })
 }
 

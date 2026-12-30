@@ -420,6 +420,52 @@ def rows(r, n):
     ]
 
 
+def tables(r, n):
+    """A loop on tables, with their rows and their columns inside: the card may
+    run all of it together, such as the heads of a language model."""
+    g, h, w, deep = r.choice([1, 2, 3, 5]), r.choice([0, 1, 4, 31, 32, 33]), r.choice([1, 3, 32, 37]), r.choice([0, 1, 2, 9])
+    f = r.random() < 0.7
+    kind, number = ("Float32", lambda e: f"({e}).to_f32") if f else ("Int", lambda e: f"({e})")
+    one, two, out = f"one{n}", f"two{n}", f"out{n}"
+    more = r.choice([1, 1, 2, 3])
+    room = max(g * h * w * more, 3) + r.choice([0, 0, 7])
+    size = (g + h + w + 3) * max(deep, 1) * 2 + g * (h + 1) * w
+    # Each table is a part of the array, or some of the columns of a large one.
+    place = r.choice(["(g * h + t) * w + u", "(g * h + t) * w + u", "g * h * w + t * w + u", "(t * tables + g) * w + u", "t * (tables * w) + g * w + u"])
+    if more > 1:
+        place = r.choice(["((t * tables + g) * more + nth) * w + u", "((g * more + nth) * h + t) * w + u"])
+    a = r.choice([f"{one}[t * deep + kk]", f"{one}[(t + g) * deep + kk]", f"{one}[kk + g]", f"{one}[t * w + kk]"])
+    b = r.choice([f"{two}[u * deep + kk]", f"{two}[(u + g) * deep + kk]", f"{two}[kk + u]", f"{two}[kk * w + u]"])
+    before = r.choice([[], [], ["base = g * 3"], ["base = g * 3 + more"]])
+    value = "sum" if not before else f"sum + {number('base')}"
+    body = [
+        f"let sum: {kind} = {number(r.choice(['0', 'u', 'g']))}",
+        "for kk in 0...deep",
+        r.choice([f"  sum += {a} * {b}", f"  sum += {a} - {b}"]),
+        "end",
+        *r.choice([[], [f"sum = {number('t')} if u {r.choice(['<=', '>'])} t + nth"]]),
+        f"{out}[{place}] = {value}",
+    ]
+    lines = [
+        *[f"let {xs}: {kind}[] = Array.new({k}, 0)" for xs, k in ((one, size), (two, size), (out, room))],
+        f"for q in 0...{size}",
+        *[f"  {xs}[q] = {number(f'q * {m} % 31 - 9')}" + (" / 4" if f else "") for xs, m in ((one, 7), (two, 11))],
+        "end",
+        *[f"{name} = {v}" for name, v in (("tables", g), ("h", h), ("w", w), ("deep", deep), ("more", more))],
+        "for nth in 0...more",
+        "  gpu for g in 0...tables",
+        *["    " + l for l in before],
+        "    for t in 0...h",
+        "      for u in 0...w",
+        *["        " + l for l in body],
+        "      end",
+        "    end",
+        "  end",
+        "end",
+    ]
+    return [*lines, f"print({out})"]
+
+
 def fours(r, n):
     """Products of small numbers, which a card may do four at a time."""
     h, w, deep = r.choice([1, 3, 4, 9]), r.choice([1, 2, 4, 7]), r.choice([0, 1, 3, 4, 8, 32, 33, 70])
@@ -545,7 +591,7 @@ def program(r):
         elif way < 0.42:
             lines += large(r)
         elif way < 0.54:
-            lines += rows(r, len(lines))
+            lines += (rows if r.random() < 0.6 else tables)(r, len(lines))
         elif way < 0.62:
             lines += fours(r, len(lines))
         elif way < 0.67:

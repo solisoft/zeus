@@ -735,6 +735,9 @@ static int groups_of(int32_t kernel, uint32_t size[2]) {
   uint32_t *u = z_card.numbers;
   if (k->tile) {
     size[0] = over(u[4], SIDE * (uint32_t)k->tile), size[1] = over(u[1], SIDE * (uint32_t)k->tile);
+    // Tables go one below the other.
+    if (u[2] && size[1] > 65535 / u[2]) return 0;
+    if (u[2]) size[1] *= u[2];
   } else {
     uint32_t groups = over(u[1], GROUP);
     size[0] = groups < 65535 ? groups : 65535, size[1] = over(groups, 65535);

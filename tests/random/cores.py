@@ -175,6 +175,19 @@ def places(r):
         end = r.choice(["w", "h", "w * h", "6"])
         count = r.choice([end, end, end, "w", "h", "5"])
         write = r.choice([f"j * {count} + i", f"i + {count} * j", f"j * 2 * {count} + i", f"j * {count} + i + 1", f"j * {count} + i * 2"])
+        if r.random() < 0.6:
+            # Several columns side by side for each turn.
+            size, row, one = r.choice([(loops[-1][1], "j", loops[-1][0]), (loops[0][1], loops[-1][0], "j")])
+            size = r.choice([size, size, size, "w", "3", f"{size} * s"])
+            row = r.choice([row, row, "(j + 1)", "2", f"s * {row}"])
+            inside = r.choice([f" + {one}", f" + {one}", "", " + 1", f" + {one} + 1", f" + {one} * 2"])
+            write = r.choice([
+                f"({row} * {count} + i) * {size}{inside}",
+                f"(i + {count} * {row}) * ({size}){inside}",
+                f"{row} * {count} * {size} + i * {size}{inside}",
+                f"({row} * ({size}) * {count}) + ({size}) * i{inside}",
+                f"(({row} * {count} + i) * {size} + s) * 2{inside}",
+            ])  # fmt: skip
         turns = eval(end, {}, named)
     if r.random() < 0.4:
         write = after(write)

@@ -32,6 +32,19 @@ pub struct Tiles<'a> {
     pub shared: Option<Shared<'a>>,
 }
 
+impl<'a> Tiles<'a> {
+    /// The loop inside and the one in it, when they are worth tiles by themselves:
+    /// the turns of the first loop are then tables, such as the heads of a language
+    /// model, each with a product of matrices. A small table would leave most of
+    /// the card without work.
+    pub fn inside(&self, own: &std::ops::Range<usize>, some: &[&TExpr]) -> Option<Tiles<'a>> {
+        let some = [some, &[self.to]].concat();
+        let small = |t: &Tiles| matches!(t.to.kind, TKind::Int(..32));
+        let t = find(self.var, own, &some, self.body).filter(|t| t.shared.is_some())?;
+        (simple(self.before) && !small(self) && !small(&t)).then_some(t)
+    }
+}
+
 /// How a tile reads once what its pairs share.
 pub struct Shared<'a> {
     /// On what each variable depends: the row, the column.
@@ -46,13 +59,8 @@ pub struct Shared<'a> {
 /// What a value depends on: the row, the column.
 pub type On = (bool, bool);
 
-/// `wide` when the turns are those of `0...wide`.
-pub fn find<'a>(
-    turn: usize,
-    own: &std::ops::Range<usize>,
-    wide: Option<&TExpr>,
-    lines: &'a [TStmt],
-) -> Option<Tiles<'a>> {
+/// None of the numbers `some` is 0.
+pub fn find<'a>(turn: usize, own: &std::ops::Range<usize>, some: &[&TExpr], lines: &'a [TStmt]) -> Option<Tiles<'a>> {
     let (last, before) = lines.split_last()?;
     let TStmt::ForRange { var, from, to, inclusive, body } = last else { return None };
     // The bounds are the same for all the rows, and the program knows them
@@ -109,7 +117,7 @@ pub fn find<'a>(
         }
     });
     good &= !spots.is_empty()
-        && spots.values().all(|all| values.apart(*var, all) || columns(*var, (from, to, *inclusive), wide, body, all));
+        && spots.values().all(|all| values.apart(*var, all) || columns(*var, (from, to, *inclusive), some, body, all));
     if !good {
         return None;
     }
@@ -128,7 +136,7 @@ pub fn find<'a>(
 fn columns<'a>(
     var: usize,
     (from, to, inclusive): (&'a TExpr, &'a TExpr, bool),
-    rows: Option<&TExpr>,
+    some: &[&TExpr],
     body: &'a [TStmt],
     all: &[&'a TExpr],
 ) -> bool {
@@ -140,8 +148,7 @@ fn columns<'a>(
     });
     let wide = (!inclusive && matches!(from.kind, TKind::Int(0..))).then_some(to);
     let places = Places::new(var, own, wide, body);
-    // There is a row, so their number is not 0.
-    let sure = |e: &&TExpr| rows.is_some_and(|rows| same(e, rows));
+    let sure = |e: &&TExpr| some.iter().any(|n| same(e, n));
     let mut each = all.iter().map(|idx| places.of(idx, 1).filter(|p| p.needs.iter().all(sure)));
     let first = each.next().flatten();
     first.is_some_and(|first| each.all(|p| p.as_ref() == Some(&first)))

@@ -1103,6 +1103,8 @@ A turn can have a column too, `xs[j * n + i]`, when the loop is on `0...n`.
 
 A row can have rows itself, as in `xs[(i * rows + j) * columns + k]`, with `j` in `0...rows` and `k` in `0...columns`. A turn can also leave a part of its row to nobody: `j` in `1...n - 1` leaves both ends, and `xs[(i * heads + head) * n + j]` is one row out of `heads`. The program then looks before the loop that `heads` is not 0.
 
+In the same way, a turn can have several columns side by side: `xs[(row * n + i) * m + k]`, with `k` in `0...m`, when the loop is on `0...n`.
+
 All of these can go after a start that is the same for all the turns: `xs[start + i]`, `xs[start + i * n + j]` or `xs[i - 1]`. The start is then the same wherever the loop uses this array:
 
 ```zeus run
@@ -1259,6 +1261,8 @@ print(product([1, 2, 3, 4], [5, 6, 7, 8], 2))
 ```output
 [19, 22, 43, 50]
 ```
+
+It does the same for three loops, one in the other, when each turn of the first one is such a product. One loop on ten tables is faster than ten loops on one.
 
 To start a loop there and wait for it takes about 0.05 ms in a program and 0.2 in a browser, and the first trip of an array more. A loop that the cores do in less stays faster with `parallel for`.
 

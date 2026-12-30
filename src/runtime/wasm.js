@@ -325,7 +325,7 @@ async function open({ memory, asked, loops }) {
       if (!pipeline) throw new Error("this card cannot run it");
       const u = new Uint32Array(bytes(at, loops[kernel].words * 4).slice().buffer);
       const { tile } = loops[kernel];
-      let across = Math.ceil(u[4] / tile / SIDE), down = Math.ceil(u[1] / tile / SIDE);
+      let across = Math.ceil(u[4] / tile / SIDE), down = Math.ceil(u[1] / tile / SIDE) * (u[2] || 1);
       if (!tile) {
         const groups = Math.ceil(u[1] / GROUP);
         across = Math.min(groups, 65535);
@@ -334,7 +334,7 @@ async function open({ memory, asked, loops }) {
       }
       // The loops inside a turn have their ends in these numbers: its time says
       // something as long as none is twice what it was.
-      turns = u[1] * (tile ? u[4] : 1);
+      turns = u[1] * (tile ? u[4] * (u[2] || 1) : 1);
       numbers = Int32Array.from(u.subarray(5, u.length - count));
       const time = known[kernel];
       if (loops[kernel].sure && time && numbers.every((n, i) => n <= Math.max(0, time.numbers[i] * 2))) takes = time.turn * turns;

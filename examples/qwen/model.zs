@@ -157,6 +157,7 @@ struct Model
     # What the steps give to each other, with room for the largest one.
     heads = @heads
     groups = @groups
+    shared = heads / groups
     part = @part
     most = [@layers[0].up.rows, heads * part].max * count
     let made: Float32[] = Array.new(x.length, 0)
@@ -176,12 +177,12 @@ struct Model
       layer.answers.multiplied(one, near, steps, 0, count)
       turn(layer.answered, one, layer.answers_level, @small, @across, @along, part / 2, @seen, @seen, groups, count)
       layer.carries.multiplied(layer.carried, near, steps, @seen, count)
-      for h in 0...heads
-        match_all(rows, two, layer.answered, h, heads, h * groups / heads, groups, part, @seen, past, count)
+      for h in 0...shared
+        match_all(rows, two, layer.answered, h, shared, groups, part, @seen, past, count)
       end
       chances(parts, rows, past, heads * count)
-      for h in 0...heads
-        take_all(one, parts, layer.carried, h, heads, h * groups / heads, groups, part, past, count)
+      for h in 0...shared
+        take_all(one, parts, layer.carried, h, shared, groups, part, past, count)
       end
       shrink(near, steps, one, count * heads * part / 32)
       layer.joins.multiplied(made, near, steps, 0, count)

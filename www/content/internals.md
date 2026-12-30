@@ -83,7 +83,7 @@ A table in `src/runtime/card.c` knows which arrays are on the card, and which si
 
 WebGPU gives its answers between two tasks of a page, and a function that waits for one never ends its own. So a worker talks to the card, and the page watches a number in the memory that they share. A browser looks at the card every 2 ms, unless somebody asks it something: the worker asks for nothing again and again, and the answer comes in 0.2 ms.
 
-When a turn is a loop itself, `src/tiles.rs` looks if its turns need each other. If each has its own elements, the card runs a turn for each pair of row and column. When the pairs read the same elements, as in a product of matrices, one turn of the card takes 4 rows by 4 columns and reads each element once, which is three times as fast.
+When a turn is a loop itself, `src/tiles.rs` looks if its turns need each other. If each has its own elements, the card runs a turn for each pair of row and column. When the pairs read the same elements, as in a product of matrices, one turn of the card takes 4 rows by 4 columns and reads each element once, which is three times as fast. With a third loop around, the tables go to the card in one piece, one below the other.
 
 ## How an index is checked
 

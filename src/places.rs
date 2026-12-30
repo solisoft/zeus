@@ -1,8 +1,10 @@
 //! Which elements of an array belong to one turn of a parallel loop: `xs[i]`, or
 //! a row, `xs[i * n + j]` where `j` is one of `0...n`. No other turn has them.
 //! A row can have rows itself, as in `xs[(i * n + j) * m + k]`. A turn can have a
-//! column too, `xs[j * n + i]`, when the loop is on `0...n`. All of them can go
-//! after a start that is the same for all the turns, as in `xs[start + i]`.
+//! column too, `xs[j * n + i]`, when the loop is on `0...n`, or several of them
+//! side by side, `xs[(j * n + i) * m + k]` where `k` is one of `0...m`. All of
+//! them can go after a start that is the same for all the turns, as in
+//! `xs[start + i]`.
 
 use std::collections::{HashMap, HashSet};
 
@@ -34,6 +36,8 @@ enum Shape<'a> {
     Row(Term<'a>),
     /// A column of a table with rows of this many elements.
     Column(Term<'a>),
+    /// The same, when each element is itself this many.
+    Band(Term<'a>, Term<'a>),
 }
 
 /// Products that are added up, and a number.
@@ -59,6 +63,7 @@ impl Place<'_> {
             Shape::Item => i.to_string(),
             Shape::Row(n) => format!("{i} * {} + j", n.text(&text)),
             Shape::Column(n) => format!("j * {} + {i}", n.text(&text)),
+            Shape::Band(n, m) => format!("(j * {} + {i}) * {} + k", n.text(&text), m.text(&text)),
         };
         let (less, more): (Vec<_>, Vec<_>) = self.start.parts.iter().partition(|t| t.times < 0);
         let mut out: String = more.iter().map(|t| t.text(&text) + " + ").collect();
@@ -101,6 +106,12 @@ impl<'a> Term<'a> {
     pub fn text(&self, text: impl Fn(&TExpr) -> String) -> String {
         let number = (self.times != 1 || self.by.is_empty()).then(|| self.times.to_string());
         number.into_iter().chain(self.by.iter().map(|e| text(e))).collect::<Vec<_>>().join(" * ")
+    }
+    /// Is it `o` times something?
+    fn holds(&self, o: &Term<'a>) -> bool {
+        let mut left = self.by.clone();
+        let has = o.by.iter().all(|e| left.iter().position(|b| same(e, b)).map(|i| left.swap_remove(i)).is_some());
+        has && o.times != 0 && self.times % o.times == 0
     }
     /// Its value, when it is one number.
     fn known(&self) -> Option<i64> {
@@ -188,6 +199,14 @@ impl<'a> Places<'a> {
         {
             return Some(Shape::Column(wide));
         }
+        if let Some(row) = self.row(sum, count, needs) {
+            return Some(Shape::Row(row));
+        }
+        needs.clear();
+        self.band(sum, count, needs)
+    }
+
+    fn row(&self, sum: &[Term<'a>], count: usize, needs: &mut Vec<&'a TExpr>) -> Option<Term<'a>> {
         let (mut row, mut counters, mut end) = (None, Vec::new(), count as i64);
         for mut term in sum.iter().cloned() {
             let counts = |e: &&TExpr| self.is_turn(e) || matches!(e.kind, TKind::Var(v) if self.loops.contains_key(&v));
@@ -206,7 +225,19 @@ impl<'a> Places<'a> {
             }
         }
         let row = row?;
-        self.fits(&row, &counters, end, needs).then_some(Shape::Row(row))
+        self.fits(&row, &counters, end, needs).then_some(row)
+    }
+
+    /// In `(j * n + i) * m + k`, what is left when the index is divided by `n * m`
+    /// is a row of the table `i * m + k`.
+    fn band(&self, sum: &[Term<'a>], count: usize, needs: &mut Vec<&'a TExpr>) -> Option<Shape<'a>> {
+        let wide = self.product(self.wide?)?;
+        let turn = |t: &&Term<'a>| t.by.iter().any(|e| self.is_turn(e));
+        let mut size = sum.iter().find(turn)?.clone();
+        size.by.swap_remove(size.by.iter().position(|e| self.is_turn(e))?);
+        let whole = wide.times(&size)?;
+        let (rows, rest): (Vec<_>, Vec<_>) = sum.iter().cloned().partition(|t| !turn(&t) && t.holds(&whole));
+        (!rows.is_empty() && self.row(&rest, count, needs)? == size).then_some(Shape::Band(wide, size))
     }
 
     /// In `j * n + i`, the turn is the only part that is not a number of rows: it
@@ -216,13 +247,7 @@ impl<'a> Places<'a> {
         let mut parts = sum.to_vec();
         let turn = parts.iter().position(|t| t.times == 1 && matches!(t.by[..], [e] if self.is_turn(e)))?;
         parts.swap_remove(turn);
-        let whole = |part: &Term<'a>| {
-            let mut left = part.by.clone();
-            let has =
-                wide.by.iter().all(|e| left.iter().position(|b| same(e, b)).map(|i| left.swap_remove(i)).is_some());
-            has && wide.times != 0 && part.times % wide.times == 0
-        };
-        (!parts.is_empty() && parts.iter().all(whole)).then_some(wide)
+        (!parts.is_empty() && parts.iter().all(|part| part.holds(&wide))).then_some(wide)
     }
 
     /// Are the counters and the numbers up to `end` below `size`? One counter goes

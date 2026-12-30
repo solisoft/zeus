@@ -157,15 +157,16 @@ def turn(
   end
 end
 
-# How well what one head asks goes with the answer of each piece so far. Each row
-# of `rows` is a piece, which only sees those up to itself.
+# How well what a head asks goes with the answer of each piece so far. A head has
+# one row of `rows` for each piece, which only sees those up to itself. The heads
+# are by groups of `shared`, which have the same answers: this does one head of
+# each group.
 def match_all(
   rows: Float32[],
   asked: Float32[],
   answered: Float32[],
   head: Int,
-  heads: Int,
-  group: Int,
+  shared: Int,
   groups: Int,
   part: Int,
   seen: Int,
@@ -173,16 +174,17 @@ def match_all(
   count: Int
 )
   scale = 1 / part.to_f32.sqrt
-  first = head * count * past
-  gpu for t in 0...count
-    for u in 0...past
-      let sum: Float32 = 0
-      for i in 0...part
-        sum += asked[(t * heads + head) * part + i] * answered[(u * groups + group) * part + i]
+  gpu for g in 0...groups
+    for t in 0...count
+      for u in 0...past
+        let sum: Float32 = 0
+        for i in 0...part
+          sum += asked[((t * groups + g) * shared + head) * part + i] * answered[(u * groups + g) * part + i]
+        end
+        let score: Float32 = -1000000
+        score = sum * scale if u <= seen + t
+        rows[((g * shared + head) * count + t) * past + u] = score
       end
-      let score: Float32 = -1000000
-      score = sum * scale if u <= seen + t
-      rows[first + t * past + u] = score
     end
   end
 end
@@ -205,28 +207,27 @@ def chances(out: Float32[], rows: Float32[], past: Int, count: Int)
   end
 end
 
-# What one head takes from the pieces that it sees.
+# What these heads take from the pieces that they see.
 def take_all(
   taken: Float32[],
   rows: Float32[],
   carried: Float32[],
   head: Int,
-  heads: Int,
-  group: Int,
+  shared: Int,
   groups: Int,
   part: Int,
   past: Int,
   count: Int
 )
-  first = head * part
-  from = head * count * past
-  gpu for t in 0...count
-    for i in 0...part
-      let sum: Float32 = 0
-      for u in 0...past
-        sum += rows[from + t * past + u] * carried[(u * groups + group) * part + i]
+  gpu for g in 0...groups
+    for t in 0...count
+      for i in 0...part
+        let sum: Float32 = 0
+        for u in 0...past
+          sum += rows[((g * shared + head) * count + t) * past + u] * carried[(u * groups + g) * part + i]
+        end
+        taken[((t * groups + g) * shared + head) * part + i] = sum
       end
-      taken[first + t * heads * part + i] = sum
     end
   end
 end

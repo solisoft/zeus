@@ -937,14 +937,21 @@ impl<'a> Gen<'a> {
         match &k.across {
             None => numbers.extend(["0".into(), "1".into()]),
             Some(a) => {
-                let (from, to) = (self.expr(&a.from), self.expr(&a.to));
-                let some = self.tmp(&format!("icmp {} i64 {from}, {to}", if a.inclusive { "sle" } else { "slt" }));
-                let count = self.tmp(&format!("sub i64 {to}, {from}"));
-                let count = self.tmp(&format!("add i64 {count}, {}", a.inclusive as i32));
-                let count = self.tmp(&format!("select i1 {some}, i64 {count}, i64 0"));
-                small(self, &to);
-                numbers.extend([small(self, &from), small(self, &count)]);
-                turns = self.tmp(&format!("mul i64 {turns}, {count}"));
+                let mut one = |g: &mut Self, a: &card::Ends| {
+                    let (from, to) = (g.expr(&a.from), g.expr(&a.to));
+                    let some = g.tmp(&format!("icmp {} i64 {from}, {to}", if a.inclusive { "sle" } else { "slt" }));
+                    let count = g.tmp(&format!("sub i64 {to}, {from}"));
+                    let count = g.tmp(&format!("add i64 {count}, {}", a.inclusive as i32));
+                    let count = g.tmp(&format!("select i1 {some}, i64 {count}, i64 0"));
+                    small(g, &to);
+                    turns = g.tmp(&format!("mul i64 {turns}, {count}"));
+                    [small(g, &from), small(g, &count)]
+                };
+                if let Some(rows) = &a.rows {
+                    let [from, count] = one(self, rows);
+                    numbers = vec![from, count, numbers[1].clone()];
+                }
+                numbers.extend(one(self, &a.columns));
             }
         }
         for card::Scalar { var, path, ty: t } in &k.scalars {
