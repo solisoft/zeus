@@ -39,6 +39,6 @@ They meet in a shared library: `zeus build --lib` compiles functions that a [C p
 
 ## What to expect
 
-On arrays Zeus runs at about the speed of C: a prime sieve over 50 million entries takes 243 ms, against 264 ms in C. Called from Soli, it counts the words of a text about 180 times faster than Soli does. On code that is only integer arithmetic there is less to gain, because Soli compiles it too. A program of a hundred lines builds in about 80 ms, and `zeus check` finds its errors in one. [Performance](/docs/performance) has the measurements and how to repeat them.
+On arrays Zeus runs at about the speed of C: a prime sieve over 50 million entries takes 243 ms, against 264 ms in C. Called from Soli, it counts the words of a text about 180 times faster than Soli does. On code that is only integer arithmetic there is less to gain, because Soli compiles it too. A program of a hundred lines builds in about 80 ms, and `zeus check` finds its errors in one. [Performance](/docs/performance) has the measurements and how to repeat them. A loop can also go to [all the cores](/docs/language#several-cores), or to [the graphics card](/docs/language#the-graphics-card) in a browser.
 
-Zeus runs on Linux and macOS. The [changelog](/docs/changelog) says what each version brings, and the [specification](/docs/specification#the-promise) what will not change. [What is missing](/docs/language#not-in-the-language-yet) is listed with the language.
+Zeus runs on Linux, macOS and [Windows](/docs/getting-started#on-windows). The [changelog](/docs/changelog) says what each version brings, and the [specification](/docs/specification#the-promise) what will not change. [What is missing](/docs/language#not-in-the-language-yet) is listed with the language.

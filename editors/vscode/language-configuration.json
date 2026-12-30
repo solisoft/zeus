@@ -10,7 +10,7 @@
   "surroundingPairs": [["{", "}"], ["[", "]"], ["(", ")"], ["\"", "\""]],
   "wordPattern": "(-?\\d*\\.\\d\\w*)|([A-Za-z_]\\w*[?!]?)",
   "indentationRules": {
-    "increaseIndentPattern": "^\\s*(?:(?:export\\s+)?(?:def|struct|enum)\\b|(?:if|unless|elsif|while|for|match|when|catch|rescue)\\b|(?:else|try|begin|arena|finally|case)\\b|parallel\\s+for\\b|.*=\\s*(?:if|match|case|try|begin)\\b|.*\\bdo(?:\\s*\\|[^|]*\\|)?\\s*(?:#.*)?$|.*[\\{\\[\\(]\\s*$)(?!.*\\bend\\s*$)",
+    "increaseIndentPattern": "^\\s*(?:(?:export\\s+)?(?:def|struct|enum)\\b|(?:if|unless|elsif|while|for|match|when|catch|rescue)\\b|(?:else|try|begin|arena|finally|case)\\b|(?:parallel|gpu)\\s+for\\b|.*=\\s*(?:if|match|case|try|begin)\\b|.*\\bdo(?:\\s*\\|[^|]*\\|)?\\s*(?:#.*)?$|.*[\\{\\[\\(]\\s*$)(?!.*\\bend\\s*$)",
     "decreaseIndentPattern": "^\\s*(?:(?:end|else|elsif|when|catch|rescue|finally)\\b|[\\}\\]\\)])"
   }
 }

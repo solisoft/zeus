@@ -47,7 +47,7 @@ zeus context file.zs name         # what is needed to change one function
 zeus lsp                          # the language server, for an editor
 ```
 
-It is tested on Linux and macOS. From version 1.0 on, a program keeps its meaning:
+It is tested on Linux, macOS and Windows. From version 1.0 on, a program keeps its meaning:
 the [specification](www/content/specification.md) says what will not change.
 `Zeus.load`, which opens a library from Soli, is not in a released version of
 Soli yet.

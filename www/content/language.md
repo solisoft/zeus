@@ -1347,4 +1347,4 @@ A program that uses only what the two languages share prints the same thing in b
 
 ## Not in the language yet
 
-Threads that live longer than a loop, GPU code. There are no classes: a struct has [methods](#methods), but no parent. The compiler runs on Linux, macOS and [Windows](/docs/getting-started#on-windows).
+Threads that live longer than a loop, and [the graphics card](#the-graphics-card) outside of a browser: there, `gpu for` runs on the cores. There are no classes: a struct has [methods](#methods), but no parent. The compiler runs on Linux, macOS and [Windows](/docs/getting-started#on-windows).
