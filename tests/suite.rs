@@ -32,11 +32,16 @@ fn zeus(args: &[&str]) -> Output {
 /// The same, for a program that asks for `ZEUS`.
 fn compiler_for(c: &mut Command) -> &mut Command {
     c.env("ZEUS", env!("CARGO_BIN_EXE_zeus"))
+        .env("PYTHONUTF8", "1")
         .env("XDG_CACHE_HOME", env!("CARGO_TARGET_TMPDIR"))
         .env("PYTHONDONTWRITEBYTECODE", "1")
 }
 fn text(b: &[u8]) -> String {
     String::from_utf8_lossy(b).into_owned()
+}
+/// What a program in C says: its lines end as those of the system do.
+fn said(out: &Output) -> String {
+    (text(&out.stdout) + &text(&out.stderr)).replace("\r\n", "\n")
 }
 fn root(p: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(p)
@@ -51,6 +56,7 @@ fn python(args: &[&str], folder: &Path) -> Output {
     Command::new(PYTHON)
         .current_dir(folder)
         .envs([("PYTHONPATH", root("python").as_os_str()), ("PYTHONDONTWRITEBYTECODE", "1".as_ref())])
+        .env("PYTHONUTF8", "1")
         .args(args)
         .output()
         .expect("python3 starts")
@@ -557,7 +563,9 @@ fn knows_which_file_it_talks_about() {
     write("lib/b.zs", "\nexport def at(i: Int) -> Int\n  [5, 6][i]\nend\n");
 
     let json = text(&zeus(&["check", &main, "--json"]).stdout);
-    let a = tmp.file("lib/a.zs");
+    // An imported file is shown with `/`, as it is written in the program.
+    let shown = |name: &str| if cfg!(windows) { tmp.file(name).replace('\\', "/") } else { tmp.file(name) };
+    let a = shown("lib/a.zs");
     assert!(
         json.contains("\"fix\":{\"span\":{\"start\":55,\"end\":59,\"line\":3,\"column\":8}") && json.contains(&a),
         "{json}"
@@ -569,7 +577,7 @@ fn knows_which_file_it_talks_about() {
     assert_eq!(read(&main), before);
 
     let out = zeus(&["run", &main]);
-    let b = tmp.file("lib/b.zs");
+    let b = shown("lib/b.zs");
     assert_eq!(text(&out.stderr), format!("error: index 3 is out of bounds (length 2)\n  --> {b}:3:10\n"));
     assert!(text(&zeus(&["context", &main, "at"]).stdout).starts_with(&format!("# in {b}\n")));
 
@@ -607,6 +615,29 @@ fn gives_the_context_of_a_function() {
     assert!(out.contains("# called by: main\n# calls: def reversed<T>(xs: T[]) -> T[]\n"), "{out}");
 }
 
+/// Linux on ARM leaves anything above a small value that crosses: only what is
+/// given to C can be said to be filled.
+#[test]
+fn assumes_nothing_of_small_values() {
+    let tmp = Temp::new("small");
+    let main = tmp.file("small.zs");
+    let source = "extern def flip(a: Bool) -> Bool\nextern def less(a: Int8) -> Int8\n\n\
+                  export def f(a: Bool, b: Byte, c: Int8, d: Int16) -> Int\n  \
+                  return 1 if flip(a) || \"x\".includes?(\"y\")\n\n  b + less(c) + d\nend\n";
+    std::fs::write(&main, source).unwrap();
+    let out = zeus(&["build", &main, "--lib", "--emit-ir"]);
+    let ir = text(&out.stdout);
+    for part in [
+        "@\"zx_f\"(ptr %arena, i8 %a0, i8 %a1, i8 %a2, i16 %a3, ptr %out)",
+        "declare i1 @flip(i1 zeroext)",
+        "declare i8 @less(i8 signext)",
+        "call i8 @less(i8 signext ",
+        "declare i1 @zs_str_has(ptr, ptr)",
+    ] {
+        assert!(ir.contains(part), "{part} is missing: {}\n{ir}", text(&out.stderr));
+    }
+}
+
 #[test]
 fn builds_a_library_for_c() {
     let tmp = Temp::new("lib");
@@ -630,7 +661,7 @@ fn builds_a_library_for_c() {
         .unwrap();
     assert!(cc.status.success(), "{}", text(&cc.stderr));
     let run = Command::new(&host).output().unwrap();
-    assert_eq!(text(&run.stdout) + &text(&run.stderr), "host ok\n");
+    assert_eq!(said(&run), "host ok\n");
 }
 
 /// The threads of parallel loops survive a call, and not the library: see
@@ -650,7 +681,7 @@ fn keeps_threads_between_calls() {
     assert!(cc.status.success(), "{}", text(&cc.stderr));
     for threads in ["2", "5", "16"] {
         let run = Command::new(&host).arg(&so).env("ZEUS_THREADS", threads).output().unwrap();
-        assert_eq!(text(&run.stdout) + &text(&run.stderr), "threads ok\n", "with {threads} threads");
+        assert_eq!(said(&run), "threads ok\n", "with {threads} threads");
     }
 }
 

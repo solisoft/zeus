@@ -1,8 +1,9 @@
 // The demos of the site: each one compares two programs that do the same.
 // demos.mjs FOLDER OF ZEUS, FOLDER OF JAVASCRIPT
 import assert from "node:assert";
+import { pathToFileURL } from "node:url";
 const [zeus, plain] = process.argv.slice(2);
-const both = (name) => Promise.all([zeus, plain].map((folder) => import(`${folder}/${name}.js`)));
+const both = (name) => Promise.all([zeus, plain].map((folder) => import(pathToFileURL(`${folder}/${name}.js`))));
 const near = (a, b, by) => assert(a.length === b.length && a.every((x, i) => Math.abs(x - b[i]) <= by));
 const width = 90, size = width * 60;
 const chance = (n, of) => Float32Array.from({ length: n }, (_, i) => ((i * 7919) % 9973) / 9973 * of);

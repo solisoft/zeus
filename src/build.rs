@@ -87,7 +87,9 @@ fn clang(cmd: &mut Command) -> Result<(), String> {
                         it, to put first in the PATH"
                 .into());
         }
-        return Err(format!("clang refused what Zeus generated. This is a bug in Zeus.\n{text}"));
+        // Where Microsoft's linker says what is wrong.
+        let more = String::from_utf8_lossy(&done.stdout);
+        return Err(format!("clang refused what Zeus generated. This is a bug in Zeus.\n{more}{text}"));
     }
     Ok(())
 }
@@ -259,7 +261,8 @@ pub fn compile(m: &Module, src: &Sources, path: &Path, out: &Path, opts: &Option
         let processor = if args.contains(&"-march=native") { processor.as_deref()? } else { "" };
         // The extension says to clang what it is, and nothing else counts.
         let kind = Path::new(file).extension().map(|e| e.to_os_string());
-        Some(cache.as_ref()?.path((kind, text, args, opts.lib, processor)))
+        // Microsoft's linker takes a file without an extension for a `.obj`.
+        Some(cache.as_ref()?.path((kind, text, args, opts.lib, processor)).with_extension("o"))
     };
     let parts: Vec<Part> = parts
         .into_iter()
