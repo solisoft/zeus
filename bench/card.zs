@@ -49,17 +49,21 @@ def mandelbrot(out: Int32[], w: Int, h: Int)
   end
 end
 
-# The time of one, when five follow each other. The cores read the last answer.
-def best(name: String, work: Fn(Int) -> Void)
+# The time of one, when many follow each other and the cores read the last
+# answer. A card at rest needs a while to reach its full speed.
+def best(name: String, work: Fn(Int) -> Int)
+  work(1)
+  start = clock()
+  work(1)
+  count = (0.2 / (clock() - start)).to_i.clamp(1, 200)
   least = 1.0e9
-  for round in 0...4
+  answer = 0
+  for round in 0...8
     start = clock()
-    for turn in 0...5
-      work(turn)
-    end
-    least = [least, clock() - start].sort[0]
+    answer = work(count)
+    least = [least, clock() - start].min
   end
-  print("#{name}: #{(least * 2000.0).round.to_f / 10.0} ms")
+  print("#{name}: #{(least * 1000.0 / count).round(2)} ms, #{answer}")
 end
 
 n = 1024
@@ -70,18 +74,24 @@ for i in 0...n * n
   b[i] = (i % 5).to_f32 / 5
 end
 let c: Float32[] = Array.new(n * n, 0)
-best("product, rows") do |_turn|
-  product_of_rows(a, b, c, n)
+best("product, rows") do |count|
+  for turn in 0...count
+    product_of_rows(a, b, c, n)
+  end
+  c[n].round
 end
-print(c[n].round)
-best("product") do |_turn|
-  product(a, b, c, n)
+best("product") do |count|
+  for turn in 0...count
+    product(a, b, c, n)
+  end
+  c[n].round
 end
-print(c[n].round)
 w = 1920
 h = 1080
 let turns: Int32[] = Array.new(w * h, 0)
-best("mandelbrot") do |_turn|
-  mandelbrot(turns, w, h)
+best("mandelbrot") do |count|
+  for turn in 0...count
+    mandelbrot(turns, w, h)
+  end
+  turns[w * h / 2 + w / 2].to_i
 end
-print(turns[w * h / 2 + w / 2])

@@ -64,9 +64,9 @@ The same program with [`gpu for`](/docs/language#the-graphics-card), on the 16 t
 
 | Loop | 16 threads | Card | Card, in a browser |
 |---|---:|---:|---:|
-| The Mandelbrot set, 1920 by 1080 | 29 ms | 1.0 ms | 1.8 ms |
-| The product of two matrices, 1024 by 1024 | 13 ms | 3.9 ms | 4.4 ms |
-| [The temple](/docs/demos#a-temple-in-the-sun), 840 by 520 | 55 ms | 6.5 ms | 9 ms |
+| The Mandelbrot set, 1920 by 1080 | 28 ms | 0.9 ms | 1.3 ms |
+| The product of two matrices, 1024 by 1024 | 13 ms | 1.5 ms | 2.4 ms |
+| [The temple](/docs/demos#a-temple-in-the-sun), 840 by 520 | 50 ms | 5.6 ms | 8 ms |
 
 ```bash
 zeus build bench/card.zs -o card && ZEUS_CARD=off ./card && ./card
@@ -74,9 +74,9 @@ zeus build bench/temple.zs -o temple && ZEUS_CARD=off ./temple && ./temple
 zeus build bench/card.zs --wasm -o card.js && node tests/wasm/card.mjs card.js && cat card.js.out
 ```
 
-The order of the loops counts more on the cores than on the card. They need 13 ms for the product when it adds whole rows, and 400 when it computes the elements one by one, as the card likes it. The program has both.
+The order of the loops counts more on the cores than on the card. They need 13 ms for the product when it adds whole rows, and 390 when it computes the elements one by one, as the card likes it. The program has both.
 
-What costs is the way there and back, and more so in a browser. There, a loop that does nothing takes 0.2 ms, and the product 11 ms when its three arrays of 4 MB travel each time. A program needs 0.05 ms and 4.2. A card with its own memory computes faster than this one, and its arrays have a longer way to go.
+What costs is the way there and back, and more so in a browser. There, a loop that does nothing takes 0.2 ms, and the product 8.4 ms when its three arrays of 4 MB travel each time. A program needs 0.05 ms and 2.4. A card with its own memory computes faster than this one, and its arrays have a longer way to go.
 
 ## A language model
 

@@ -6,7 +6,7 @@ What each version brings, the newest first.
 
 A real language model runs on the graphics card, and what it asked for is in the language.
 
-- [The graphics card](/docs/language#the-graphics-card) is faster: a product of two matrices of 1024 by 1024 takes 1.9 ms instead of 3.9. The program gives it the next loops before it ends the ones it has, sends an array again only after a change, and `gpu for` on tables of rows and columns is one piece of work.
+- [The graphics card](/docs/language#the-graphics-card) is faster: a product of two matrices of 1024 by 1024 takes 1.5 ms instead of 2.7, and 2.4 instead of 3.1 in a browser. The program gives it the next loops before it ends the ones it has, sends an array again only after a change, and `gpu for` on tables of rows and columns is one piece of work.
 - `ZEUS_CARD=time` says how long the card takes for each loop.
 - A turn of `parallel for` or `gpu for` can have [several columns side by side](/docs/language#rows): `xs[(row * n + i) * m + k]`.
 - [Several patterns](/docs/language#enums) can share an arm of a `match`: `0 | 7 => "end"`.
@@ -15,6 +15,7 @@ A real language model runs on the graphics card, and what it asked for is in the
 
 **Repairs**
 
+- An array came back from the card after each loop when the loop was in a block, as in `best("product") do … end`.
 - A struct of the program can have the name `T`, `K` or `V`.
 - `zeus fix` writes `@name` where a method uses a field or a method of its struct without the `@`.
 - `-o` with the name of a folder says so.

@@ -242,6 +242,32 @@ end
 def run_in(h: Held, n: Int, p: Int) -> Int
   work(h.a, h.b, h.x, n, p) + 1
 end
+
+def again(turns: Int, block: Fn(Int) -> Int) -> Int
+  out = 0
+  for i in 0...turns
+    out = out ^ block(i)
+  end
+  out
+end
+
+def again_for(turns: Int, block: Fn(Int) -> Int) -> Int
+  again(turns) { |i| block(i + 1) }
+end
+
+def beside(xs: Int[], turns: Int, block: Fn(Int) -> Int) -> Int
+  out = xs[0]
+  for i in 0...turns
+    out = out ^ block(i) ^ xs[xs.length - 1]
+    xs[0] = i
+  end
+  out ^ xs[0]
+end
+
+def beside_for(xs: Int[], block: Fn(Int) -> Int) -> Int
+  first = xs[0]
+  again(2, block) ^ first ^ xs[0]
+end
 """
 
 
@@ -271,6 +297,28 @@ def held(r):
             ["lists = [b, a]", "lists[0][0] = 9", "work(a, lists[0], x, n, 3)", "print(lists)"],
         ])  # fmt: skip
     return lines
+
+
+def blocks(r):
+    """The card, the cores, or both, in a block that a function runs."""
+    lines = []
+    for _ in range(r.randint(1, 3)):
+        lines += r.choice([
+            ["work(a, b, x, n, p)"],
+            ["work(b, a, y, n, turn)"],
+            ["a[0] += turn"],
+            ["b[n - 1] = a[0]"],
+            ["swap = a", "a = b", "b = swap"],
+            ["let own: Int[] = Array.new(n, turn)", "work(own, b, x, n, p)", "a[n / 2] = own[0]"],
+            ["again(2) do |deep|", "  work(a, b, x, n, deep)", "  b[0]", "end"],
+        ])  # fmt: skip
+        if lines.count("swap = a") > 1 or sum(l.startswith("let own") for l in lines) > 1:
+            return blocks(r)
+    what = r.choice(["again(3)", "again_for(2)", "beside(a, 2)", "beside(b, 3)", "beside_for(a)", "beside_for(b)"])
+    before, after = r.choice([("", ""), ("print(", ")"), ("got = ", ""), ("got = a[0] ^ ", " ^ a[0]"), ("p = ", " % 10")])
+    last = r.choice(["turn", "a[0]", "b[n - 1]", "work(a, b, x, n, p)"])
+    lines = [f"{before}{what} do |turn|", *["  " + l for l in lines], f"  {last}", f"end{after}"]
+    return lines + (["print(got)"] if before.startswith("got") else [])
 
 
 def cores(r, names):
@@ -586,8 +634,10 @@ def program(r):
         way = r.random()
         if way < 0.25:
             lines += cores(r, some)
-        elif way < 0.35:
+        elif way < 0.31:
             lines += held(r)
+        elif way < 0.36:
+            lines += blocks(r)
         elif way < 0.42:
             lines += large(r)
         elif way < 0.54:

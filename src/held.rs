@@ -20,6 +20,8 @@ pub struct Held<'a> {
     /// What is in the arrays of these loops. The card has no other array, so
     /// nobody asks about one of another kind.
     kinds: Vec<Ty>,
+    /// Some block with a loop for the card is given to a function.
+    lent: bool,
 }
 
 /// What is in the arrays that the loops for the card use, and the functions that
@@ -105,8 +107,14 @@ fn path(e: &TExpr) -> Option<(usize, Vec<usize>)> {
 
 impl<'a> Held<'a> {
     pub fn new(m: &'a Module) -> Held<'a> {
-        let mut h =
-            Held { m, known: writes::known(m), comes: vec![false; m.fns.len()], sets: Vec::new(), kinds: kinds(m) };
+        let mut h = Held {
+            m,
+            known: writes::known(m),
+            comes: vec![false; m.fns.len()],
+            sets: Vec::new(),
+            kinds: kinds(m),
+            lent: false,
+        };
         loop {
             let now: Vec<bool> = m.fns.iter().map(|f| !f.generic && h.inside(&f.body)).collect();
             if now == h.comes {
@@ -121,7 +129,72 @@ impl<'a> Held<'a> {
             all
         };
         h.sets = m.fns.iter().zip(&h.comes).map(one).collect();
+        for f in m.fns.iter().filter(|f| !f.generic) {
+            walk(&f.body, &mut |n| {
+                if let Node::Expr(TExpr { kind: TKind::Block(b), .. }) = n {
+                    h.lent |= h.inside(&b.body);
+                }
+            });
+        }
         h
+    }
+
+    /// Are all the loops for the card in the blocks that these lines give?
+    pub fn in_blocks(&self, lines: &[TStmt]) -> bool {
+        let loops = |lines: &[TStmt]| {
+            let mut all = BTreeSet::new();
+            walk(lines, &mut |n| match n {
+                Node::Parallel(p) if p.card => drop(all.insert(&raw const *p as usize)),
+                Node::Expr(e) => {
+                    if let TKind::Call(g, _) = e.kind
+                        && self.comes[g]
+                    {
+                        all.insert(&raw const *e as usize);
+                    }
+                }
+                _ => {}
+            });
+            all
+        };
+        let mut inside = BTreeSet::new();
+        walk(lines, &mut |n| {
+            if let Node::Expr(TExpr { kind: TKind::Block(b), .. }) = n {
+                inside.extend(loops(&b.body));
+            }
+        });
+        loops(lines) == inside
+    }
+
+    /// The other arguments of a line that only calls a function with blocks, when
+    /// this function touches no array of the card: they can stay there.
+    pub fn blind_call(&self, lines: &[TStmt]) -> Option<Vec<TStmt>> {
+        let [TStmt::Expr(e) | TStmt::Set { value: e, .. } | TStmt::Return(Some(e))] = lines else { return None };
+        let TKind::Call(g, args) = &e.kind else { return None };
+        let others = args.iter().filter(|a| !matches!(a.kind, TKind::Block(_)));
+        self.blind(*g, &mut BTreeSet::new()).then(|| others.map(|a| TStmt::Expr(a.clone())).collect())
+    }
+    fn blind(&self, id: usize, seen: &mut BTreeSet<usize>) -> bool {
+        let mut blind = !self.comes[id];
+        if !seen.insert(id) {
+            return true; // the one that asks looks at the rest of it
+        }
+        walk(&self.m.fns[id].body, &mut |n| {
+            blind &= match n {
+                Node::Parallel(_) => false,
+                Node::Expr(TExpr { kind: TKind::Call(g, _), ty, .. }) => {
+                    !self.holds(ty, &mut Vec::new()) && self.blind(*g, seen)
+                }
+                Node::Expr(e) => !self.holds(&e.ty, &mut Vec::new()),
+                _ => true,
+            }
+        });
+        blind
+    }
+
+    /// Does the function `id` have to ask for its arrays after it has run a block
+    /// of its caller?
+    pub fn asks_after(&self, id: usize) -> bool {
+        self.lent && !self.blind(id, &mut BTreeSet::new())
     }
 
     /// Is there a loop for the card in these lines, or in what they call?

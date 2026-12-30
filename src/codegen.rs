@@ -317,6 +317,9 @@ enum Asks {
     Each,
     /// They touch arrays all along: each loop gives back everything at its end.
     Always,
+    /// The loops are in blocks that this line gives, whose lines ask for
+    /// themselves.
+    InBlocks,
 }
 
 /// How the code says a place: see `ZAt` in the runtime.
@@ -1119,6 +1122,13 @@ impl<'a> Gen<'a> {
         if inside && split {
             return before;
         }
+        if inside && held.in_blocks(lines) {
+            // The one that runs the block asks after it, if it touches arrays.
+            let what = held.blind_call(lines).map_or(Touch::Any, |others| held.touched(self.id, &others));
+            self.touch(&what);
+            self.asks = Asks::InBlocks;
+            return before;
+        }
         let what = held.touched(self.id, lines);
         if inside && what.nothing() {
             return before;
@@ -1160,6 +1170,13 @@ impl<'a> Gen<'a> {
     /// After a loop for the graphics card, or a call that may run one.
     fn settle(&mut self) {
         if self.asks == Asks::Always {
+            self.touch(&Touch::Any);
+        }
+    }
+
+    /// After a block of the caller, which may have run a loop for the card.
+    fn after_block(&mut self) {
+        if self.held.as_ref().is_some_and(|h| h.asks_after(self.id)) {
             self.touch(&Touch::Any);
         }
     }
@@ -1275,8 +1292,13 @@ impl<'a> Gen<'a> {
     /// that function, and the one of a list with the arena of the block and
     /// the variables it uses.
     fn block_value(&mut self, b: &Block, span: Span) -> String {
+        let asks = self.asks;
+        if asks == Asks::InBlocks {
+            self.asks = Asks::Each;
+        }
         let Inside { name, env, .. } =
             self.inner(&b.body, &b.params, &b.ret, &|v| b.own.contains(&v), span, Inner::Block);
+        self.asks = asks;
         self.tmp(&format!("insertvalue %fn {{ ptr {name}, ptr undef }}, ptr {env}, 1"))
     }
 
@@ -2386,6 +2408,9 @@ impl<'a> Gen<'a> {
                 if comes {
                     self.settle();
                 }
+                if args.iter().any(|a| matches!(a.ty, Ty::Fn(..)) && !matches!(a.kind, TKind::Block(_))) {
+                    self.after_block();
+                }
                 value
             }
             TKind::Array(items) => {
@@ -2477,11 +2502,14 @@ impl<'a> Gen<'a> {
                 let code = self.tmp(&format!("extractvalue %fn {f}, 0"));
                 let env = self.tmp(&format!("extractvalue %fn {f}, 1"));
                 let call = format!("call fastcc {} {code}(ptr {env}{})", self.reg(&e.ty), vals.concat());
-                if e.ty == Ty::Void {
+                let value = if e.ty == Ty::Void {
                     self.line(&call);
-                    return String::new();
-                }
-                self.tmp(&call)
+                    String::new()
+                } else {
+                    self.tmp(&call)
+                };
+                self.after_block();
+                value
             }
             TKind::Builtin(b, args) => self.builtin(*b, args, e),
             TKind::Nothing => String::new(),
