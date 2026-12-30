@@ -28,6 +28,21 @@ pub fn written(m: &Module) -> Vec<Vec<bool>> {
     uses(m).iter().map(|f| f.iter().map(|u| u.writes).collect()).collect()
 }
 
+/// What each function does with its parameters, to ask `changed`.
+pub struct Known(Vec<Vec<Use>>);
+
+pub fn known(m: &Module) -> Known {
+    Known(uses(m))
+}
+
+/// The variables of a function whose arrays these lines may write.
+pub fn changed(m: &Module, known: &Known, f: &Func, lines: &[TStmt]) -> BTreeSet<usize> {
+    let alias = (0..f.vars.len()).map(|v| [v].into()).collect();
+    let mut w = Walk { m, known: &known.0, alias, hit: vec![None; f.vars.len()], back: Roots::new(), turn: None };
+    w.settle(lines);
+    (0..f.vars.len()).filter(|v| w.hit[*v].is_some()).collect()
+}
+
 fn uses(m: &Module) -> Vec<Vec<Use>> {
     let mut out: Vec<Vec<Use>> = m.fns.iter().map(|f| vec![Use::default(); f.params.len()]).collect();
     loop {

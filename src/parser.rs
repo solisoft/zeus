@@ -592,14 +592,15 @@ impl<'a> Parser<'a> {
                 let kind = self.attempt(start)?;
                 return self.finish(kind, start);
             }
-            Tok::Ident(n) if n == "parallel" && *self.after() == Tok::Kw("for") => {
+            Tok::Ident(n) if matches!(n.as_str(), "parallel" | "gpu") && *self.after() == Tok::Kw("for") => {
+                let (word, who) = if n == "gpu" { ("gpu", By::Card) } else { ("parallel", By::Cores) };
                 self.i += 1;
                 let mut s = self.open_stmt()?;
                 match &mut s.kind {
-                    StmtKind::ForRange { parallel, .. } => *parallel = true,
+                    StmtKind::ForRange { by, .. } => *by = who,
                     StmtKind::ForEach { iter, .. } => {
                         return Err(Diag::new("E0101", iter.span, "a parallel loop counts from one number to another")
-                            .help("write `parallel for i in 0...xs.length`, and read `xs[i]`"));
+                            .help(format!("write `{word} for i in 0...xs.length`, and read `xs[i]`")));
                     }
                     _ => {}
                 }
@@ -616,7 +617,7 @@ impl<'a> Parser<'a> {
                 let inclusive = self.peek() == &Tok::Op("..");
                 let kind = if self.eat_op("..") || self.eat_op("...") {
                     let to = self.expr()?;
-                    StmtKind::ForRange { parallel: false, var, from, to, inclusive, body: self.body(start)? }
+                    StmtKind::ForRange { by: By::One, var, from, to, inclusive, body: self.body(start)? }
                 } else {
                     StmtKind::ForEach { var, iter: from, body: self.body(start)? }
                 };

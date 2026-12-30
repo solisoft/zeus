@@ -112,6 +112,13 @@ void *zs_memory(size_t size) {
   return p;
 }
 
+#ifdef __wasm_atomics__
+// How many arrays the graphics card holds: see `card.c`.
+static int32_t z_held;
+static void let_go(const void *from, size_t size);
+#define LET_GO(from, size) (z_held ? let_go(from, size) : (void)0)
+static void breathe(void);
+#endif
 #include "core.c"
 
 // ---- failure ---------------------------------------------------------------
@@ -138,6 +145,7 @@ static int32_t attempt(ZGuard *guard, ZBody *body, void *env) {
 
 #ifdef __wasm_atomics__
 #include "team.c"
+#include "card.c"
 
 // The memory of a worker: its stack, then `own` bytes for the variables that
 // each thread has.

@@ -29,6 +29,17 @@ impl TypeExpr {
     }
 }
 
+/// What runs the turns of a loop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum By {
+    /// The core that comes to it, one after the other.
+    One,
+    /// All the cores: `parallel for`.
+    Cores,
+    /// The graphics card: `gpu for`.
+    Card,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BinOp {
     Add,
@@ -196,8 +207,7 @@ pub enum StmtKind {
         body: Vec<Stmt>,
     },
     ForRange {
-        /// `parallel for`
-        parallel: bool,
+        by: By,
         var: (String, Span),
         from: Expr,
         to: Expr,

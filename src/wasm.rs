@@ -7,6 +7,7 @@
 //! own.
 
 use crate::ast::FnKind;
+use crate::card;
 use crate::ir::*;
 use crate::source::Sources;
 
@@ -528,6 +529,11 @@ pub fn bridge(m: &Module, threads: bool) -> String {
              define ptr @\"js:room\"(i32 %own) { %r = call ptr @zs_room(i32 %own) ret ptr %r }\n\
              define void @\"js:help\"(ptr %room) { call void @zs_help(ptr %room) ret void }\n",
         );
+        if !card::all(m).is_empty() {
+            out.push_str(
+                "declare ptr @zs_asked()\ndefine ptr @\"js:asked\"() { %a = call ptr @zs_asked() ret ptr %a }\n",
+            );
+        }
     }
     for f in exports(m) {
         let types = f.params.iter().map(|(_, t)| match t {
@@ -638,8 +644,9 @@ pub fn module(m: &Module, src: &Sources, name: &str, linked: &Linked) -> Result<
             )),
         })
         .collect::<Result<_, _>>()?;
+    let cards = card::all(m);
     let runs = m.fns.last().is_some_and(|f| !f.body.is_empty());
-    let shown = [("run", runs), ("try", *tries), ("threads", threads.is_some())];
+    let shown = [("run", runs), ("try", *tries), ("threads", threads.is_some()), ("card", !cards.is_empty())];
     let mut o = parts(include_str!("runtime/wasm.js"), &shown);
     if let Some(Threads { kind, pages, own: (from, to) }) = threads {
         let (kind, own) = (*kind as u32, to - from);
@@ -648,6 +655,22 @@ pub fn module(m: &Module, src: &Sources, name: &str, linked: &Linked) -> Result<
         for (name, n) in numbers {
             o = o.replace(name, &n.to_string());
         }
+    }
+    if !cards.is_empty() {
+        o = o.replace("GROUP", &card::GROUP.to_string());
+        for (name, n) in [
+            ("ASKED", 1),
+            ("DONE", 2),
+            ("WRONG", 3),
+            ("SEND", 1),
+            ("SAVE", 4),
+            ("BRING", 8),
+            ("BLANK", 16),
+            ("PLACES", 64),
+        ] {
+            o = o.replace(name, &n.to_string());
+        }
+        o = o.replace("LOOPS", &card::list(m));
     }
     o = o
         .replace("PROGRAM", src.route(0, 0).trim_start_matches("./"))

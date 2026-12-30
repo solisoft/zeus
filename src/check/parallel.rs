@@ -23,6 +23,7 @@ pub struct Turns {
 impl Checker<'_> {
     pub fn parallel(
         &mut self,
+        by: By,
         name: (&str, Span),
         (from, to, inclusive): (TExpr, TExpr, bool),
         body: &[Stmt],
@@ -36,7 +37,7 @@ impl Checker<'_> {
         let totals = self.totals(body);
         if !totals.is_empty() {
             let turns = |c: &mut Self, first| c.turns(name, body, first, span);
-            return self.adding_up(totals, (from, to, inclusive), span, turns, out);
+            return self.adding_up(by, totals, (from, to, inclusive), span, turns, out);
         }
         let first = self.vars.len();
         let ends = [0, 1].map(|_| self.new_var("", Ty::Int, Region::NONE, SetBy::Loop));
@@ -44,7 +45,17 @@ impl Checker<'_> {
         let [from_part, to_part] = ends.map(|v| self.read(v, span));
         let body = vec![TStmt::ForRange { var, from: from_part, to: to_part, inclusive: true, body }];
         let turns = Block { params: ends.to_vec(), own, body, ret: Ty::Void };
-        out.push(TStmt::Parallel(Box::new(Parallel { var, part: None, from, to, inclusive, guards, turns, span })));
+        out.push(TStmt::Parallel(Box::new(Parallel {
+            card: by == By::Card,
+            var,
+            part: None,
+            from,
+            to,
+            inclusive,
+            guards,
+            turns,
+            span,
+        })));
     }
 
     /// Checks the body. The variables from `first` on are those of the loop.

@@ -23,7 +23,7 @@
         },
         {
           "name": "keyword.control.zeus",
-          "match": "(?<![.@\\w])(?:def|end|return|if|elsif|else|unless|while|for|in|break|next|let|const|struct|enum|arena|import|export|extern|do|match|case|when|try|begin|catch|finally|rescue|throw|fn|and|or|not|parallel(?=\\s+for\\b))\\b(?![?!:](?!:))"
+          "match": "(?<![.@\\w])(?:def|end|return|if|elsif|else|unless|while|for|in|break|next|let|const|struct|enum|arena|import|export|extern|do|match|case|when|try|begin|catch|finally|rescue|throw|fn|and|or|not|(?:parallel|gpu)(?=\\s+for\\b))\\b(?![?!:](?!:))"
         },
         { "name": "constant.language.zeus", "match": "(?<![.@\\w])(?:true|false|nil)\\b(?!\\?)" },
         { "name": "variable.language.self.zeus", "match": "(?<![.@\\w])self\\b" },

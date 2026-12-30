@@ -27,6 +27,7 @@ const RUBY_WORDS = [
   "extern",
   "false",
   "for",
+  "gpu",
   "if",
   "in",
   "let",
@@ -75,7 +76,7 @@ const JAVASCRIPT_WORDS = [
 const C_TYPES = ["char", "double", "int", "void"]
 # The lines of Zeus that have their own `end`, by their first word or by a later
 # one: `x = match n`, `=> begin`, `xs.each do |x|`.
-const BLOCK_START = "^(arena|case|def|enum|export|for|if|match|parallel|struct|unless|while)\\b"
+const BLOCK_START = "^(arena|case|def|enum|export|for|gpu|if|match|parallel|struct|unless|while)\\b"
 const BLOCK_INSIDE = "([=(,] |\\(|=> |return )(match|case|if)\\b|=> begin$|\\bdo( \\|[^|]*\\|)?$"
 
 class Markup

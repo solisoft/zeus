@@ -2,6 +2,12 @@
 
 What each version brings, the newest first.
 
+## 1.2
+
+Not released yet.
+
+- [The graphics card](/docs/language#the-graphics-card): `gpu for` gives the turns of a loop to it in a browser, and to all the cores elsewhere. What the card cannot compute, such as a number of more than 32 bits, the cores do, so the answer is always right. The arrays stay on the card between two loops.
+
 ## 1.1.0, December 30, 2026
 
 A program for the browser is faster, without a change in its source.

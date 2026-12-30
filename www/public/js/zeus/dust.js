@@ -55,6 +55,7 @@ const $made = await WebAssembly.instantiate($code, {
 });
 const $wasm = $made.instance.exports;
 
+
 function $failed(error, stack) {
   $wasm.stack.value = stack;
   // A full stack, that of the engine or the one of the module. Each engine has its words.

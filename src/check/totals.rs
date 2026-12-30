@@ -117,6 +117,7 @@ impl Checker<'_> {
     /// `parallel for` with totals. `turns` checks the body.
     pub fn adding_up(
         &mut self,
+        by: By,
         mut totals: Vec<Total>,
         (from, to, inclusive): (TExpr, TExpr, bool),
         span: Span,
@@ -172,6 +173,7 @@ impl Checker<'_> {
         let from = int(self, 0);
         let part = Some(part);
         lines.push(TStmt::Parallel(Box::new(Parallel {
+            card: by == By::Card,
             var,
             part,
             from,

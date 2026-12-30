@@ -248,6 +248,8 @@ pub enum TKind {
 /// A loop whose turns run on several cores.
 #[derive(Debug, Clone)]
 pub struct Parallel {
+    /// `gpu for`: the graphics card runs them, when there is one.
+    pub card: bool,
     /// The number of the turn.
     pub var: usize,
     /// The loop has totals, and this is the number of the part of its turns
@@ -521,6 +523,8 @@ pub enum Node<'a> {
     Counts(usize, &'a TExpr, &'a TExpr),
     /// An element that a statement writes: the array and the index.
     Store(&'a TExpr, &'a TExpr),
+    /// A variable that takes the elements of an array, or the values of a hash.
+    Each(usize, &'a TExpr),
     Parallel(&'a Parallel),
     Try(&'a Try),
 }
@@ -568,11 +572,13 @@ pub fn walk<'a>(b: &'a [TStmt], see: &mut dyn FnMut(Node<'a>)) {
             }
             TStmt::ForEach { var, index, arr, body } => {
                 [Some(*var), *index].into_iter().flatten().for_each(|v| see(Node::Sets(v, arr.span)));
+                see(Node::Each(*var, arr));
                 walk_expr(arr, see);
                 walk(body, see);
             }
             TStmt::ForHash { key, value, hash, body } => {
                 [Some(*key), *value].into_iter().flatten().for_each(|v| see(Node::Sets(v, hash.span)));
+                see(Node::Each(value.unwrap_or(*key), hash));
                 walk_expr(hash, see);
                 walk(body, see);
             }

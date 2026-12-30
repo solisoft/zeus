@@ -46,6 +46,17 @@ const zeus = {
     return all;
   },
   // end of threads
+  // card:
+  /** Is there a graphics card for the `gpu for` loops? A promise, kept when it is ready or not. */
+  get card() {
+    return $open_card();
+  },
+  /** How many loops the card ran, and how many it gave back to the cores: a number too large, an error. */
+  get on_card() {
+    const [ran, given_back] = new Int32Array($memory.buffer, $wasm.asked() + 16, 2);
+    return { ran, given_back };
+  },
+  // end of card
 };
 export default zeus;
 
@@ -125,6 +136,9 @@ const $made = await WebAssembly.instantiate($code, {
     cores: () => $cores,
     hire: $hire,
     // end of threads
+    // card:
+    card: () => ($open_card(), $card),
+    // end of card
   },
   env: { /* MATH */ },
 });
@@ -163,6 +177,7 @@ $port.onmessage = async ({ data: { module, memory, room, stack, own } }) => {
       print() {},
       cores: () => 1,
       hire() {},
+      card: () => 0,
     },
     env: { /* MATH */ },
   });
@@ -205,6 +220,145 @@ function $start() {
   });
 }
 // end of threads
+
+// card:
+// The worker that has the graphics card. The loop asks for it in the memory that
+// they share, and waits: the card runs its turns, and the worker writes what
+// they give in the arrays, or says that the cores have to do it.
+const $dealer = `
+self.onmessage = ({ data }) => open(data).catch(() => 0).then((ready) => self.postMessage(ready ?? 0));
+async function open({ memory, asked, loops }) {
+  const adapter = await navigator.gpu?.requestAdapter({ powerPreference: "high-performance" });
+  if (!adapter) return 0;
+  const requiredLimits = {};
+  for (const name of ["maxBufferSize", "maxStorageBufferBindingSize", "maxStorageBuffersPerShaderStage"]) {
+    requiredLimits[name] = adapter.limits[name];
+  }
+  const card = await adapter.requestDevice({ requiredLimits });
+  const { MAP_READ, COPY_SRC, COPY_DST, UNIFORM, STORAGE } = GPUBufferUsage;
+  const pipelines = await Promise.all(loops.map(({ code, writes }) => {
+    const kinds = ["uniform", "storage", ...writes.map((w) => (w ? "storage" : "read-only-storage"))];
+    const entries = kinds.map((type, binding) => ({ binding, visibility: GPUShaderStage.COMPUTE, buffer: { type } }));
+    const layout = card.createPipelineLayout({ bindGroupLayouts: [card.createBindGroupLayout({ entries })] });
+    const compute = { module: card.createShaderModule({ code }) };
+    return card.createComputePipelineAsync({ layout, compute }).catch(() => null); // more than this card can do
+  }));
+  const numbers = 4 * Math.max(4, ...loops.map((l) => l.words));
+  const about = card.createBuffer({ size: (numbers + 15) & ~15, usage: UNIFORM | COPY_DST });
+  const flag = card.createBuffer({ size: 4, usage: STORAGE | COPY_SRC | COPY_DST });
+  // The buffer of each place, copies to take back, and what the program reads.
+  const held = [], spare = [], back = [];
+  const room = (list, i, size, usage) => {
+    size = Math.max(16, size);
+    if (list[i]?.size !== size || list[i].usage !== usage) {
+      list[i]?.destroy();
+      list[i] = card.createBuffer({ size, usage });
+    }
+    return list[i];
+  };
+  // The bytes of the program. The memory may have grown since the last time.
+  const bytes = (at, size) => {
+    if (at + size > memory.buffer.byteLength) memory.grow(0);
+    return new Uint8Array(memory.buffer, at, size);
+  };
+
+  async function run() {
+    const all = new Int32Array(memory.buffer, asked, 6 + PLACES * 9);
+    const [, kernel, at, count] = all, places = 6 + PLACES * 2;
+    // An array that is no longer in use leaves its buffer to another one of its size.
+    const unused = held.filter((b, i) => b && !all[places + i * 7]);
+    if (unused.reduce((sum, b) => sum + b.size, 0) > 1 << 28) {
+      for (const b of unused) held[held.indexOf(b)] = b.destroy();
+    }
+    card.pushErrorScope("validation");
+    card.pushErrorScope("out-of-memory");
+    const todo = card.createCommandEncoder(), undo = [], coming = [];
+    let total = 4;
+    const uses = Array.from({ length: count }, (_, i) => {
+      const [place, how] = all.subarray(6 + i * 2), [at, size] = all.subarray(places + place * 7);
+      const use = { at: at >>> 0, size: size >>> 0, long: (size + 3) & ~3 }; // a copy is a number of words
+      use.buffer = held[place];
+      if (how & SEND) {
+        use.buffer = room(held, place, use.long, STORAGE | COPY_SRC | COPY_DST);
+        if (size && !(how & BLANK)) card.queue.writeBuffer(use.buffer, 0, bytes(use.at, use.long));
+      }
+      if (how & SAVE) {
+        use.saved = room(spare, i, use.long, COPY_SRC | COPY_DST);
+        todo.copyBufferToBuffer(use.buffer, 0, use.saved, 0, use.long);
+        undo.push(use);
+      }
+      if (how & BRING && size) {
+        use.from = total;
+        total += use.long;
+        coming.push(use);
+      }
+      return use;
+    });
+    if (kernel >= 0) {
+      const pipeline = pipelines[kernel];
+      if (!pipeline) throw new Error("this card cannot run it");
+      const u = new Uint32Array(bytes(at, loops[kernel].words * 4).slice().buffer);
+      const groups = Math.ceil(u[1] / GROUP), across = Math.min(groups, 65535);
+      u[2] = across * GROUP;
+      card.queue.writeBuffer(about, 0, u);
+      card.queue.writeBuffer(flag, 0, new Uint32Array(1));
+      const entries = [about, flag, ...uses.map((a) => a.buffer)].map((buffer, binding) => ({ binding, resource: { buffer } }));
+      const pass = todo.beginComputePass();
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(0, card.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries }));
+      pass.dispatchWorkgroups(across, Math.ceil(groups / across));
+      pass.end();
+    }
+    if (back[0]?.size < total) back.pop().destroy();
+    const come = back[0] ?? room(back, 0, total, MAP_READ | COPY_DST);
+    todo.copyBufferToBuffer(flag, 0, come, 0, 4);
+    for (const a of coming) todo.copyBufferToBuffer(a.buffer, 0, come, a.from, a.long);
+    card.queue.submit([todo.finish()]);
+    const [, ...wrong] = await Promise.all([come.mapAsync(GPUMapMode.READ, 0, total), card.popErrorScope(), card.popErrorScope()]);
+    const there = come.getMappedRange(0, total), ran = !wrong.some(Boolean);
+    const good = ran && (kernel < 0 || new Uint32Array(there, 0, 1)[0] === 0);
+    if (good) for (const a of coming) bytes(a.at, a.size).set(new Uint8Array(there, a.from, a.size));
+    come.unmap();
+    if (ran && !good && undo.length) {
+      const again = card.createCommandEncoder();
+      for (const a of undo) again.copyBufferToBuffer(a.saved, 0, a.buffer, 0, a.long);
+      card.queue.submit([again.finish()]);
+    }
+    return good;
+  }
+
+  const state = new Int32Array(memory.buffer, asked, 1);
+  setTimeout(serve); // once the page knows
+  return 1;
+  async function serve() {
+    for (;;) await answer();
+  }
+  async function answer() {
+    const now = Atomics.load(state, 0);
+    if (now !== ASKED) return Atomics.wait(state, 0, now);
+    const good = await run().catch(() => false);
+    Atomics.store(state, 0, good ? DONE : WRONG);
+  }
+}
+self.postMessage("listening");
+`;
+const $loops = LOOPS;
+let $card = 0, $opened;
+function $open_card() {
+  return ($opened ??= new Promise((resolve) => {
+    if ($code[KIND] !== 3 || typeof Worker !== "function") return resolve(false);
+    const url = URL.createObjectURL(new Blob([$dealer], { type: "text/javascript" }));
+    const worker = new Worker(url, { type: "module" });
+    worker.onmessage = ({ data }) => {
+      if (data === "listening") return worker.postMessage({ memory: $memory, asked: $wasm.asked(), loops: $loops });
+      $card = data;
+      URL.revokeObjectURL(url);
+      resolve(data === 1);
+    };
+    worker.onerror = () => resolve(false);
+  }));
+}
+// end of card
 
 function $failed(error, stack) {
   $wasm.stack.value = stack;

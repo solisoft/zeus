@@ -258,7 +258,7 @@ impl Layout<'_> {
         self.named = self.before == Some(Tok::Kw("def"));
         self.before =
             Some(if word.is_empty() && matches!(tok, Tok::Kw(_)) { Tok::Ident(text.into()) } else { tok.clone() });
-        starts && (word == "export" || text == "parallel" && *next == Tok::Kw("for")) || body
+        starts && (word == "export" || matches!(text, "parallel" | "gpu") && *next == Tok::Kw("for")) || body
     }
 
     fn finish(mut self) -> String {

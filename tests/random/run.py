@@ -35,6 +35,7 @@ KINDS = {
     "extreme": "every function with extreme values, with a sanitizer and without optimisation",
     "generic": "structs for any type, against one written for each",
     "cores": "parallel loops, against the same on one core",
+    "card": "loops for the graphics card, against the same on the cores",
     "arenas": "memory given back, with an address sanitizer",
     "damaged": "files with a piece missing or added, which never stop the compiler",
 }

@@ -344,6 +344,62 @@ error[E0216]: this `match` forgets `Light.Orange`
 
 The names of the variants are better than `_`: when the enum gets a new one, the compiler shows each `match` that has to change. The same code reports an arm that never runs because the ones above it take all its values.
 
+### E0217: what the graphics card does not have
+
+A [`gpu for`](/docs/language#the-graphics-card) can run on a graphics card, which computes on 32 bits. Here `i * 0.5` is a `Float`, of 64.
+
+```zeus E0217
+let xs: Float32[] = Array.new(4, 0)
+gpu for i in 0...xs.length
+  xs[i] = (i * 0.5).to_f32
+end
+```
+
+```error
+error[E0217]: the graphics card has no `Float`
+ --> main.zs:3:11
+  |
+3 |   xs[i] = (i * 0.5).to_f32
+  |           ^^^^^^^^^
+  = help: it computes on 32 bits: make each number a `Float32` first, as in `i.to_f32 * 0.5`
+```
+
+```zeus run
+let xs: Float32[] = Array.new(4, 0)
+gpu for i in 0...xs.length
+  xs[i] = i.to_f32 * 0.5
+end
+print(xs)
+```
+
+```output
+[0, 0.5, 1, 1.5]
+```
+
+A struct from outside is refused as well: take its numbers before the loop. For an array of structs, use one array for each field.
+
+```zeus run
+struct Light
+  power: Float32
+  height: Float32
+end
+
+light = Light.new(power: 8, height: 2)
+let seen: Float32[] = Array.new(3, 0)
+power = light.power
+height = light.height
+gpu for i in 0...seen.length
+  seen[i] = power / (height * height + i.to_f32 * i)
+end
+print(seen)
+```
+
+```output
+[2, 1.6, 1]
+```
+
+A turn that builds a text or an array, that calls a function which calls itself, or that has a `try`, needs the cores: write `parallel for`.
+
 ## Flow
 
 ### E0205: a function or a block that can end without a result

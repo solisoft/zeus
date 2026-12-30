@@ -139,6 +139,7 @@ $port.onmessage = async ({ data: { module, memory, room, stack, own } }) => {
       print() {},
       cores: () => 1,
       hire() {},
+      card: () => 0,
     },
     env: {  },
   });
@@ -180,6 +181,7 @@ function $start() {
     worker.postMessage(about);
   });
 }
+
 
 function $failed(error, stack) {
   $wasm.stack.value = stack;

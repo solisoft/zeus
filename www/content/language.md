@@ -1138,6 +1138,85 @@ print((sum / n).round(9), best.round(3), odd)
 
 The first loop starts the threads, which takes about 0.1 ms. They stay for the next ones: a loop then costs about 5 µs more than its turns, and up to 60 µs if the threads had time to fall asleep. A loop of many short turns stays on one core when it would gain nothing. Inside a parallel loop, another one runs on the core of its turn. Set `ZEUS_THREADS` to use fewer threads. In a browser, [the page has to allow them](/docs/browser#several-cores).
 
+## The graphics card
+
+`gpu for` gives the turns to the graphics card, which runs thousands of them at the same time:
+
+```zeus run
+def turns(x: Float32, y: Float32) -> Int
+  let a: Float32 = 0
+  let b: Float32 = 0
+  n = 0
+  while n < 256 and a * a + b * b < 4
+    let next_a: Float32 = a * a - b * b + x
+    b = a * b * 2 + y
+    a = next_a
+    n += 1
+  end
+  n
+end
+
+def mandelbrot(width: Int, height: Int) -> Int[]
+  out = Array.new(width * height, 0)
+  gpu for i in 0...width * height
+    x = (i % width).to_f32 * 3 / width - 2
+    y = (i / width).to_f32 * 2 / height - 1
+    out[i] = turns(x, y)
+  end
+  out
+end
+
+print(mandelbrot(4, 3))
+```
+
+```output
+[1, 3, 4, 4, 1, 18, 256, 256, 1, 18, 256, 256]
+```
+
+It follows the rules of `parallel for`: a turn writes its own element or its row, and can add to a [total](#totals). The answer is the same too, except the last digits of a `Float32`.
+
+The card is there [in a browser](/docs/browser#the-graphics-card). Everywhere else, and in a browser without one, `gpu for` runs on all the cores, as `parallel for` does. So a program is written once, and tested without a card.
+
+A card is made for simple turns, all alike. In one, the compiler accepts:
+
+- `Float32`, `Bool`, `Int` and the [compact numbers](#compact-numbers), and structs of them made by the turn. There is no `Float`: write `i.to_f32 * 0.5`, or give a type to the variable.
+- Arrays of these numbers from outside, by the name of a variable. A turn makes no array, text or hash.
+- `if`, `while`, `for`, and calls of functions that follow the same rules. A function that calls itself is refused, and so is a `try`.
+- `sqrt`, `abs`, `floor`, `ceil`, `round`, `pow`, `min`, `max`, and the functions of `Math` but `cbrt`.
+
+[E0217](/docs/errors#e0217) shows what to write instead of the rest.
+
+An `Int` has 32 bits on the card. When a number needs more, when an index is wrong or when a turn fails, the card gives the loop back, and the cores run it from its start. You get the right number, or the error with its place. It only costs time, so a loop with large numbers is better with `parallel for`.
+
+An array goes to the card with the first loop that uses it, and stays there. The next `gpu for` finds it, and it comes back when the cores look at it. So keep the steps of a computation in `gpu for`, one after the other, and read the result at the end:
+
+```zeus run
+def spread(heat: Float32[], steps: Int) -> Float32[]
+  n = heat.length
+  now = heat
+  let after: Float32[] = Array.new(n, 0)
+  for step in 0...steps
+    gpu for i in 0...n
+      left = now[[i - 1, 0].max]
+      right = now[[i + 1, n - 1].min]
+      after[i] = (left + now[i] * 2 + right) / 4
+    end
+    before = now
+    now = after
+    after = before
+  end
+  now
+end
+
+print(spread([0, 0, 64, 0, 0], 2))
+```
+
+```output
+[4, 16, 24, 16, 4]
+```
+
+A trip to the card takes about a millisecond. A loop that the cores do in less stays faster with `parallel for`.
+
 ## Tests
 
 A test stands beside the code it checks, or in another file that imports it. `zeus test` runs it, and `zeus run` and `zeus build` leave it out.

@@ -38,7 +38,7 @@ arena import export extern true false nil and or not do self enum match case
 when try catch finally rescue throw
 ```
 
-- `begin`, `then` and `parallel` are special only where the grammar has them, and `fn` only before a `(`.
+- `begin`, `then`, `parallel` and `gpu` are special only where the grammar has them, and `fn` only before a `(`.
 - `_` between digits is ignored. `0x` and `0b` write the bits of an `Int`, up to 64 of them, so `0xffffffffffffffff` is -1. A `Float` has digits on both sides of its point, or an exponent. It is the nearest one to what is written.
 - A text is between `"`, and can have several lines. `\n`, `\t`, `\r`, `\0`, `\"`, `\\` and `\#` are single characters, and `\u{e9}` the character with this number. No other `\` is valid. `#{…}` holds an expression, which can have texts itself.
 
@@ -103,7 +103,7 @@ assign      = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "<<=" | ">>=" | "??="
 block       = choice
             | "while" expression NEWLINE lines "end"
             | "for" NAME "in" expression [ ( ".." | "..." ) expression ] NEWLINE lines "end"
-            | "parallel" "for" NAME "in" expression ( ".." | "..." ) expression
+            | ( "parallel" | "gpu" ) "for" NAME "in" expression ( ".." | "..." ) expression
               NEWLINE lines "end"
             | "arena" NEWLINE lines "end"
 choice      = "if" expression NEWLINE lines
@@ -504,6 +504,11 @@ A turn of a `parallel for` is an arena.
 - The totals of floats are added in 1024 parts of the turns, in order, whatever the number of cores.
 - When turns fail, the error is that of the first one in the order of the loop. Turns after it may have run.
 - When two of its variables hold the same array and a turn could read what another one writes, the loop fails before its first turn.
+
+`gpu for` follows the same rules, and a turn is limited to what [a graphics card](/docs/language#the-graphics-card) can do. A card may run the turns, or the cores. Then:
+
+- An operation on `Float32` may differ from the one of the cores in its last digits. A card may take a number smaller than 1.2e-38 for zero, and give any number where the cores give an infinity or no number.
+- What the card cannot compute, the cores compute from the start of the loop: a number of more than 32 bits, a loop with a wrong index, a division by zero, a `throw` or an `assert` that fails.
 
 ## Libraries
 

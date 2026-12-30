@@ -759,6 +759,28 @@ fn has_webassembly() -> bool {
     found
 }
 
+/// A `gpu for` gives the same answer on a graphics card. It is one that Chromium
+/// plays on the processor, so that any machine with this browser has it.
+#[test]
+fn runs_on_a_graphics_card() {
+    if !has_webassembly() {
+        return;
+    }
+    let tmp = Temp::new("card");
+    let js = tmp.file("gpu.js");
+    let built = zeus(&["build", "tests/run/gpu.zs", "--wasm", "-o", &js]);
+    assert_eq!(text(&built.stderr), "");
+    let out = Command::new("node").args(["tests/wasm/card.mjs", "--soft", &js]).output().unwrap();
+    if out.status.code() == Some(3) {
+        eprintln!("Chromium is not here: the graphics card is not tested");
+        return;
+    }
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    // The loops that it cannot compute come back, and only those.
+    assert_eq!(text(&out.stdout), "gpu.js: 11 on the card, 3 given back\n");
+    same("the card", &read(js + ".out"), &read(root("tests/run/gpu.out"))).unwrap();
+}
+
 /// Every program gives the same answer in WebAssembly, and its functions are
 /// called from JavaScript.
 #[test]

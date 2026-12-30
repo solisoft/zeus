@@ -147,6 +147,7 @@ fn checked(c: &mut Checker, prog: &Program) -> Result<Module, Vec<Diag>> {
     find_recursion(&mut fns);
     let m = Module { structs: std::mem::take(&mut c.structs), fns };
     let mut races = crate::writes::races(&m);
+    races.extend(crate::card::refused(&m));
     if races.is_empty() {
         return Ok(m);
     }
@@ -827,12 +828,12 @@ impl Checker<'_> {
                 }
                 out.push(TStmt::While { cond, body, breaks });
             }
-            StmtKind::ForRange { parallel, var, from, to, inclusive, body } => {
+            StmtKind::ForRange { by, var, from, to, inclusive, body } => {
                 let from = self.typed(from, &Ty::Int);
                 let to = self.typed(to, &Ty::Int);
-                if *parallel {
+                if *by != By::One {
                     let header = Span::new(s.span.start, to.span.end.max(s.span.start));
-                    return self.parallel((&var.0, var.1), (from, to, *inclusive), body, header, out);
+                    return self.parallel(*by, (&var.0, var.1), (from, to, *inclusive), body, header, out);
                 }
                 self.scopes.push(HashMap::new());
                 let var = self.bind(&var.0, var.1, Ty::Int, Region::NONE, SetBy::Loop);

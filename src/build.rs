@@ -16,8 +16,11 @@ use crate::writes;
 
 /// The C that is part of every program: what a system gives, and the rest.
 const NATIVE: &str = include_str!("runtime/native.c");
-const WASM: [(&str, &str); 2] =
-    [("wasm.c", include_str!("runtime/wasm.c")), ("workers.c", include_str!("runtime/workers.c"))];
+const WASM: [(&str, &str); 3] = [
+    ("wasm.c", include_str!("runtime/wasm.c")),
+    ("workers.c", include_str!("runtime/workers.c")),
+    ("card.c", include_str!("runtime/card.c")),
+];
 const SHARED: [(&str, &str); 8] = [
     ("runtime.h", include_str!("runtime/runtime.h")),
     ("core.c", include_str!("runtime/core.c")),

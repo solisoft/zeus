@@ -5,8 +5,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 
 use crate::ast::{BinOp, FnKind};
+use crate::card;
 use crate::debug::Debug;
 use crate::diag::Span;
+use crate::held::{Held, Touch};
 use crate::ir::*;
 use crate::maths;
 use crate::natives::{self, Kind, Native};
@@ -77,6 +79,9 @@ declare i1 @zs_overlap(ptr, ptr, i64) nounwind memory(read)
 declare i32 @zs_try(ptr, ptr, ptr, ptr, i32) nounwind
 declare void @zs_fail_again(ptr) cold noreturn nounwind
 declare void @zs_parallel(ptr, ptr, i64, i64, i32) nounwind
+declare i32 @zs_card(i32, ptr, ptr, i32) nounwind
+declare void @zs_card_touch(ptr, i64, i32) nounwind
+declare void @zs_card_back() nounwind
 declare noalias nonnull ptr @zs_sort(ptr, ptr, i64, ptr, i32) nounwind
 declare noalias nonnull ptr @zs_hash_list(ptr, ptr, i64, i64, i64) nounwind
 declare void @zs_fail_key_int(i64, i64) cold noreturn nounwind
@@ -300,6 +305,17 @@ struct Inside {
     used: [bool; 4],
 }
 
+/// What the lines do about the arrays that the graphics card holds.
+#[derive(Clone, Copy, PartialEq)]
+enum Asks {
+    /// It holds none, or it gave back those of these lines.
+    No,
+    /// Each line asks for what it touches.
+    Each,
+    /// They touch arrays all along: each loop gives back everything at its end.
+    Always,
+}
+
 /// How the code says a place: see `ZAt` in the runtime.
 #[derive(Clone, Copy, PartialEq)]
 enum Places {
@@ -425,6 +441,12 @@ struct Gen<'a> {
     debug: Option<Debug>,
     /// The position of the next instructions, for the debugger.
     here: Option<usize>,
+    /// The loops for the graphics card: the function and the variable of each.
+    cards: Vec<(usize, usize)>,
+    /// Where the cores need what is there, and whether the lines being written
+    /// have to ask for it.
+    held: Option<Held<'a>>,
+    asks: Asks,
     // The function being written.
     id: usize,
     /// The file it is in, and its first line in it.
@@ -456,10 +478,14 @@ struct Gen<'a> {
 
 impl<'a> Gen<'a> {
     fn new(m: &'a Module, src: &'a Sources, opts: &'a Options, places: Places) -> Self {
+        let cards = if opts.threads { card::all(m) } else { Vec::new() };
         Gen {
             m,
             src,
             opts,
+            held: (!cards.is_empty()).then(|| Held::new(m)),
+            cards,
+            asks: Asks::No,
             debug: opts.debug.then(|| Debug::new(src)),
             here: None,
             id: 0,
@@ -832,6 +858,152 @@ impl<'a> Gen<'a> {
 
     // ---- functions ----------------------------------------------------------
 
+    /// Gives a loop to the graphics card, and goes to `after` when it did it. The
+    /// numbers are those of `u` in the code of the card, on 32 bits.
+    fn card(&mut self, kernel: i32, p: &Parallel, (from, to): (&str, &str), after: &str) {
+        let Ok(k) = card::kernel(self.m, &self.m.fns[self.id], p) else { return };
+        let count = self.tmp(&format!("sub i64 {to}, {from}"));
+        let count = self.tmp(&format!("add i64 {count}, {}", p.inclusive as i32));
+        let mut fits = vec![self.tmp(&format!("icmp sgt i64 {count}, 0"))];
+        let mut small = |g: &mut Self, x: &str| {
+            let short = g.tmp(&format!("trunc i64 {x} to i32"));
+            let again = g.tmp(&format!("sext i32 {short} to i64"));
+            fits.push(g.tmp(&format!("icmp eq i64 {again}, {x}")));
+            short
+        };
+        let end = self.tmp(&format!("add i64 {from}, {count}"));
+        small(self, &end);
+        let mut numbers = vec![small(self, from), small(self, &count), "0".into()];
+        for (v, t) in &k.scalars {
+            let slot = self.vars[*v].clone();
+            let x = self.load(t, &slot, "");
+            numbers.push(match t {
+                Ty::Float32 => self.tmp(&format!("bitcast float {x} to i32")),
+                Ty::Float16 => {
+                    let wide = self.resize(t, &Ty::Float32, &x);
+                    self.tmp(&format!("bitcast float {wide} to i32"))
+                }
+                Ty::Bool => self.tmp(&format!("zext i1 {x} to i32")),
+                Ty::Int => small(self, &x),
+                _ => {
+                    let how = if *t == Ty::Byte { "zext" } else { "sext" };
+                    let wide = self.tmp(&format!("{how} {} {x} to i64", self.reg(t)));
+                    small(self, &wide)
+                }
+            });
+        }
+        let mut arrays = Vec::new();
+        for a in &k.arrays {
+            let array = self.tmp(&format!("load ptr, ptr {}", self.vars[a.var]));
+            let data = self.header(&array, 0);
+            let len = self.header(&array, 1);
+            numbers.push(small(self, &len));
+            if !a.used() {
+                continue;
+            }
+            arrays.push(self.tmp(&format!("ptrtoint ptr {data} to i64")));
+            arrays.push(self.tmp(&format!("mul i64 {len}, {}", self.size(&a.item))));
+            arrays.push(if a.whole {
+                let first = self.tmp(&format!("icmp eq i64 {from}, 0"));
+                let last = self.tmp(&format!("icmp eq i64 {count}, {len}"));
+                let whole = self.tmp(&format!("and i1 {first}, {last}"));
+                self.tmp(&format!("select i1 {whole}, i64 3, i64 1"))
+            } else {
+                (a.writes as i32).to_string()
+            });
+        }
+        let all = fits.into_iter().reduce(|a, b| self.tmp(&format!("and i1 {a}, {b}"))).unwrap_or_default();
+        let (ask, cores) = (self.label("card"), self.label("cores"));
+        self.branch(&all, &ask, &cores);
+        self.open(&ask);
+        let list = |g: &mut Self, t: &str, items: &[String]| {
+            let kind = format!("[{} x {t}]", items.len().max(1));
+            let slot = g.slot(&kind);
+            for (i, x) in items.iter().enumerate() {
+                let at = g.tmp(&format!("getelementptr {kind}, ptr {slot}, i32 0, i32 {i}"));
+                g.line(&format!("store {t} {x}, ptr {at}"));
+            }
+            slot
+        };
+        let (numbers, arrays) = (list(self, "i32", &numbers), list(self, "i64", &arrays));
+        let count = k.given().count();
+        let ran = self.tmp(&format!("call i32 @zs_card(i32 {kernel}, ptr {numbers}, ptr {arrays}, i32 {count})"));
+        let ran = self.tmp(&format!("icmp ne i32 {ran}, 0"));
+        self.branch(&ran, after, &cores);
+        self.open(&cores);
+        self.touch(&Touch::These(k.given().map(|a| (a.var, a.writes)).collect()));
+    }
+
+    /// The cores are about to touch these arrays: the graphics card gives them back.
+    fn touch(&mut self, what: &Touch) {
+        match what {
+            Touch::Any => self.line("call void @zs_card_back()"),
+            Touch::These(all) => {
+                for (v, writes) in all {
+                    let Ty::Array(t) = self.var_types[*v].clone() else { continue };
+                    let array = self.tmp(&format!("load ptr, ptr {}", self.vars[*v]));
+                    let size = self.size(&t);
+                    self.line(&format!("call void @zs_card_touch(ptr {array}, i64 {size}, i32 {})", *writes as i32));
+                }
+            }
+        }
+    }
+
+    /// Before some lines, or an expression as a line: asks for what they touch,
+    /// and says what the lines inside have to do. `split` when each line inside
+    /// asks for itself.
+    fn ask(&mut self, lines: &[TStmt], split: bool) -> Asks {
+        let before = self.asks;
+        let (Asks::Each, Some(held)) = (before, &self.held) else { return before };
+        let inside = held.inside(lines);
+        if inside && split {
+            return before;
+        }
+        let what = held.touched(&self.m.fns[self.id], lines);
+        if inside && what.nothing() {
+            return before;
+        }
+        if inside {
+            self.touch(&Touch::Any);
+            self.asks = Asks::Always;
+        } else {
+            self.touch(&what);
+            self.asks = Asks::No;
+        }
+        before
+    }
+    fn asked(&mut self, e: &TExpr) -> String {
+        let asks = self.ask_value(e);
+        let value = self.expr(e);
+        self.asks = asks;
+        value
+    }
+    fn ask_value(&mut self, e: &TExpr) -> Asks {
+        if self.asks != Asks::Each {
+            return self.asks;
+        }
+        self.ask(&[TStmt::Expr(e.clone())], false)
+    }
+
+    /// A line can ask for an array before the variable has one.
+    fn no_arrays(&mut self, vars: impl IntoIterator<Item = usize>) {
+        if self.asks == Asks::No {
+            return;
+        }
+        for v in vars {
+            if let Ty::Array(_) = self.var_types[v] {
+                let _ = writeln!(self.slots, "  store ptr null, ptr {}", self.vars[v]);
+            }
+        }
+    }
+
+    /// After a loop for the graphics card, or a call that may run one.
+    fn settle(&mut self) {
+        if self.asks == Asks::Always {
+            self.touch(&Touch::Any);
+        }
+    }
+
     /// The code of a function, and what C calls if it is exported.
     fn function(&mut self, id: usize) -> (String, String) {
         let m = self.m;
@@ -863,6 +1035,11 @@ impl<'a> Gen<'a> {
             self.vars.push(s);
         }
         self.id = id;
+        self.asks = match &self.held {
+            Some(h) if h.comes[id] => Asks::Each,
+            _ => Asks::No,
+        };
+        self.no_arrays(0..f.vars.len());
         // The attributes let a profiler walk up the calls.
         let (attrs, end) = match &mut self.debug {
             Some(d) => {
@@ -1040,6 +1217,7 @@ impl<'a> Gen<'a> {
             let t = self.mem(&self.var_types[v].clone());
             self.vars[v] = self.slot(&t);
         }
+        self.no_arrays(own);
         if what == Inner::Try {
             let slot = back.as_ref().map(|_| {
                 let at = self.tmp(&format!("getelementptr {list}, ptr %env, i32 0, i32 {}", taken.len() + 1));
@@ -1239,10 +1417,13 @@ impl<'a> Gen<'a> {
         }
         let ret = self.reg(&f.ret);
         let call = format!("call fastcc {ret} @\"z.{}\"(ptr %arena{args})", f.name);
+        // The page looks at the arrays when this ends.
+        let back =
+            if self.held.as_ref().is_some_and(|h| h.comes[self.id]) { "  call void @zs_card_back()\n" } else { "" };
         if f.ret == Ty::Void {
-            let _ = writeln!(code, "  {call}");
+            let _ = writeln!(code, "  {call}\n{back}");
         } else {
-            let _ = writeln!(code, "  %r = {call}");
+            let _ = writeln!(code, "  %r = {call}\n{back}");
             if f.ret == Ty::Bool {
                 let _ = writeln!(code, "  %b = zext i1 %r to i8\n  store i8 %b, ptr %out");
             } else {
@@ -1343,6 +1524,16 @@ impl<'a> Gen<'a> {
     }
 
     fn stmt(&mut self, s: &TStmt) {
+        if self.asks != Asks::Each {
+            return self.statement(s);
+        }
+        let split = !matches!(s, TStmt::Set { .. } | TStmt::Store { .. } | TStmt::Expr(_) | TStmt::Return(_));
+        let before = self.ask(std::slice::from_ref(s), split);
+        self.statement(s);
+        self.asks = before;
+    }
+
+    fn statement(&mut self, s: &TStmt) {
         match s {
             TStmt::Set { var, path, value } => {
                 let v = self.expr(value);
@@ -1376,7 +1567,9 @@ impl<'a> Gen<'a> {
             }
             TStmt::If { cond, then, els } => {
                 let (yes, no, end) = (self.label("then"), self.label("else"), self.label("end"));
+                let asks = self.ask_value(cond);
                 self.test(cond, &yes, &no);
+                self.asks = asks;
                 self.open(&yes);
                 self.block(then);
                 let a = self.done;
@@ -1393,15 +1586,17 @@ impl<'a> Gen<'a> {
                 let (test, run, stop) = (self.label("while"), self.label("do"), self.label("end"));
                 self.jump(&test);
                 self.open(&test);
+                let asks = self.ask_value(cond);
                 self.test(cond, &run, &stop);
+                self.asks = asks;
                 self.open(&run);
                 self.loop_body(body, &test, &stop);
                 self.jump(&test);
                 self.open(&stop);
             }
             TStmt::ForRange { var, from, to, inclusive, body } => {
-                let a = self.expr(from);
-                let b = self.expr(to);
+                let a = self.asked(from);
+                let b = self.asked(to);
                 self.show(*var, from.span);
                 let slot = self.vars[*var].clone();
                 let (run, stop) = (self.label("for"), self.label("end"));
@@ -1449,9 +1644,16 @@ impl<'a> Gen<'a> {
                 self.open(&stop);
             }
             TStmt::Parallel(p) => {
-                let a = self.expr(&p.from);
-                let b = self.expr(&p.to);
+                let a = self.asked(&p.from);
+                let b = self.asked(&p.to);
                 self.block(&p.guards);
+                let asks = self.asks;
+                if p.card {
+                    self.asks = Asks::No;
+                } else if asks == Asks::Each {
+                    // A loop inside runs on the cores too, when several run the turns.
+                    self.touch(&Touch::Any);
+                }
                 let mut turns = p.turns.clone();
                 if let Some(body) = loop_on(p.var, &mut turns.body)
                     && self.allocates(body)
@@ -1463,12 +1665,22 @@ impl<'a> Gen<'a> {
                 let Inside { name, env, .. } =
                     self.inner(&turns.body, &turns.params, &turns.ret, &own, p.span, Inner::Turns);
                 let last = p.inclusive as i32;
+                let after = self.label("ran");
+                if let Some(i) = self.cards.iter().position(|c| *c == (self.id, p.var)) {
+                    self.card(i as i32, p, (&a, &b), &after);
+                }
                 self.line(&format!("call void @zs_parallel(ptr {name}, ptr {env}, i64 {a}, i64 {b}, i32 {last})"));
+                self.jump(&after);
+                self.open(&after);
+                self.asks = asks;
+                if p.card {
+                    self.settle();
+                }
             }
             TStmt::ForEach { var, arr, body, .. } if arr.ty == Ty::Str => self.each_char(*var, arr, body),
             TStmt::ForEach { var, index, arr, body } => {
                 let Ty::Array(t) = &arr.ty else { return };
-                let a = self.expr(arr);
+                let a = self.asked(arr);
                 self.show(*var, arr.span);
                 let i = match index {
                     Some(v) => {
@@ -1487,6 +1699,10 @@ impl<'a> Gen<'a> {
                 let c = self.tmp(&format!("icmp ult i64 {n}, {len}"));
                 self.branch(&c, &run, &stop);
                 self.open(&run);
+                if self.asks == Asks::Each {
+                    let size = self.size(t);
+                    self.line(&format!("call void @zs_card_touch(ptr {a}, i64 {size}, i32 0)"));
+                }
                 let p = self.elem_at(&a, &n, t);
                 let v = self.load(t, &p, Self::tag(t));
                 let slot = self.vars[*var].clone();
@@ -1501,7 +1717,7 @@ impl<'a> Gen<'a> {
                 self.open(&stop);
             }
             TStmt::ForHash { key, value, hash, body } => {
-                let h = self.expr(hash);
+                let h = self.asked(hash);
                 let i = self.slot("i64");
                 let before = self.counter(&h, ADDED);
                 let (test, look, run, step, stop) =
@@ -1609,7 +1825,7 @@ impl<'a> Gen<'a> {
             size += 1;
             match n {
                 Node::Sets(v, _) => *sets.entry(v).or_default() += 1,
-                Node::Store(..) | Node::Value(..) | Node::Counts(..) => {}
+                Node::Store(..) | Node::Value(..) | Node::Counts(..) | Node::Each(..) => {}
                 Node::Parallel(_) | Node::Try(_) => simple = false,
                 Node::Expr(e) => match &e.kind {
                     TKind::Builtin(B::Pop | B::SetLen, _) | TKind::Block(_) | TKind::CallBlock(..) | TKind::Do(..) => {
@@ -1893,8 +2109,8 @@ impl<'a> Gen<'a> {
                 }
                 self.arith("sub", "0", &v, e.span)
             }
-            TKind::Call(f, args) => {
-                let f = &self.m.fns[*f];
+            TKind::Call(g, args) => {
+                let f = &self.m.fns[*g];
                 let c = f.kind == FnKind::Extern;
                 let mut list = Vec::new();
                 if !c {
@@ -1907,11 +2123,17 @@ impl<'a> Gen<'a> {
                 let name = if c { f.name.clone() } else { format!("\"z.{}\"", f.symbol) };
                 let conv = if c { "" } else { "fastcc " };
                 let call = format!("call {conv}{} @{name}({})", self.reg(&f.ret), list.join(", "));
-                if f.ret == Ty::Void {
+                let comes = self.held.as_ref().is_some_and(|h| h.comes[*g]);
+                let value = if f.ret == Ty::Void {
                     self.line(&call);
-                    return String::new();
+                    String::new()
+                } else {
+                    self.tmp(&call)
+                };
+                if comes {
+                    self.settle();
                 }
-                self.tmp(&call)
+                value
             }
             TKind::Array(items) => {
                 let Ty::Array(t) = &e.ty else { return "null".into() };

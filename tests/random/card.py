@@ -1,0 +1,323 @@
+"""Loops for the graphics card, against the same on the cores: what they
+compute, the errors they give back, and the arrays that go there and return."""
+
+import threading
+
+from common import ROOT, Missing, Work, has, has_webassembly, same
+
+# Each seed is several programs, as a browser takes time to start.
+PROGRAMS = 8
+_browser = threading.Semaphore(2)
+
+INTS = {"a": "Int", "b": "Int", "c": "Int32", "d": "Int16", "e": "Int8", "f": "Byte"}
+FLOATS = {"x": "Float32", "y": "Float32", "z": "Float16"}
+OTHERS = {"t": "Bool"}
+KINDS = INTS | FLOATS | OTHERS
+
+
+class Turn:
+    """The body of a loop. An array that it writes is only used at `i`."""
+
+    def __init__(self, r, names, writes, scalars, wrong):
+        self.r, self.names, self.writes, self.scalars, self.wrong = r, names, writes, scalars, wrong
+        self.ints, self.floats, self.count = ["i", *scalars], [], 0
+        if len(scalars) > 1:
+            self.floats = ["u", "v"]
+
+    def at(self, name):
+        if name in self.writes:
+            return "i"
+        # The index stays inside, unless the program has to fail.
+        if self.wrong and self.r.random() < 0.3:
+            return self.r.choice([f"i + {self.r.randint(0, 3)}", f"i * {self.r.randint(1, 3)}", "i - 1"])
+        return self.r.choice(["i", "i", f"(i * {self.r.randint(1, 9)} + {self.r.randint(0, 9)}) % n", "n - 1 - i"])
+
+    def int(self, depth=0):
+        r = self.r
+        way = r.random()
+        if depth > 2 or way < 0.3:
+            return r.choice([*self.ints, str(r.randint(-9, 99)), "n"])
+        if way < 0.5:
+            name = r.choice([n for n in self.names if n in INTS] or ["i"])
+            return name if name == "i" else f"{name}[{self.at(name)}]"
+        a, b = self.int(depth + 1), self.int(depth + 1)
+        return r.choice([
+            f"({a} + {b})",
+            f"({a} - {b})",
+            f"({a} % 1000 * ({b} % 100))",
+            f"({a} / {r.choice([2, 3, 7, -5])})",
+            f"({a} % {r.choice([2, 10, 97, -8])})",
+            f"({a} & {b})",
+            f"({a} | {b})",
+            f"({a} ^ {b})",
+            f"({a} >> {r.randint(0, 9)})",
+            f"({a} % 1000 << {r.randint(0, 9)})",
+            f"[{a}, {b}].{r.choice(['min', 'max'])}",
+            f"(-{a})",
+            f"({a}).abs",
+            f"mix({a} % 500, {b} % 500)",
+            f"({self.float(depth + 1)}).{r.choice(['round', 'floor', 'ceil', 'to_i'])}",
+        ])  # fmt: skip
+
+    def float(self, depth=0):
+        """Quarters, of a size that 32 bits hold: the answer is exact."""
+        r = self.r
+        way = r.random()
+        if depth > 2 or way < 0.3:
+            return r.choice([*self.floats, f"({self.int(3)} % 512).to_f32"])
+        if way < 0.6:
+            name = r.choice([n for n in self.names if n in FLOATS] or ["i"])
+            return "i.to_f32" if name == "i" else f"{name}[{self.at(name)}]"
+        a, b = self.float(depth + 1), self.float(depth + 1)
+        return r.choice([
+            f"({a} + {b})",
+            f"({a} - {b})",
+            f"({a} * {r.choice(['2', '0.5', '3', '-1'])})",
+            f"(({a} % 32) * ({b} % 32))",
+            f"[{a}, {b}].{r.choice(['min', 'max'])}",
+            f"({a}).abs",
+            f"near(Place.new(x: {a} % 64, y: {b} % 64))",
+        ])  # fmt: skip
+
+    def bool(self, depth=0):
+        r = self.r
+        way = r.random()
+        if depth < 2 and way < 0.3:
+            return f"({self.bool(depth + 1)} {r.choice(['and', 'or'])} {self.bool(depth + 1)})"
+        if way < 0.4:
+            return f"(not {self.bool(depth + 1)})"
+        if way < 0.45 and self.floats[:1] == ["u"]:
+            return "g"
+        if way < 0.5 and "t" in self.names:
+            return f"t[{self.at('t')}]"
+        sign = r.choice(["<", "<=", ">", ">=", "==", "!="])
+        if way < 0.75:
+            return f"({self.int(1)} {sign} {self.int(1)})"
+        if way < 0.85:
+            return f"({self.int(1)}).{r.choice(['even?', 'odd?', 'zero?'])}"
+        return f"({self.float(1)} {sign} {self.float(1)})"
+
+    def value(self, name):
+        kind = KINDS[name]
+        if kind == "Bool":
+            return self.bool()
+        if kind == "Float32":
+            return f"(({self.float()} * 4).round % 4000).to_f32 * 0.25"
+        if kind == "Float16":
+            return f"((({self.float()} * 4).round % 400).to_f32 * 0.25).to_f16"
+        e = self.int()
+        if kind == "Int":
+            return e if self.r.random() < 0.5 else f"{e} % 100_000"
+        end = {"Int32": ("% 1_000_000", "to_i32"), "Int16": ("% 30_000", "to_i16"), "Int8": ("% 120", "to_i8")}
+        more, to = end.get(kind, ("", "to_byte"))
+        return f"({e} {more}).{to}"
+
+    def line(self, depth, loop=False):
+        r, p = self.r, "  " * depth
+        way = r.random()
+        self.count += 1
+        if way < 0.15:
+            name = f"k{self.count}"
+            made = [f"{p}{name} = {self.int()}"]
+            self.ints.append(name)
+            return made
+        if way < 0.25:
+            name = f"g{self.count}"
+            made = [f"{p}{name} = {self.float()}"]
+            self.floats.append(name)
+            return made
+        if way < 0.4 and depth < 5:
+            made = [f"{p}if {self.bool()}", *self.inside(depth + 1, loop)]
+            if r.random() < 0.4:
+                made += [p + "else", *self.inside(depth + 1, loop)]
+            return [*made, p + "end"]
+        if way < 0.5 and depth < 4:
+            j = f"j{self.count}"
+            to = f"{r.choice(['...', '..'])}{r.randint(0, 6)}"
+            before = len(self.ints)
+            self.ints.append(j)
+            made = [f"{p}for {j} in {r.randint(-1, 2)}{to}", *self.inside(depth + 1, True), p + "end"]
+            del self.ints[before:]
+            return made
+        if way < 0.57 and depth < 4:
+            w = f"w{self.count}"
+            made = [f"{p}{w} = {r.randint(0, 5)}", f"{p}while {w} < {r.randint(3, 9)}", f"{p}  {w} += {r.randint(1, 3)}"]
+            return [*made, *self.inside(depth + 1, True), p + "end"]
+        if way < 0.62:
+            word = "break" if loop and r.random() < 0.5 else "next"
+            return [f"{p}{word} if {self.bool()}"]
+        if way < 0.65 and self.wrong:
+            return [r.choice([
+                f"{p}throw \"no\" if i == {r.randint(0, 9)}",
+                f"{p}assert({self.bool()})",
+                f"{p}q{self.count} = 100 / ({self.int(2)} - {r.randint(0, 9)})",
+                f"{p}q{self.count} = ({self.int(2)} + 1) * 1_000_000_007",
+            ])]  # fmt: skip
+        name = r.choice(sorted(self.writes))
+        if KINDS[name] in ("Int", "Float32") and r.random() < 0.2:
+            more = f"{self.int(1)} % 50" if KINDS[name] == "Int" else f"({self.int(1)} % 50).to_f32"
+            return [f"{p}{name}[i] += {more}"]
+        return [f"{p}{name}[i] = {self.value(name)}"]
+
+    def inside(self, depth, loop):
+        # What a block names is gone after it.
+        ints, floats = len(self.ints), len(self.floats)
+        lines = [l for _ in range(self.r.randint(1, 3)) for l in self.line(depth, loop)]
+        del self.ints[ints:], self.floats[floats:]
+        return lines
+
+
+def loop(r, names, scalars, wrong, length="n"):
+    names = r.sample(sorted(names), min(len(names), r.randint(1, 6)))
+    writes = set(r.sample(names, min(len(names), r.randint(1, 3))))
+    t = Turn(r, names, writes, scalars, wrong)
+    body = [l for _ in range(r.randint(1, 5)) for l in t.line(1)]
+    if not any(f"{w}[i]" in l for l in body for w in writes):
+        w = sorted(writes)[0]
+        body.append(f"  {w}[i] = {t.value(w)}")
+    return [f"gpu for i in 0...{length}", *body, "end"], writes
+
+
+def total(r, names):
+    """Totals, exact ones."""
+    t = Turn(r, sorted(names), set(), ["p", "k", "m"], False)
+    how = r.choice(["s += {} % 1000", "s -= {} % 1000", "s = [s, {}].max", "s = [s, {}].min"])
+    return ["s = 0", "gpu for i in 0...n", "  " + how.format(t.int()), "end", "print(s)"]
+
+
+def seven(name):
+    kind = KINDS[name]
+    one = {"Bool": "true", "Float32": "7.to_f32", "Float16": "7.to_f32.to_f16"}.get(kind)
+    return one or {"Int": "7", "Byte": "7.to_byte"}.get(kind) or f"7.to_i{kind[3:]}"
+
+
+def cores(r, names):
+    """Something that the cores do with the arrays, between two loops."""
+    name = r.choice(sorted(names))
+    one = seven(name)
+    at = r.choice(["0", "n - 1", "n / 2"])
+    return r.choice([
+        [f"print({name})"],
+        [f"print({name}[{at}])"],
+        [f"{name}[{at}] = {one}"],
+        [f"same_{name} = {name}", f"same_{name}[{at}] = {one}", f"print({name}[{at}])"],
+        [f"for q in 0...n", f"  {name}[q] = {name}[n - 1 - q]", "end"],
+        [f"{name} = {name}.reverse"],
+        [f"{name} = {name}.slice(0, n)", f"print({name}.length)"],
+        [f"for v in {name}", f"  print(v) if v != {name}[0]", "  break", "end"],
+        [f"print({name}.map {{ |v| v == {name}[0] }})"],
+        [f"parallel for q in 0...n", f"  {name}[q] = {one} if q % 3 == 1", "end"],
+        ["swap = a", "a = b", "b = swap"],
+        ["other = x", "x = y", "y = other"],
+        ["work(a, b, x, n, p)"],
+        ["work(b, a, y, n, 3)", "print(b[0])"],
+        ["print(work(a, b, y, n, p) + a[0])"],
+        ["for round in 0...3", "  work(a, b, x, n, round)", "  swap = a", "  a = b", "  b = swap", "end"],
+        ["[1, 2].each do |v|", "  work(a, b, x, n, v)", "  a[0] += v", "end"],
+        ["while a[0] % 5 != 0 and p < 20", "  p += 1", "  work(a, b, x, n, p)", "  a[0] = a[0] + 1", "end"],
+        ["held = [a, b]", "held[1][0] = 5", "print(b[0], held[0])"],
+        ["for one in [a, b]", "  work(one, a.slice(0, n), x, n, p)", "  print(one[0])", "end"],
+        ["arena", "  let own: Int[] = Array.new(n, p)", "  work(own, b, x, n, p)", "  print(own)", "end"],
+        ["p = a[0] % 10"],
+    ])  # fmt: skip
+
+
+def large(r):
+    """A loop that the card starts and gives back, as a number has more than 32
+    bits: the arrays are then as before it, also those that only the card had."""
+    step = r.choice(["a[i] = a[i] % 1000 + i", "a[i] = i", "a[i] += 1"])
+    return [
+        *["gpu for i in 0...n", "  a[i] = a[i] % 100 + 3", "  x[i] = i.to_f32", "end"],
+        *["gpu for i in 0...n", f"  {step}", "  x[i] = x[i] + 1", f"  b[i] = a[i] * {r.choice(['3', '1_000_000_007'])}", "end"],
+        *["for q in 0...n", "  b[q] = b[q] % 100", "end"],
+        *r.choice([[], ["print(a, x)"]]),
+    ]
+
+
+def program(r):
+    n = r.choice([1, 2, 5, 17, 64, 65, 200])
+    some = {"a", "b", "x", "y"} | set(r.sample(sorted(KINDS), 4))
+    lines = [
+        "struct Place",
+        "  x: Float32",
+        "  y: Float32",
+        "end",
+        "",
+        "def near(p: Place) -> Float32",
+        "  q = p.with(x: p.x * 0.5)",
+        "  return q.y if q.x > 3",
+        "",
+        "  q.x + q.y",
+        "end",
+        "",
+        "def mix(a: Int, b: Int) -> Int",
+        "  k = a",
+        "  while k > b",
+        "    k -= 7",
+        "    return k * 2 if k % 11 == 3",
+        "  end",
+        "  k ^ b",
+        "end",
+        "",
+        "def work(a: Int[], b: Int[], x: Float32[], n: Int, p: Int) -> Int",
+        *["  " + l for l in loop(r, {"a", "b", "x"}, ["p"], False)[0]],
+        "  p + 1",
+        "end",
+        "",
+        f"n = {n}",
+        f"p = {r.randint(-5, 30)}",
+        "let u: Float32 = 1.5",
+        "let v: Float16 = -2.25",
+        "let k: Byte = 200",
+        "let m: Int16 = -300",
+        "g = p > 5",
+    ]
+    for name in sorted(some):
+        kind = KINDS[name]
+        first = {"Bool": "false", "Float16": "0.0.to_f32.to_f16"}.get(kind, "0")
+        lines.append(f"let {name}: {kind}[] = Array.new(n, {first})")
+    lines += loop(r, some, ["p", "k", "m"], False)[0]
+    for _ in range(r.randint(3, 9)):
+        way = r.random()
+        if way < 0.35:
+            lines += cores(r, some)
+        elif way < 0.42:
+            lines += large(r)
+        elif way < 0.53:
+            lines += total(r, some)
+        elif way < 0.7:
+            body, writes = loop(r, some, ["p", "k", "m"], True)
+            lines += ["try", *["  " + l for l in body], "catch wrong", "  print(wrong)"]
+            # Which turns ran before the error is not always the same.
+            lines += ["  for q in 0...n", *[f"    {w}[q] = {seven(w)}" for w in sorted(writes)], "  end", "end"]
+        else:
+            lines += loop(r, some, ["p", "k", "m"], False)[0]
+    lines += [f"print({name})" for name in sorted(some)]
+    return "\n".join(lines) + "\n"
+
+
+def one(r, work: Work):
+    if not has_webassembly() or not any(has(b) for b in ("chromium", "google-chrome", "chromium-browser")):
+        raise Missing("chromium, with node and clang")
+    made, wants = [], []
+    for n in range(PROGRAMS):
+        source = f"p{n}.zs"
+        work.write(source, program(r))
+        wrong = work.errors(source)
+        if wrong:
+            raise AssertionError(f"{source}, line {wrong[0]['span']['line']}: {wrong[0]['message']}")
+        done = work.zeus("run", source)
+        done_js = work.zeus("build", source, "--wasm", "-o", f"p{n}.js")
+        if done_js.returncode:
+            raise AssertionError(f"{source} does not build:\n{done_js.stderr[:900]}")
+        made.append(work.folder / f"p{n}.js")
+        wants.append(done.stdout + done.stderr)
+    with _browser:
+        soft = ["--soft"] if r.random() < 0.3 else []
+        done = work.run("node", ROOT / "tests/wasm/card.mjs", *soft, *made, limit=False)
+    if done.returncode == 3:
+        raise Missing("a graphics card in the browser")
+    if done.returncode:
+        raise AssertionError(f"card.mjs: {done.stderr[:900]}")
+    for n, (js, want) in enumerate(zip(made, wants)):
+        same(f"p{n}.zs, the card and the cores", js.with_suffix(".js.out").read_text(encoding="utf-8"), want)

@@ -192,6 +192,11 @@ enum { GAP = 0, KEEPS_BLOCKS = 1 };
 #define SHOW(from, bytes) ((void)0)
 #endif
 
+// In a browser, what the graphics card holds of a block goes with it.
+#ifndef LET_GO
+#define LET_GO(from, size) ((void)0)
+#endif
+
 // One block is kept per thread, so an arena in a loop does not call malloc.
 static _Thread_local ZBlock *z_spare;
 
@@ -207,6 +212,7 @@ void zs_arena_close(ZArena *a) {
   ZBlock *b = a->blocks;
   while (b) {
     ZBlock *prev = b->prev;
+    LET_GO(b, b->size);
     if (KEEPS_BLOCKS && b->size == BLOCK && !z_spare) z_spare = b;
     else free(b);
     b = prev;

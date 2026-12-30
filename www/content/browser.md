@@ -203,6 +203,41 @@ true 0 1 4 9
 
 Only a module with a `parallel for` has it. In Node, `ZEUS_THREADS` sets the number. A page that sends a `Content-Security-Policy` needs `blob:` in its `worker-src`, or the loops stay on one core.
 
+## The graphics card
+
+[`gpu for`](/docs/language#the-graphics-card) runs on the graphics card in a page, through WebGPU. The page needs the two headers of [several cores](#several-cores), and `blob:` in the `worker-src` of its `Content-Security-Policy` if it has one. Without the headers, without a card or in Node, the loops run on the cores, with the same answers.
+
+Your functions stay plain functions: they return when the card has finished. The module has a worker that talks to the card, and the page waits for it.
+
+The card takes some tenths of a second to be ready, as it translates the loops for itself. Until then they run on the cores. `zeus.card` is a promise, kept with `true` when it is ready, and with `false` when there is none:
+
+```zeus in waves.zs
+export def waves(n: Int, time: Float32) -> Float32[]
+  let out: Float32[] = Array.new(n, 0)
+  gpu for i in 0...n
+    out[i] = Math.sin(i.to_f32 / 10 + time)
+  end
+  out
+end
+```
+
+```javascript
+import zeus, { waves } from "./waves.js";
+
+const card = await zeus.card;
+console.log(typeof card, waves(1000, 0)[0]);
+```
+
+```output
+boolean 0
+```
+
+`zeus.on_card` says what became of the loops: `{ ran: 12, given_back: 1 }`. The card gives a loop back when a number needs more than 32 bits, when a turn fails, or when it is too small for the arrays. If a loop comes back each time, `parallel for` suits it better.
+
+An array that JavaScript gives to a function goes to the card and returns at each call. To do several steps, make one call that has the loop on the steps: [the arrays stay there](/docs/language#the-graphics-card) between them.
+
+Chrome and Edge have WebGPU since version 113, Safari since 26, and Firefox on Windows since 141.
+
 ## What is different there
 
 - `Math.sin`, `x.pow(y)` and the others call those of JavaScript. The last digit of their answers can differ from the one of the C library.
