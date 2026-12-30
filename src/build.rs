@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::ast::FnKind;
 use crate::cache::Cache;
+use crate::card;
 use crate::codegen;
 use crate::ir::*;
 use crate::json::json_str;
@@ -16,15 +17,14 @@ use crate::writes;
 
 /// The C that is part of every program: what a system gives, and the rest.
 const NATIVE: &str = include_str!("runtime/native.c");
-const WASM: [(&str, &str); 3] = [
-    ("wasm.c", include_str!("runtime/wasm.c")),
-    ("workers.c", include_str!("runtime/workers.c")),
-    ("card.c", include_str!("runtime/card.c")),
-];
-const SHARED: [(&str, &str); 8] = [
+const WASM: [(&str, &str); 2] =
+    [("wasm.c", include_str!("runtime/wasm.c")), ("workers.c", include_str!("runtime/workers.c"))];
+const SHARED: [(&str, &str); 10] = [
     ("runtime.h", include_str!("runtime/runtime.h")),
     ("core.c", include_str!("runtime/core.c")),
     ("team.c", include_str!("runtime/team.c")),
+    ("card.c", include_str!("runtime/card.c")),
+    ("vulkan.c", include_str!("runtime/vulkan.c")),
     ("text.c", include_str!("runtime/text.c")),
     ("letters.h", include_str!("runtime/letters.h")),
     ("posix.c", include_str!("runtime/posix.c")),
@@ -300,6 +300,9 @@ pub fn compile(m: &Module, src: &Sources, path: &Path, out: &Path, opts: &Option
         // Microsoft's linker does it without being asked.
         link.push("-Wl,--gc-sections".into());
     }
+    if cfg!(target_os = "linux") && !card::all(m).is_empty() {
+        link.push("-ldl".into()); // apart until glibc 2.34
+    }
 
     // On a Mac, what a debugger needs is not in the file: it is made beside it.
     // So is, on Windows, what a C program needs to be linked with a library.
@@ -448,13 +451,18 @@ fn wrappers(m: &Module, src: &Sources, name: &str) -> Vec<String> {
     const FUNCTIONS: usize = 50;
     let mut files: Vec<String> = Vec::new();
     let mut o = String::from(HEAD);
+    // After a failure too, the caller finds what the graphics card wrote.
+    let (know, failed) = match card::all(m).is_empty() {
+        true => ("", "return 1;"),
+        false => ("void zs_card_end(void);\n", "{ zs_card_end(); return 1; }"),
+    };
     o.push_str(&format!("ZS_API const char *{name}_error(void) {{ return z_error; }}\n"));
     o.push_str(&format!("ZS_API void {name}_free(void *p) {{ free(p); }}\n"));
     let mut cases = String::new();
     for (index, (f, w)) in exports(m).into_iter().enumerate() {
         cases.push_str(&slot_case(f, name, index));
         if index % FUNCTIONS == 0 {
-            files.push(HEAD.into());
+            files.push(format!("{HEAD}{know}"));
         }
         let (mut types, mut args, mut setup) = (String::new(), String::new(), String::new());
         // No source name appears here: one called `free` would hide C's.
@@ -495,7 +503,7 @@ fn wrappers(m: &Module, src: &Sources, name: &str) -> Vec<String> {
         o.push_str(&format!("{prototype};\n"));
         files[index / FUNCTIONS].push_str(&format!(
             "\nvoid zx_{0}(ZArena *{types}, void *);\nZS_API {prototype} {{\n  ZGuard z_g;\n  z_g.top = z_top;\n  \
-             z_g.outer = z_guard;\n  z_g.caught = 0;\n  if (ZS_SET(z_g.jump)) return 1;\n  \
+             z_g.outer = z_guard;\n  z_g.caught = 0;\n  if (ZS_SET(z_g.jump)) {failed}\n  \
              z_guard = &z_g;\n  ZArena z_a;\n  zs_arena_open(&z_a);\n{setup}  zx_{0}(&z_a{args}, {out});\n{after}  \
              zs_arena_close(&z_a);\n  z_guard = z_g.outer;\n  return 0;\n}}\n",
             f.name,

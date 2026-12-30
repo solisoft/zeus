@@ -759,10 +759,32 @@ fn has_webassembly() -> bool {
     found
 }
 
-/// A `gpu for` gives the same answer on a graphics card. It is one that Chromium
-/// plays on the processor, so that any machine with this browser has it.
+/// A `gpu for` gives the same answer on a graphics card, the one of this machine
+/// or one that the processor plays.
 #[test]
 fn runs_on_a_graphics_card() {
+    let tmp = Temp::new("vulkan");
+    let program = tmp.file("gpu");
+    assert_eq!(text(&zeus(&["build", "tests/run/gpu.zs", "-o", &program]).stderr), "");
+    let run = |how: &str| Command::new(&program).env("ZEUS_CARD", how).output().unwrap();
+    let (out, cores) = (run("soft,say"), run("off"));
+    assert_eq!(text(&cores.stderr), "");
+    same("the cores", &text(&cores.stdout), &read(root("tests/run/gpu.out"))).unwrap();
+    same("the card", &text(&out.stdout), &text(&cores.stdout)).unwrap();
+    let said = text(&out.stderr);
+    if said == "graphics card: none, loops: 0, given back to the cores: 0\n" {
+        eprintln!("Vulkan has no card here: a program without a browser is not tested on one");
+        return;
+    }
+    // The loops that it cannot compute come back, and only those.
+    let loops = said.split_once(", ").map(|(_, l)| l);
+    assert_eq!(loops, Some("loops: 34, given back to the cores: 3\n"), "{said}");
+}
+
+/// The same in a browser, on a card that Chromium plays on the processor, so that
+/// any machine with this browser has it.
+#[test]
+fn runs_on_a_graphics_card_in_a_browser() {
     if !has_webassembly() {
         return;
     }
@@ -776,8 +798,7 @@ fn runs_on_a_graphics_card() {
         return;
     }
     assert!(out.status.success(), "{}", text(&out.stderr));
-    // The loops that it cannot compute come back, and only those.
-    assert_eq!(text(&out.stdout), "gpu.js: 15 on the card, 3 given back\n");
+    assert_eq!(text(&out.stdout), "gpu.js: 34 on the card, 3 given back\n");
     same("the card", &read(js + ".out"), &read(root("tests/run/gpu.out"))).unwrap();
 }
 

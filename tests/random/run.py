@@ -36,6 +36,7 @@ KINDS = {
     "generic": "structs for any type, against one written for each",
     "cores": "parallel loops, against the same on one core",
     "card": "loops for the graphics card, against the same on the cores",
+    "page": "the same programs on the graphics card of a browser",
     "arenas": "memory given back, with an address sanitizer",
     "damaged": "files with a piece missing or added, which never stop the compiler",
 }

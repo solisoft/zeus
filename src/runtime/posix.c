@@ -1,5 +1,6 @@
 // What Linux and macOS give to the runtime. `windows.c` has the same functions.
 #include <dirent.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -131,6 +132,17 @@ static int start_threads(ZThread *to, int count, void *(*work)(void *), void *wi
   return n;
 }
 static void end_thread(ZThread t) { pthread_join(t, NULL); }
+static void nap(void) { nanosleep(&(struct timespec){0, 50000}, NULL); }
+
+// The library of the graphics card, that a system can be without.
+static void *open_vulkan(void) {
+#ifdef __APPLE__
+  return NULL; // these cards have another one
+#else
+  return dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
+#endif
+}
+static void *find_function(void *library, const char *name) { return dlsym(library, name); }
 
 // The threads of a loop stay for the next one, and go when the library does.
 enum { KEEPS_THREADS = 1 };

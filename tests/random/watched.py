@@ -71,9 +71,10 @@ def build(work: Work, source, kind, compiled, out):
     return work.folder / out
 
 
-def run(work: Work, program):
+def run(work: Work, program, **env):
     """What the program prints. Stops if the sanitizer finds something."""
-    done = work.run(program, limit=False, env={"ASAN_OPTIONS": "detect_leaks=0:allocator_may_return_null=1:max_allocation_size_mb=1000"})
+    env["ASAN_OPTIONS"] = "detect_leaks=0:allocator_may_return_null=1:max_allocation_size_mb=1000"
+    done = work.run(program, limit=False, env=env)
     if SAYS.search(done.stderr):
         at = SAYS.search(done.stderr).start()
         raise AssertionError(done.stderr[max(0, at - 60) : at + 1500])

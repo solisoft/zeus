@@ -67,6 +67,10 @@ void *zs_memory(size_t size) {
   return p;
 }
 
+// How many arrays of this thread the graphics card holds: see `card.c`.
+static _Thread_local int32_t z_held;
+static void let_go(const void *from, size_t size);
+#define LET_GO(from, size) (z_held ? let_go(from, size) : (void)0)
 #include "core.c"
 
 // A recursive function has come to the limit of its arena. It goes on if that
@@ -101,6 +105,12 @@ static int32_t attempt(ZGuard *guard, ZBody *body, void *env) {
 
 #include "team.c"
 
+// What to do before the program ends, if something needs it.
+static void (*z_at_end)(void);
+static void at_end(void) {
+  if (z_at_end) z_at_end();
+}
+
 _Noreturn static void leave(const ZFailure *f) {
   ZStr s = f->message;
   if (z_failure) leave_turn(f);
@@ -117,6 +127,7 @@ _Noreturn static void leave(const ZFailure *f) {
   fputs("error: ", stderr);
   fwrite(s.ptr, 1, (size_t)s.len, stderr);
   fprintf(stderr, "\n  --> %s:%d:%d\n", p.file, p.line, p.col);
+  at_end();
   exit(1);
 }
 
@@ -155,14 +166,22 @@ static ZLock z_hiring = LOCK_READY;
 #ifndef _WIN32
 static void before_fork(void) { lock(&z_hiring); }
 static void after_fork(void) { unlock(&z_hiring); }
-// The child has none of the helpers.
+static void forget_card(void);
+// The child has none of the helpers, and not the graphics card.
 static void in_child(void) {
   new_lock(&z_hiring);
   gather(&z_team);
   atomic_store(&team_works, 0);
+  forget_card();
 }
 static void when_forked(void) { pthread_atfork(before_fork, after_fork, in_child); }
 #endif
+static void watch_forks(void) {
+#ifndef _WIN32
+  static pthread_once_t once = PTHREAD_ONCE_INIT;
+  pthread_once(&once, when_forked);
+#endif
+}
 
 static void dismiss(ZTeam *t) {
   lock(&t->lock);
@@ -177,14 +196,12 @@ static void dismiss(ZTeam *t) {
 // Before this library is unloaded, or the process ends.
 __attribute__((destructor)) static void unload(void) {
   if (!atomic_exchange(&team_works, 1)) dismiss(&z_team);
+  at_end();
 }
 #endif
 static void hire(ZTeam *t, int count) {
   if (t->count >= count) return;
-#ifndef _WIN32
-  static pthread_once_t once = PTHREAD_ONCE_INIT;
-  pthread_once(&once, when_forked);
-#endif
+  watch_forks();
   lock(&z_hiring);
   t->count += start_threads(t->threads + t->count, count - t->count, helper, t);
   unlock(&z_hiring);
@@ -209,6 +226,24 @@ static void leave_team(ZTeam *t) {
   dismiss(t);
   end_lock(&t->lock), end_bell(&t->work), end_bell(&t->done);
   free(t);
+}
+
+// ---- the graphics card -----------------------------------------------------
+
+#include "card.c"
+#include "vulkan.c"
+
+// After a failure in a library: its host sees what the card has of its arrays.
+static int32_t give_all(void *unused) {
+  (void)unused;
+  zs_card_back();
+  return 0;
+}
+void zs_card_end(void) {
+  ZGuard guard = {.top = z_top, .outer = z_guard};
+  if (attempt(&guard, give_all, NULL) != FAILED) return;
+  let_go((void *)1, UINTPTR_MAX - 1);
+  free_card();
 }
 
 // ---- files -----------------------------------------------------------------
@@ -509,6 +544,7 @@ _Noreturn void zs_exit(int64_t code, ZAt at) {
   zs_fail(at, "a library cannot end the program that uses it");
 #else
   (void)at;
+  at_end();
   exit((int)(code & 255)); // the others say no more either
 #endif
 }
@@ -523,6 +559,7 @@ static int program(int count, char **arguments) {
   zs_arena_open(&a);
   zs_main(&a);
   zs_arena_close(&a);
+  at_end();
   return fflush(stdout) ? 1 : 0;
 }
 #endif

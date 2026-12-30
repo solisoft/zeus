@@ -1,13 +1,11 @@
-"""Loops for the graphics card, against the same on the cores: what they
-compute, the errors they give back, and the arrays that go there and return."""
+"""Loops for the graphics card, through Vulkan, against the same on the cores:
+what they compute, the errors they give back, and the arrays that go there and
+return. `page.py` has the same programs in a browser."""
 
-import threading
+import re
 
-from common import ROOT, Missing, Work, has, has_webassembly, same
-
-# Each seed is several programs, as a browser takes time to start.
-PROGRAMS = 8
-_browser = threading.Semaphore(2)
+import watched
+from common import OPTIONS, Missing, Work, same
 
 INTS = {"a": "Int", "b": "Int", "c": "Int32", "d": "Int16", "e": "Int8", "f": "Byte"}
 FLOATS = {"x": "Float32", "y": "Float32", "z": "Float16"}
@@ -143,6 +141,19 @@ class Turn:
             w = f"w{self.count}"
             made = [f"{p}{w} = {r.randint(0, 5)}", f"{p}while {w} < {r.randint(3, 9)}", f"{p}  {w} += {r.randint(1, 3)}"]
             return [*made, *self.inside(depth + 1, True), p + "end"]
+        others = sorted(n for n in self.names if n not in self.writes and KINDS[n] in ("Int", "Int32", "Float32"))
+        if way < 0.59 and depth < 3 and others:
+            name, e, j = r.choice(others), f"e{self.count}", f"j{self.count}"
+            ints, floats = len(self.ints), len(self.floats)
+            (self.floats if name in FLOATS else self.ints).append(e)
+            self.ints.append(j)
+            some = [f"{p}  break if {j} > {r.randint(1, 9)}", *self.inside(depth + 1, True)]
+            if r.random() < 0.5:
+                made = [f"{p}{name}.each_with_index do |{e}, {j}|", *some, p + "end"]
+            else:
+                made = [f"{p}{j} = 0", f"{p}for {e} in {name}", f"{p}  {j} += 1", *some, p + "end"]
+            del self.ints[ints:], self.floats[floats:]
+            return made
         if way < 0.62:
             word = "break" if loop and r.random() < 0.5 else "next"
             return [f"{p}{word} if {self.bool()}"]
@@ -219,6 +230,21 @@ def cores(r, names):
         ["for one in [a, b]", "  work(one, a.slice(0, n), x, n, p)", "  print(one[0])", "end"],
         ["arena", "  let own: Int[] = Array.new(n, p)", "  work(own, b, x, n, p)", "  print(own)", "end"],
         ["p = a[0] % 10"],
+        # Arrays that are gone when the next ones take their place.
+        [
+            f"for round in 0...{r.randint(2, 5)}",
+            "  arena",
+            f"    let own: Int[] = Array.new(n * {r.choice([1, 2, 40])} + round, round)",
+            "    work(own, b, x, n, p)",
+            f"    for q in 0...{r.randint(1, 3)}",
+            "      let small: Int[] = Array.new(n * (q + 1), q)",
+            "      small[0] += own[q]",
+            "      a[q] += small[0] + small[small.length - 1]",
+            "    end",
+            "  end",
+            *r.choice([[], ["  work(a, b, y, n, round)"]]),
+            "end",
+        ],
     ])  # fmt: skip
 
 
@@ -388,33 +414,29 @@ def program(r):
     return "\n".join(lines) + "\n"
 
 
+def source(r, work: Work, name):
+    """A program that the compiler takes."""
+    while True:
+        work.write(name, program(r))
+        wrong = work.errors(name)
+        if not wrong:
+            return
+        # A loop that it cannot prove safe is another question.
+        if wrong[0]["code"] != "E0214":
+            raise AssertionError(f"{name}, line {wrong[0]['span']['line']}: {wrong[0]['message']}")
+
+
 def one(r, work: Work):
-    if not has_webassembly() or not any(has(b) for b in ("chromium", "google-chrome", "chromium-browser")):
-        raise Missing("chromium, with node and clang")
-    made, wants = [], []
-    for n in range(PROGRAMS):
-        source = f"p{n}.zs"
-        wrong = [{"code": "E0214"}]
-        # A loop that the compiler cannot prove safe is another question.
-        while wrong and wrong[0]["code"] == "E0214":
-            work.write(source, program(r))
-            wrong = work.errors(source)
-        if wrong:
-            raise AssertionError(f"{source}, line {wrong[0]['span']['line']}: {wrong[0]['message']}")
-        done = work.zeus("run", source)
-        done_js = work.zeus("build", source, "--wasm", "-o", f"p{n}.js")
-        if done_js.returncode:
-            raise AssertionError(f"{source} does not build:\n{done_js.stderr[:900]}")
-        made.append(work.folder / f"p{n}.js")
-        wants.append(done.stdout + done.stderr)
-    with _browser:
-        soft = ["--soft"] if r.random() < 0.3 else []
-        # It ends its browser itself, so this lets it finish.
-        limits = {"limit": False, "seconds": 60, "env": {"TMPDIR": str(work.folder)}}
-        done = work.run("node", ROOT / "tests/wasm/card.mjs", "--seconds=20", *soft, *made, **limits)
-    if done.returncode == 3:
-        raise Missing("a graphics card in the browser")
-    if done.returncode:
-        raise AssertionError(f"card.mjs: {done.stderr[:900]}")
-    for n, (js, want) in enumerate(zip(made, wants)):
-        same(f"p{n}.zs, the card and the cores", js.with_suffix(".js.out").read_text(encoding="utf-8"), want)
+    source(r, work, "program.zs")
+    if r.random() < 0.2:
+        made = watched.build(work, "program.zs", watched.MEMORY, watched.kept(watched.MEMORY), "program")
+        cores, card = (watched.run(work, made, ZEUS_CARD=how) for how in ("off", "wait,say"))
+    else:
+        made = work.build("program.zs", *r.choice(OPTIONS))
+        cores, card = (work.run(made, env={"ZEUS_CARD": how}) for how in ("off", "wait,say"))
+    said = re.search(r"^graphics card: (.*), loops: \d+, .*\n", card.stderr, re.M)
+    if not said or said[1] == "none":
+        raise Missing("a graphics card that Vulkan has")
+    if "refused" in said[0]:
+        raise AssertionError(said[0])
+    same("the card and the cores", card.stdout + card.stderr.replace(said[0], ""), cores.stdout + cores.stderr)

@@ -207,3 +207,57 @@ gpu for i in 3..5
   ints[i] = i
 end
 print(ints[3], ints[4], ints[5])
+
+# A loop on an array, with its index, whose lines call a function.
+def half(x: Float32) -> Float32
+  x / 2
+end
+
+def weigh(xs: Float32[], out: Float32[])
+  gpu for i in 0...out.length
+    let sum: Float32 = 0
+    xs.each_with_index do |x, k|
+      next if k % 3 == 1
+
+      sum += half(x) * (k + i).to_f32
+    end
+    out[i] = sum
+  end
+end
+
+let twenty: Float32[] = Array.new(20, 1.5)
+let many: Float32[] = Array.new(100, 0)
+weigh(twenty, many)
+print(many[0], many[99])
+
+# Arrays that are gone when the next ones take their place.
+def rounds(xs: Float32[], count: Int) -> Float
+  total = 0.0
+  for round in 0...count
+    gpu for i in 0...xs.length
+      xs[i] += round.to_f32
+    end
+    arena
+      for k in 0...3
+        let fresh: Float32[] = Array.new(70_000 * (k + 1), 2)
+        for m in 0...2
+          total += fresh[m].to_f + fresh[fresh.length - 1].to_f
+        end
+      end
+    end
+    arena
+      let big: Float32[] = Array.new(xs.length * 3 + round * 5000, 0)
+      gpu for i in 0...big.length
+        big[i] = (i + round).to_f32
+      end
+      gpu for i in 0...xs.length
+        xs[i] += big[i * 3]
+      end
+      total += big[big.length - 1].to_f if round % 2 == 0
+    end
+  end
+  total
+end
+
+let own: Float32[] = Array.new(9000, 1)
+print(rounds(own, 6), own[8999])

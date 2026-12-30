@@ -12,6 +12,7 @@ use std::fmt::Write;
 use crate::ast::BinOp;
 use crate::diag::{Diag, Span};
 use crate::ir::*;
+use crate::spirv;
 use crate::tiles;
 
 /// An array that the turns use.
@@ -116,29 +117,49 @@ pub fn all(m: &Module) -> Vec<(usize, usize)> {
     out
 }
 
-/// The loops for JavaScript: the code of each, how many numbers `u` has, and
-/// which of its arrays it writes.
-pub fn list(m: &Module) -> String {
-    let mut out = String::from("[");
+/// A loop as the program has it: its code, how many numbers `u` has, the side of
+/// its tiles or 0, and which of its arrays it writes.
+pub struct Ready<T> {
+    pub code: T,
+    pub words: usize,
+    pub tile: usize,
+    pub writes: Vec<bool>,
+}
+
+/// In the order of `all`.
+fn ready<T>(m: &Module, code: impl Fn(&str) -> T) -> Vec<Ready<T>> {
+    let mut out = Vec::new();
     for f in m.fns.iter().filter(|f| !f.generic) {
         walk(&f.body, &mut |n| {
             if let Node::Parallel(p) = n
                 && p.card
                 && let Ok(k) = kernel(m, f, p)
             {
-                let writes: Vec<String> = k.given().map(|a| a.writes.to_string()).collect();
-                let words = 5 + k.scalars.len() + k.arrays.len();
-                let _ = write!(
-                    out,
-                    "\n  {{ words: {words}, tile: {}, writes: [{}], code: `\n{}` }},",
-                    k.across.as_ref().map_or(0, |a| a.size),
-                    writes.join(", "),
-                    k.code.replace('\\', "\\\\").replace('`', "\\`").replace("${", "\\${")
-                );
+                out.push(Ready {
+                    code: code(&k.code),
+                    words: 5 + k.scalars.len() + k.arrays.len(),
+                    tile: k.across.as_ref().map_or(0, |a| a.size),
+                    writes: k.given().map(|a| a.writes).collect(),
+                });
             }
         });
     }
-    out + "\n]"
+    out
+}
+
+/// The loops for JavaScript.
+pub fn list(m: &Module) -> String {
+    let all = ready(m, |code| code.replace('\\', "\\\\").replace('`', "\\`").replace("${", "\\${"));
+    let all = all.iter().map(|k| {
+        let (code, words, tile) = (&k.code, k.words, k.tile);
+        format!("\n  {{ words: {words}, tile: {tile}, writes: {:?}, code: `\n{code}` }},", k.writes)
+    });
+    format!("[{}\n]", all.collect::<String>())
+}
+
+/// The loops for Vulkan. The cores run one without code.
+pub fn binaries(m: &Module) -> Vec<Ready<Vec<u32>>> {
+    ready(m, |code| spirv::words(code).unwrap_or_default())
 }
 
 pub fn kernel(m: &Module, f: &Func, p: &Parallel) -> Result<Kernel, Vec<Diag>> {
@@ -807,6 +828,14 @@ impl<'a> Shader<'a> {
                 b.firsts.push(*var);
                 b.line(&format!("{v} = {};", if *n < 0 { LEAST } else { "2147483647" }));
             }
+            // Another name for an array, that the compiler gives to go through it.
+            TStmt::Set { var, value, .. }
+                if matches!(value.ty, Ty::Array(_)) && b.f.vars[*var].set_by == SetBy::Loop =>
+            {
+                if let Some(i) = self.array(b, value) {
+                    b.arrays.insert(*var, i);
+                }
+            }
             TStmt::Set { var, path, value } => {
                 let x = self.expr(b, value);
                 if self.has(&b.f.vars[*var].ty.clone(), value.span) {
@@ -906,18 +935,15 @@ impl<'a> Shader<'a> {
                 let i = format!("i{}", b.count);
                 if let Some(n) = index {
                     b.var(*n);
-                    b.line(&format!("v{n} = 0;"));
                 }
                 b.line(&format!("for (var {i} = 0; {i} < i32(u.len{a}); {i}++) {{"));
                 b.depth += 1;
                 let x = self.element(b, arr, &i, true);
                 b.line(&format!("v{var} = {x};"));
-                self.turns(b, body);
                 if let Some(n) = index {
-                    b.line("continuing {");
-                    b.line(&format!("  v{n} = {i} + 1;"));
-                    b.line("}");
+                    b.line(&format!("v{n} = {i};"));
                 }
+                self.turns(b, body);
                 b.depth -= 1;
                 b.line("}");
             }

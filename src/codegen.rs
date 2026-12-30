@@ -82,6 +82,7 @@ declare void @zs_parallel(ptr, ptr, i64, i64, i32) nounwind
 declare i32 @zs_card(i32, ptr, ptr, i32) nounwind
 declare void @zs_card_touch(ptr, i64, i32) nounwind
 declare void @zs_card_back() nounwind
+declare void @zs_card_start(ptr, i32) nounwind
 declare noalias nonnull ptr @zs_sort(ptr, ptr, i64, ptr, i32) nounwind
 declare noalias nonnull ptr @zs_hash_list(ptr, ptr, i64, i64, i64) nounwind
 declare void @zs_fail_key_int(i64, i64) cold noreturn nounwind
@@ -428,6 +429,9 @@ fn loop_on(var: usize, lines: &mut [TStmt]) -> Option<&mut Vec<TStmt>> {
     })
 }
 
+/// `ZKernel` in the runtime.
+const CARD: &str = "{ ptr, i32, i32, i32, i32 }";
+
 struct Loop {
     next: String,
     stop: String,
@@ -478,7 +482,7 @@ struct Gen<'a> {
 
 impl<'a> Gen<'a> {
     fn new(m: &'a Module, src: &'a Sources, opts: &'a Options, places: Places) -> Self {
-        let cards = if opts.threads { card::all(m) } else { Vec::new() };
+        let cards = if opts.threads || !opts.wasm { card::all(m) } else { Vec::new() };
         Gen {
             m,
             src,
@@ -599,6 +603,8 @@ impl<'a> Gen<'a> {
         }
         if whole {
             out.push_str(&self.starts());
+        } else if out.contains("@zs_cards") {
+            let _ = writeln!(out, "@zs_cards = external hidden constant [{} x {CARD}]", self.cards.len());
         }
         // clang has only the usual way to call there.
         let header = if self.opts.wasm { HEADER.replace("preserve_mostcc ", "") } else { HEADER.to_string() };
@@ -624,7 +630,31 @@ impl<'a> Gen<'a> {
         let (n, table) = (table.len(), table.join(", "));
         let _ = writeln!(out, "@zs_starts = hidden constant [{n} x {{ ptr, i32, i32 }}] [{table}]");
         let _ = writeln!(out, "@zs_start_count = hidden constant i64 {n}");
+        if !self.cards.is_empty() && !self.opts.wasm {
+            out.push_str(&self.kernels());
+        }
         out
+    }
+
+    /// The loops for the graphics card, as Vulkan takes them: see `ZKernel` in the
+    /// runtime. JavaScript has its own list.
+    fn kernels(&self) -> String {
+        let (mut out, mut table) = (String::new(), Vec::new());
+        for (i, k) in card::binaries(self.m).iter().enumerate() {
+            let (n, code) = (k.code.len(), k.code.iter().map(|w| format!("i32 {w}")).collect::<Vec<_>>());
+            let _ = writeln!(out, "@zs_card{i} = private unnamed_addr constant [{n} x i32] [{}]", code.join(", "));
+            let (words, tile, arrays) = (k.words, k.tile, k.writes.len());
+            table.push(format!("{CARD} {{ ptr @zs_card{i}, i32 {}, i32 {words}, i32 {tile}, i32 {arrays} }}", 4 * n));
+        }
+        let _ = writeln!(out, "@zs_cards = hidden constant [{} x {CARD}] [{}]", table.len(), table.join(", "));
+        out
+    }
+
+    /// What starts the card, in a function that is called from outside.
+    fn card_start(&self) -> String {
+        let comes = self.held.as_ref().is_some_and(|h| h.comes[self.id]) && !self.opts.wasm;
+        let count = self.cards.len();
+        if comes { format!("  call void @zs_card_start(ptr @zs_cards, i32 {count})\n") } else { String::new() }
     }
 
     /// The structs that a text uses, and those that are in them. The others are
@@ -975,7 +1005,7 @@ impl<'a> Gen<'a> {
         if inside && split {
             return before;
         }
-        let what = held.touched(&self.m.fns[self.id], lines);
+        let what = held.touched(self.id, lines);
         if inside && what.nothing() {
             return before;
         }
@@ -1087,8 +1117,10 @@ impl<'a> Gen<'a> {
         let blocks = std::mem::take(&mut self.blocks);
         if id + 1 == m.fns.len() {
             let code = format!(
-                "\ndefine hidden void @zs_main(ptr %arena) {attrs} {{\nentry:\n{}{}}}\n{blocks}",
-                self.slots, self.body
+                "\ndefine hidden void @zs_main(ptr %arena) {attrs} {{\nentry:\n{}{}{}}}\n{blocks}",
+                self.slots,
+                self.card_start(),
+                self.body
             );
             return (code, String::new());
         }
@@ -1433,7 +1465,8 @@ impl<'a> Gen<'a> {
         }
         let ret = self.reg(&f.ret);
         let call = format!("call fastcc {ret} @\"z.{}\"(ptr %arena{args})", f.name);
-        // The page looks at the arrays when this ends.
+        code.push_str(&self.card_start());
+        // Who called looks at the arrays when this ends.
         let back =
             if self.held.as_ref().is_some_and(|h| h.comes[self.id]) { "  call void @zs_card_back()\n" } else { "" };
         if f.ret == Ty::Void {

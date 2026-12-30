@@ -147,6 +147,20 @@ static int32_t attempt(ZGuard *guard, ZBody *body, void *env) {
 #include "team.c"
 #include "card.c"
 
+// A worker has the card, and the same memory: what is asked is in `z_card`.
+FROM_JS("card") int32_t js_card(void);
+enum { IDLE, ASKED, DONE, WRONG };
+void *zs_asked(void) { return &z_card; }
+static int32_t take_card(int32_t kernel) { return (void)kernel, js_card(); }
+static void free_card(void) {}
+static int32_t ask(int32_t kernel) {
+  z_card.kernel = kernel;
+  atomic_store(&z_card.state, ASKED);
+  __builtin_wasm_memory_atomic_notify((int *)&z_card.state, 1);
+  while (atomic_load(&z_card.state) == ASKED) breathe();
+  return atomic_exchange(&z_card.state, IDLE) == DONE;
+}
+
 // The memory of a worker: its stack, then `own` bytes for the variables that
 // each thread has.
 char *zs_room(int32_t own) {

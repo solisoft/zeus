@@ -15,6 +15,19 @@ pub struct Held<'a> {
     known: Known,
     /// The functions that come to a loop for the card.
     pub comes: Vec<bool>,
+    /// How many times each of these sets each of its variables.
+    sets: Vec<BTreeMap<usize, usize>>,
+}
+
+/// How many times these lines set each variable.
+fn sets(lines: &[TStmt]) -> BTreeMap<usize, usize> {
+    let mut all = BTreeMap::new();
+    walk(lines, &mut |n| {
+        if let Node::Value(v, _) = n {
+            *all.entry(v).or_default() += 1;
+        }
+    });
+    all
 }
 
 /// What some code touches: these arrays, and whether it writes them, or any.
@@ -32,14 +45,22 @@ impl Touch {
 
 impl<'a> Held<'a> {
     pub fn new(m: &'a Module) -> Held<'a> {
-        let mut h = Held { m, known: writes::known(m), comes: vec![false; m.fns.len()] };
+        let mut h = Held { m, known: writes::known(m), comes: vec![false; m.fns.len()], sets: Vec::new() };
         loop {
             let now: Vec<bool> = m.fns.iter().map(|f| !f.generic && h.inside(&f.body)).collect();
             if now == h.comes {
-                return h;
+                break;
             }
             h.comes = now;
         }
+        let one = |(f, comes): (&Func, &bool)| {
+            let mut all = if *comes { sets(&f.body) } else { BTreeMap::new() };
+            // Who calls sets the parameters.
+            (0..f.params.len()).for_each(|p| *all.entry(p).or_default() += 1);
+            all
+        };
+        h.sets = m.fns.iter().zip(&h.comes).map(one).collect();
+        h
     }
 
     /// Is there a loop for the card in these lines, or in what they call?
@@ -55,8 +76,9 @@ impl<'a> Held<'a> {
         any
     }
 
-    /// What these lines of a function touch.
-    pub fn touched(&self, f: &Func, lines: &[TStmt]) -> Touch {
+    /// What these lines of the function `id` touch.
+    pub fn touched(&self, id: usize, lines: &[TStmt]) -> Touch {
+        let f = &self.m.fns[id];
         // The new values of the variables that the lines set, and those that
         // come from inside something else.
         let mut values: BTreeMap<usize, Vec<&TExpr>> = BTreeMap::new();
@@ -107,6 +129,9 @@ impl<'a> Held<'a> {
         if any {
             return Touch::Any;
         }
+        // One that only these lines set has no array yet, or one that is gone.
+        let here = sets(lines);
+        all.retain(|v| here.get(v).is_none_or(|n| *n < self.sets[id].get(v).copied().unwrap_or(0)));
         let written = if all.is_empty() { BTreeSet::new() } else { writes::changed(self.m, &self.known, f, lines) };
         Touch::These(all.into_iter().map(|v| (v, written.contains(&v))).collect())
     }

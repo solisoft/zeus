@@ -20,6 +20,7 @@ mod natives;
 mod parser;
 mod places;
 mod source;
+mod spirv;
 mod tests;
 mod tiles;
 mod uses;

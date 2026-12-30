@@ -1,18 +1,15 @@
-// `gpu for` in a browser. A worker has the graphics card, and the same memory.
-// It does one thing at a time, that the thread of the program asks for here.
+// `gpu for`: what the graphics card holds. It does one thing at a time, that one
+// thread asks for: a worker does it in a browser, and `vulkan.c` elsewhere.
 //
 // An array stays on the card after a loop: the next one finds it there. The
 // compiler says when the cores are about to touch one (`zs_card_touch`), and
 // only then does it come back.
-FROM_JS("card") int32_t js_card(void);
-
-enum { IDLE, ASKED, DONE, WRONG };
 enum { PLACES = 64, KERNELS = 256 };
 enum { SEND = 1, WRITE = 2, SAVE = 4, BRING = 8, BLANK = 16 }; // what to do with an array
 
-// An array on the card. The addresses have 32 bits.
+// An array on the card.
 typedef struct {
-  uint32_t at, size; // where it is in this memory: 0 when the place is free
+  uintptr_t at, size; // where it is in this memory: 0 when the place is free
   int32_t ahead;     // only the card has what the last loop wrote
   int32_t unread;    // it came back with the loop, and nothing has read it yet
   int32_t kernel, nth;
@@ -32,18 +29,15 @@ static uint32_t z_time;
 // The arrays that the cores read after a loop each time: they come with it.
 static uint32_t z_soon[KERNELS];
 
-// Where the worker finds what is asked.
-void *zs_asked(void) { return &z_card; }
+// Is there a card for this thread, that has the code of the loop? It keeps the
+// card until `free_card`.
+static int32_t take_card(int32_t kernel);
+static void free_card(void);
+// Does what `z_card` says, and answers whether all went well. The arrays are as
+// before when it does not.
+static int32_t ask(int32_t kernel);
 
-static int32_t ask(int32_t kernel) {
-  z_card.kernel = kernel;
-  atomic_store(&z_card.state, ASKED);
-  __builtin_wasm_memory_atomic_notify((int *)&z_card.state, 1);
-  while (atomic_load(&z_card.state) == ASKED) breathe();
-  return atomic_exchange(&z_card.state, IDLE) == DONE;
-}
-
-static int32_t shares(const ZThere *p, uint32_t at, uint32_t size) {
+static int32_t shares(const ZThere *p, uintptr_t at, uintptr_t size) {
   return p->at && p->at < at + size && at < p->at + p->size;
 }
 static void forget(ZThere *p) {
@@ -54,11 +48,11 @@ static void forget(ZThere *p) {
 // This memory is free again: nothing in it has to come back.
 static void let_go(const void *from, size_t size) {
   for (ZThere *p = z_card.places; p < z_card.places + PLACES; p++)
-    if (shares(p, (uint32_t)(size_t)from, (uint32_t)size)) forget(p);
+    if (shares(p, (uintptr_t)from, size)) forget(p);
 }
 
 // Brings back what only the card has of this memory.
-static void bring(uint32_t at, uint32_t size) {
+static void bring(uintptr_t at, uintptr_t size) {
   z_card.count = 0;
   for (int32_t i = 0; i < PLACES; i++) {
     ZThere *p = &z_card.places[i];
@@ -72,7 +66,7 @@ static void bring(uint32_t at, uint32_t size) {
   }
   if (!z_card.count) return;
   // The cores often look at several arrays: the small ones come with it.
-  uint32_t left = 1 << 20;
+  uintptr_t left = 1 << 20;
   for (int32_t i = 0; i < PLACES; i++) {
     ZThere *p = &z_card.places[i];
     if (!p->ahead || p->size > left) continue;
@@ -87,18 +81,20 @@ static void bring(uint32_t at, uint32_t size) {
 // The cores are about to read or write an array.
 void zs_card_touch(const ZArray *xs, int64_t item, int32_t writes) {
   if (!z_held || !xs || !xs->len) return;
-  uint32_t at = (uint32_t)(size_t)xs->data, size = (uint32_t)(xs->len * item);
-  bring(at, size);
+  uintptr_t size = (uintptr_t)(xs->len * item);
+  bring((uintptr_t)xs->data, size);
   if (writes) let_go(xs->data, size);
 }
 // The cores are about to touch anything.
 void zs_card_back(void) {
-  if (!z_held) return;
-  bring(1, UINT32_MAX - 1);
-  let_go((void *)1, UINT32_MAX - 1);
+  if (z_held) {
+    bring(1, UINTPTR_MAX - 1);
+    let_go((void *)1, UINTPTR_MAX - 1);
+  }
+  free_card();
 }
 
-static ZThere *place_for(uint32_t at, uint32_t size) {
+static ZThere *place_for(uintptr_t at, uintptr_t size) {
   ZThere *best = NULL;
   for (ZThere *p = z_card.places; p < z_card.places + PLACES; p++) {
     if (p->at == at && p->size == size) return p;
@@ -118,7 +114,7 @@ static ZThere *place_for(uint32_t at, uint32_t size) {
 // Each array has its address, its size in bytes, and 1 if the loop writes it, or
 // 3 if it writes all of it and does not read it.
 int32_t zs_card(int32_t kernel, uint32_t *numbers, int64_t (*arrays)[3], int32_t count) {
-  if (z_inside || count > PLACES / 2 || !js_card()) return 0;
+  if (z_inside || count > PLACES / 2 || !take_card(kernel)) return 0;
   // Two names for the same numbers would be two copies there.
   for (int32_t i = 0; i < count; i++)
     for (int32_t j = 0; j < count; j++)
@@ -127,8 +123,9 @@ int32_t zs_card(int32_t kernel, uint32_t *numbers, int64_t (*arrays)[3], int32_t
   z_time++;
   int32_t uses[PLACES][2];
   for (int32_t i = 0; i < count; i++) {
-    uint32_t at = (uint32_t)arrays[i][0], size = (uint32_t)arrays[i][1], writes = arrays[i][2] != 0, all = arrays[i][2] == 3;
-    if (!size) at = (uint32_t)i + 1; // it has no address of its own
+    uintptr_t at = (uintptr_t)arrays[i][0], size = (uintptr_t)arrays[i][1];
+    int32_t writes = arrays[i][2] != 0, all = arrays[i][2] == 3;
+    if (!size) at = (uintptr_t)i + 1; // it has no address of its own
     // A part of an array that is there, or an array with one of its parts.
     for (ZThere *p = z_card.places; p < z_card.places + PLACES; p++) {
       if (!shares(p, at, size) || (p->at == at && p->size == size)) continue;

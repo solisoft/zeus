@@ -113,6 +113,10 @@ static void end_thread(ZThread t) {
   WaitForSingleObject(t, INFINITE);
   CloseHandle(t);
 }
+static void nap(void) { Sleep(1); }
+
+static void *open_vulkan(void) { return LoadLibraryExW(L"vulkan-1.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32); }
+static void *find_function(void *library, const char *name) { return (void *)GetProcAddress(library, name); }
 
 // The threads of a loop stay for the next one in a program, and end with it. In
 // a library each loop has its own: Windows holds a lock while it unloads one,
