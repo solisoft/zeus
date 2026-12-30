@@ -4,7 +4,7 @@ Zeus needs `clang` 16 or later. On macOS, `xcode-select --install` brings it.
 
 ## Install
 
-Take the file for your system: `zeus-linux-amd64`, `zeus-linux-arm64` or `zeus-darwin-arm64`, for a Mac with an Apple processor.
+Take the file for your system: `zeus-linux-amd64`, `zeus-linux-arm64`, or `zeus-darwin-arm64` for a Mac with an Apple processor. [Windows](#on-windows) has its own.
 
 ```bash
 curl -fL https://github.com/solisoft/zeus/releases/latest/download/zeus-linux-amd64.tar.gz | tar -xz zeus
@@ -27,7 +27,15 @@ cargo build --release
 
 ## On Windows
 
-This is new, and no Windows has run it yet: there is no file to download, so build the compiler as above. Zeus needs two things there:
+In PowerShell:
+
+```text
+curl.exe -fLO https://github.com/solisoft/zeus/releases/latest/download/zeus-windows-amd64.zip
+Expand-Archive zeus-windows-amd64.zip -DestinationPath zeus
+.\zeus\zeus.exe --version
+```
+
+Then put that folder on the `PATH`. Zeus needs two things there:
 
 - `clang` from [LLVM](https://releases.llvm.org), on the `PATH`.
 - The Build Tools for Visual Studio, with C++. They bring the linker and the C library.

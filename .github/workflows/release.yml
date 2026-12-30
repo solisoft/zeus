@@ -1,4 +1,4 @@
-# A tag such as v0.2.0 publishes the compiler for each system, once the tests
+# A tag such as v1.0.0 publishes the compiler for each system, once the tests
 # pass there. The Linux ones are static, so they start on any distribution.
 # Started by hand, it makes the same files and publishes nothing.
 name: release
@@ -22,6 +22,13 @@ jobs:
           - { name: linux-amd64, os: ubuntu-latest, target: x86_64-unknown-linux-musl }
           - { name: linux-arm64, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
           - { name: darwin-arm64, os: macos-latest, target: aarch64-apple-darwin }
+          - { name: windows-amd64, os: windows-latest, target: x86_64-pc-windows-msvc }
+    defaults:
+      run:
+        shell: bash
+    # So that it starts on a Windows without Microsoft's redistributable.
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
     steps:
       - uses: actions/checkout@v5
       - name: The tag is the version of Cargo.toml
@@ -33,15 +40,25 @@ jobs:
       - name: Pack
         run: |
           set -euo pipefail
-          cp target/${{ matrix.target }}/release/zeus .
-          ./zeus --version
-          ./zeus run examples/tour.zs > /dev/null
-          tar -czf zeus-${{ matrix.name }}.tar.gz zeus LICENSE README.md
-          shasum -a 256 zeus-${{ matrix.name }}.tar.gz > zeus-${{ matrix.name }}.tar.gz.sha256
+          exe=zeus${{ runner.os == 'Windows' && '.exe' || '' }}
+          cp "target/${{ matrix.target }}/release/$exe" .
+          "./$exe" --version
+          "./$exe" run examples/tour.zs > /dev/null
+          if [ "$RUNNER_OS" = Windows ]; then
+            pack=zeus-${{ matrix.name }}.zip
+            7z a "$pack" "$exe" LICENSE README.md > /dev/null
+          else
+            pack=zeus-${{ matrix.name }}.tar.gz
+            tar -czf "$pack" "$exe" LICENSE README.md
+          fi
+          sum="$(command -v sha256sum || echo shasum -a 256)"
+          $sum "$pack" > "$pack.sha256"
       - uses: actions/upload-artifact@v4
         with:
           name: zeus-${{ matrix.name }}
-          path: zeus-${{ matrix.name }}.tar.gz*
+          path: |
+            zeus-${{ matrix.name }}.tar.gz*
+            zeus-${{ matrix.name }}.zip*
 
   publish:
     needs: build
@@ -54,7 +71,7 @@ jobs:
         with:
           merge-multiple: true
       - run: |
-          gh release create "$GITHUB_REF_NAME" zeus-*.tar.gz zeus-*.sha256 --repo "$GITHUB_REPOSITORY" \
+          gh release create "$GITHUB_REF_NAME" zeus-*.tar.gz zeus-*.zip zeus-*.sha256 --repo "$GITHUB_REPOSITORY" \
             --title "Zeus ${GITHUB_REF_NAME#v}" --notes "What is new: https://zeus.solisoft.net/docs/changelog"
         env:
           GH_TOKEN: ${{ github.token }}

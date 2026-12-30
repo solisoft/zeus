@@ -30,14 +30,14 @@ print(length([Point.new(0.0, 0.0), Point.new(3.0, 4.0)]))   # 5
 ## Use it
 
 The [releases](https://github.com/solisoft/zeus/releases) have the compiler for
-Linux and macOS. To build it takes Rust and no other dependency. Either way it
+Linux, macOS and Windows. To build it takes Rust and no other dependency. Either way it
 needs `clang` 16 or later at run time.
 
 ```bash
 cargo build --release             # target/release/zeus
 zeus run examples/tour.zs         # compile and run
 zeus build examples/tour.zs       # an executable
-zeus build examples/stats.zs --lib    # libstats.so (.dylib on macOS), stats.h, stats.json
+zeus build examples/stats.zs --lib    # libstats.so (.dylib on macOS, .dll on Windows), stats.h, stats.json
 zeus build examples/pixels.zs --wasm  # pixels.wasm, and pixels.js that loads it
 zeus check file.zs --json         # errors, for a tool to read
 zeus test                         # the tests of every file from here on

@@ -2,9 +2,9 @@
 
 What each version brings, the newest first.
 
-## 1.0
+## 1.0.0, December 30, 2026
 
-Not released yet. Nothing new: from this version on, a program [keeps its meaning](/docs/specification#the-promise). The documentation was read again from end to end, and every figure in it measured again.
+All that versions 0.3 to 0.8 bring, below, and what was repaired since. From this version on, a program [keeps its meaning](/docs/specification#the-promise). The documentation was read again from end to end, and every figure in it measured again.
 
 **Repairs**
 
@@ -19,7 +19,7 @@ Not released yet. Nothing new: from this version on, a program [keeps its meanin
 
 ## 0.8
 
-Not released yet. The language stops changing: this version makes sure of what is there.
+Released with 1.0.0. The language stops changing: this version makes sure of what is there.
 
 **Specification**
 
@@ -47,7 +47,7 @@ Not released yet. The language stops changing: this version makes sure of what i
 
 ## 0.7
 
-Not released yet.
+Released with 1.0.0.
 
 **Tools**
 
@@ -59,7 +59,7 @@ Not released yet.
 
 **Windows**
 
-- The compiler, its programs and its libraries can be built for Windows, for x86-64 processors. No Windows has run them yet, so this is not a promise. [On Windows](/docs/getting-started#on-windows) says what it needs and what differs.
+- The compiler, its programs and its libraries work on Windows, for x86-64 processors. [On Windows](/docs/getting-started#on-windows) says what it needs and what differs.
 - `File.glob` finds the same names on every system. `?` and `[…]` stand for a whole character, such as `é`, and `.*` no longer finds `.` and `..`.
 
 **Repairs**
@@ -69,7 +69,7 @@ Not released yet.
 
 ## 0.6
 
-Not released yet.
+Released with 1.0.0.
 
 **Language**
 
@@ -94,7 +94,7 @@ Not released yet.
 
 ## 0.5
 
-Not released yet.
+Released with 1.0.0.
 
 **Language**
 
@@ -133,7 +133,7 @@ Not released yet.
 
 ## 0.4
 
-Not released yet.
+Released with 1.0.0.
 
 **Language**
 
@@ -169,7 +169,7 @@ Not released yet.
 
 ## 0.3
 
-Not released yet.
+Released with 1.0.0.
 
 **Language**
 
