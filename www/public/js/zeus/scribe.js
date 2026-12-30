@@ -156,3 +156,21 @@ export function write(weights, scales, answers, carried, text, from, known, coun
     $wasm.close($c);
   }
 }
+
+/**
+ * export def sample(weights: Int8[], scales: Float32[]) -> Float32[]
+ * @param {Int8Array | number[]} weights
+ * @param {Float32Array | number[]} scales
+ * @returns {Float32Array}
+ */
+export function sample(weights, scales) {
+  const $c = $wasm.open(), $s = $wasm.stack.value;
+  try {
+    $wasm.zx_sample($c + 16, $given($c, "weights", weights, Int8Array, $int8), $given($c, "scales", scales, Float32Array, $number), $c);
+    return $items($view().getUint32($c, true), Float32Array).slice();
+  } catch ($e) {
+    throw $failed($e, $s);
+  } finally {
+    $wasm.close($c);
+  }
+}

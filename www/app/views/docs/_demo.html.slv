@@ -9,4 +9,8 @@
     </fieldset>
     <button type="button"><%= demo["button"] %></button>
   </figcaption>
+  <div class="comparison" hidden>
+    <button type="button">Compare with Soli</button>
+    <span role="status"></span>
+  </div>
 </figure>

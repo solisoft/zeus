@@ -287,3 +287,23 @@ td:first-child { min-width: 11ch }
   .engraving button { width: 100% }
   .engraving dd { font-size: 13px }
 }
+
+/* Soli and Zeus on the same input */
+.comparison:not([hidden]), .controls { display: flex; flex-wrap: wrap; align-items: end; gap: 12px }
+.comparison:not([hidden]) { align-items: center; padding-top: 12px; border-top: 1px solid var(--line) }
+.comparison span, .timing { font-size: 14px; color: var(--soft); font-variant-numeric: tabular-nums }
+.comparison span { flex: 1 1 240px }
+.comparison button, .experiment button { padding: 8px 14px; background: var(--sulphur); color: var(--struck); border: 0; border-radius: 4px; font: inherit; font-weight: 700; cursor: pointer }
+.comparison button, .experiment button[type="button"] { background: var(--depth-2); color: var(--ink) }
+.experiment { margin: 0 0 24px; padding: 18px; border: 1px solid var(--line); border-radius: 5px }
+.controls label { display: grid; flex: 1 1 128px; gap: 4px; font-size: 14px; min-width: 0 }
+.controls input, .controls select { box-sizing: border-box; min-width: 0; width: 100%; height: 42px; font: inherit; font-size: 16px; padding: 6px; border: 1px solid var(--soft); border-radius: 4px; color: var(--ink); background: var(--paper) }
+.results:not(:empty) { display: grid; grid-template-columns: 1fr auto; gap: 4px 16px; margin: 16px 0; padding: 12px 16px; background: var(--depth-1); border-radius: 4px }
+.results strong { text-align: right; font-variant-numeric: tabular-nums }
+.results canvas { grid-column: 1 / -1; width: 100%; background: #141a35; border-radius: 4px }
+.experiment[aria-busy] button, .comparison[aria-busy] button { cursor: progress; opacity: .7 }
+
+.demo-source { margin: -10px 0 24px; border-bottom: 1px solid var(--line) }
+.demo-source summary { padding: 8px 0 12px; color: var(--link); cursor: pointer; font-weight: 700 }
+.demo-source summary code { font-size: .83em; font-weight: 400; overflow-wrap: anywhere }
+.demo-source .code { margin-bottom: 12px }

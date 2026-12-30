@@ -249,3 +249,18 @@ def _byte(n: Int) -> Byte
 
   n.to_byte
 end
+
+# Learn the same little striped picture, starting from the same weights.
+export def sample() -> Byte[]
+  waves = places(20, 12)
+  net = fresh(5)
+  let slope: Float32[] = Array.new(WEIGHTS, 0)
+  let spread: Float32[] = Array.new(WEIGHTS, 0)
+  let picture: Byte[] = Array.new(20 * 12 * 4, 0)
+  for i in 0...picture.length
+    picture[i] = (i % 80 * 3).to_byte
+  end
+  learn(net, slope, spread, waves, picture, 0, 10)
+  paint(net, waves, picture, 0, 240)
+  picture
+end

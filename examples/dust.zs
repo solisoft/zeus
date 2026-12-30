@@ -59,3 +59,25 @@ def _byte(x: Float32) -> Byte
 
   x.to_i.to_byte
 end
+
+# One impulse, with the same grains on both machines.
+export def sample() -> Byte[]
+  n = 150000
+  let x: Float32[] = Array.new(n, 0)
+  let y: Float32[] = Array.new(n, 0)
+  let vx: Float32[] = Array.new(n, 0)
+  let vy: Float32[] = Array.new(n, 0)
+  let home_x: Float32[] = Array.new(n, 0)
+  let home_y: Float32[] = Array.new(n, 0)
+  for i in 0...n
+    x[i] = (i * 7919 % 9973).to_f32 / 9973 * 420
+    y[i] = (i * 3571 % 9967).to_f32 / 9967 * 260
+    home_x[i] = x[i]
+    home_y[i] = y[i]
+  end
+  move(x, y, vx, vy, home_x, home_y, 210, 130, 30000)
+  let light: Float32[] = Array.new(420 * 260, 0)
+  let pixels: Byte[] = Array.new(420 * 260 * 4, 0)
+  draw(x, y, light, pixels, 420)
+  pixels
+end

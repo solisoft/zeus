@@ -49,3 +49,21 @@ def _byte(n: Int) -> Byte
 
   n.to_byte
 end
+
+# A repeatable scene for the browser and the server.
+export def sample() -> Byte[]
+  let a: Float32[] = Array.new(5400, 0)
+  let b: Float32[] = Array.new(5400, 0)
+  let picture: Byte[] = Array.new(21600, 0)
+  let pixels: Byte[] = Array.new(21600, 0)
+  for i in 0...picture.length
+    picture[i] = (i * 13 % 251).to_byte
+  end
+  a[2745] = 300
+  for i in 0...10
+    move(a, b, 90)
+    move(b, a, 90)
+  end
+  draw(a, picture, pixels, 90)
+  pixels
+end

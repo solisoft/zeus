@@ -330,3 +330,10 @@ export def draw(pixels: Byte[], width: Int, angle: Float32, sun_x: Float32, sun_
     end
   end
 end
+
+# The same sun and eye for every comparison.
+export def sample() -> Byte[]
+  let pixels: Byte[] = Array.new(90 * 60 * 4, 0)
+  draw(pixels, 90, 0.6, 0.8, 0.45, 0.3)
+  pixels
+end

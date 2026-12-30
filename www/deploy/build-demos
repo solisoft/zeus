@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# From the repository root, or with an examples folder and an output folder.
+set -euo pipefail
+src=${1:-examples}
+out=${2:-www/native}
+mkdir -p "$out"
+for name in engraving temple network storm writer/letter dust ripples workshop; do
+    "${ZEUS:-zeus}" build "$src/$name.zs" --lib -o "$out/lib${name##*/}.so"
+done

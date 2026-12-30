@@ -16,6 +16,23 @@ const width = 90, size = width * 60;
   assert.deepEqual(engrave(Uint8Array.of(255), 1, false), Uint8Array.of(255));
 }
 
+{
+  const lab = await import(pathToFileURL(zeus + "/workshop.js"));
+  const ints = array => Array.from(array, Number);
+  const log = "0 1 200 3\n1 2 500 1\n2 1 404 9\n";
+  assert.deepEqual(ints(lab.traffic(log, 1, 3)), [2, 1, 3, 9, 9]);
+  assert.deepEqual(ints(lab.traffic(log, 2, 1)), [0, 0, 0, 0, 0]);
+  const csv = '0,"a,b",2,3\n1,"a\nb",3,5\n2,"",1,7\n';
+  assert.deepEqual(ints(lab.sales(csv, 1)), [6, 15, 7]);
+  assert.deepEqual(ints(lab.sales(csv, 0)), [2, 3, 1]);
+  assert.deepEqual(ints(lab.sheet([0, 0, 7, 1], 3, 1, 50)), [2, 4, 6]);
+  assert.deepEqual(ints(lab.discounts([20, 5, 10, 5, 1, 1], 100, 5)), [1, 1, 1, 18]);
+  assert(lab.search("ink ink\nblue ink", "ink")[0] > lab.search("ink ink\nblue ink", "ink")[1]);
+  near(lab.similar([3, 4, 0, 0, 6, 8], 2, 0), [1, 0, 1], 1e-8);
+  near(lab.flight(420, 10, 0), [12, 60], 0);
+  assert(lab.flight(50, 0, 480).every((p, i) => p >= 12 && p <= (i % 2 ? 228 : 588)));
+}
+
 const chance = (n, of) => Float32Array.from({ length: n }, (_, i) => ((i * 7919) % 9973) / 9973 * of);
 
 {

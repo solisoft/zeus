@@ -69,7 +69,10 @@ git --git-dir="$repo" archive "$sha:www" app app.sl config content public soli.t
 echo "$sha" > "$stage/site/public/revision.txt"
 mkdir "$stage/site/native"
 # A rollback can reach a version before the portrait was added.
-if git --git-dir="$repo" cat-file -e "$sha:examples/engraving.zs" 2>/dev/null; then
+if git --git-dir="$repo" cat-file -e "$sha:www/deploy/build-demos" 2>/dev/null; then
+    git --git-dir="$repo" archive "$sha" examples www/deploy/build-demos | tar -x -C "$stage"
+    "$stage/www/deploy/build-demos" "$stage/examples" "$stage/site/native"
+elif git --git-dir="$repo" cat-file -e "$sha:examples/engraving.zs" 2>/dev/null; then
     git --git-dir="$repo" show "$sha:examples/engraving.zs" > "$stage/engraving.zs"
     zeus build "$stage/engraving.zs" --lib -o "$stage/site/native/libengraving.so"
 fi
@@ -86,7 +89,7 @@ for _ in $(seq 1 30); do
     sleep 1
 done
 if [ "$answer" != 200 ] || [ "$(code "http://127.0.0.1:$try_port/")" != 200 ] ||
-    { [ -f "$stage/engraving.zs" ] && ! curl -fsS -m 10 "http://127.0.0.1:$try_port/engraving" |
+    { [ -f "$stage/site/native/engraving.json" ] && ! curl -fsS -m 10 "http://127.0.0.1:$try_port/engraving" |
         grep -E '"available"[[:space:]]*:[[:space:]]*true' >/dev/null; }; then
     tail -30 "$stage/log" >&2
     die "$sha does not start on this server; the site was not touched"

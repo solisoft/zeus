@@ -62,7 +62,7 @@ function $new_memory(shared) {
   for (let maximum = 65536; maximum >= 4096; maximum /= 2) {
     try {
       const memory = new WebAssembly.Memory({ initial: 17, maximum, shared });
-      $code[329] = shared ? 3 : 1;
+      $code[339] = shared ? 3 : 1;
       return memory;
     } catch {}
   }
@@ -159,7 +159,7 @@ $port.onmessage = async ({ data: { module, memory, room, stack, own } }) => {
   exports.help(room);
 };
 `;
-let $cores = $code[329] === 3 ? Math.min($asked, 256) : 1; // those that are expected, then those that came
+let $cores = $code[339] === 3 ? Math.min($asked, 256) : 1; // those that are expected, then those that came
 let $all;
 const $coming = new Set();
 function $hire() {
@@ -2496,7 +2496,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 let $card = 0, $opened;
 function $open_card() {
   return ($opened ??= new Promise((resolve) => {
-    if ($code[329] !== 3 || typeof Worker !== "function") return resolve(false);
+    if ($code[339] !== 3 || typeof Worker !== "function") return resolve(false);
     const url = URL.createObjectURL(new Blob([$dealer], { type: "text/javascript" }));
     const worker = new Worker(url, { type: "module" });
     worker.onmessage = ({ data }) => {
@@ -2591,6 +2591,22 @@ export function draw(pixels, width, angle, sun_x, sun_y, sun_z) {
     const $0 = $given($c, "pixels", pixels, Uint8Array, null), $at0 = $view().getUint32($0, true);
     $wasm.zx_draw($c + 16, $0, $int("width", width), $number("angle", angle), $number("sun_x", sun_x), $number("sun_y", sun_y), $number("sun_z", sun_z), $c);
     pixels.set(new Uint8Array($wasm.memory.buffer, $at0, pixels.length));
+  } catch ($e) {
+    throw $failed($e, $s);
+  } finally {
+    $wasm.close($c);
+  }
+}
+
+/**
+ * export def sample() -> Byte[]
+ * @returns {Uint8Array}
+ */
+export function sample() {
+  const $c = $wasm.open(), $s = $wasm.stack.value;
+  try {
+    $wasm.zx_sample($c + 16, $c);
+    return $items($view().getUint32($c, true), Uint8Array).slice();
   } catch ($e) {
     throw $failed($e, $s);
   } finally {

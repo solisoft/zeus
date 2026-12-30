@@ -103,6 +103,46 @@ describe("the documentation") do
     end
   end
 
+  test("pairs every demo with a Soli call and its Zeus source") do
+    for page in ["soli", "demos", "workshop"]
+      body = res_body(get("/docs/#{page}"))
+      blocks = body.split("<details class=\"demo-source\">")
+      assert_eq(blocks.length - 1, page == "soli" ? 1 : (page == "demos" ? 6 : 7))
+      for i in 1 ... blocks.length
+        assert_contains(blocks[i - 1], "<figure class=\"code soli\">")
+        assert_contains(blocks[i].split("</details>")[0], "<figure class=\"code zeus\">")
+      end
+    end
+  end
+
+  test("replays the six animations on fixed inputs") do
+    assert_eq(res_status(get("/compare/unknown")), 404)
+    for name in Demos.names()
+      response = get("/compare/#{name}")
+      assert_eq(res_status(response), 200)
+      data = JSON.parse(res_body(response))
+      if data["available"]
+        assert(data["ms"] >= 0)
+        assert_gt(data["values"].length, 0)
+      end
+    end
+  end
+
+  test("keeps the workshop inputs bounded and the answers reproducible") do
+    assert_eq(res_body(get("/docs/workshop")).scan("data-kind=").length, 7)
+    assert_eq(res_status(get("/workshop/unknown")), 404)
+    for kind in ["traffic", "sales", "sheet", "discounts", "search", "similar", "flight"]
+      data = JSON.parse(res_body(get("/workshop/#{kind}")))
+      assert_gt(data["args"].length, 0)
+      if File.exists("native/workshop.json")
+        assert_gt(data["values"].length, 0)
+        assert_eq(data["values"], data["reference"]) if kind == "traffic"
+      end
+    end
+    assert_eq(Workshop.inputs("flight", {"steps": "999999"})[2], 480)
+    assert_eq(Workshop.inputs("sheet", {"percent": "-10"})[3], 10)
+  end
+
   test("gives the overview one address") do
     response = get("/docs/overview")
     assert_eq(res_status(response), 302)

@@ -177,3 +177,19 @@ export function draw(x, y, light, pixels, width) {
     $wasm.close($c);
   }
 }
+
+/**
+ * export def sample() -> Byte[]
+ * @returns {Uint8Array}
+ */
+export function sample() {
+  const $c = $wasm.open(), $s = $wasm.stack.value;
+  try {
+    $wasm.zx_sample($c + 16, $c);
+    return $items($view().getUint32($c, true), Uint8Array).slice();
+  } catch ($e) {
+    throw $failed($e, $s);
+  } finally {
+    $wasm.close($c);
+  }
+}

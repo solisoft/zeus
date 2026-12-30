@@ -1001,7 +1001,7 @@ fn runs_in_webassembly() {
     // The demos of the site are what this compiler makes, and work as they are there.
     let (kept, fresh) = (root("www/public/js/zeus"), PathBuf::from(tmp.file("demos")));
     std::fs::create_dir(&fresh).unwrap();
-    for file in ["dust", "engraving", "network", "ripples", "storm", "temple", "writer/scribe"] {
+    for file in ["dust", "engraving", "network", "ripples", "storm", "temple", "workshop", "writer/scribe"] {
         let name = file.rsplit('/').next().unwrap();
         let js = fresh.join(format!("{name}.js"));
         build(&format!("examples/{file}.zs"), &js.to_string_lossy(), "").unwrap();

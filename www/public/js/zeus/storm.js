@@ -53,7 +53,7 @@ function $new_memory(shared) {
   for (let maximum = 65536; maximum >= 4096; maximum /= 2) {
     try {
       const memory = new WebAssembly.Memory({ initial: 17, maximum, shared });
-      $code[210] = shared ? 3 : 1;
+      $code[230] = shared ? 3 : 1;
       return memory;
     } catch {}
   }
@@ -149,7 +149,7 @@ $port.onmessage = async ({ data: { module, memory, room, stack, own } }) => {
   exports.help(room);
 };
 `;
-let $cores = $code[210] === 3 ? Math.min($asked, 256) : 1; // those that are expected, then those that came
+let $cores = $code[230] === 3 ? Math.min($asked, 256) : 1; // those that are expected, then those that came
 let $all;
 const $coming = new Set();
 function $hire() {
@@ -266,6 +266,22 @@ export function sky(pixels, width, table, time, strike_x, strike_y, strength) {
     const $0 = $given($c, "pixels", pixels, Uint8Array, null), $at0 = $view().getUint32($0, true);
     $wasm.zx_sky($c + 16, $0, $int("width", width), $given($c, "table", table, Float64Array, $number), $number("time", time), $number("strike_x", strike_x), $number("strike_y", strike_y), $number("strength", strength), $c);
     pixels.set(new Uint8Array($wasm.memory.buffer, $at0, pixels.length));
+  } catch ($e) {
+    throw $failed($e, $s);
+  } finally {
+    $wasm.close($c);
+  }
+}
+
+/**
+ * export def sample() -> Byte[]
+ * @returns {Uint8Array}
+ */
+export function sample() {
+  const $c = $wasm.open(), $s = $wasm.stack.value;
+  try {
+    $wasm.zx_sample($c + 16, $c);
+    return $items($view().getUint32($c, true), Uint8Array).slice();
   } catch ($e) {
     throw $failed($e, $s);
   } finally {

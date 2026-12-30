@@ -1,0 +1,38 @@
+<form class="experiment" data-kind="<%= kind %>" data-module="<%= public_path("js/zeus/workshop.js") %>" hidden>
+  <div class="controls">
+    <% if kind == "traffic" %>
+      <label>Route<select name="route"><option value="0">All routes</option><option value="1">/</option><option value="2">/catalog</option><option value="3">/checkout</option></select></label>
+      <label>Hours from midnight<input name="hours" type="number" min="1" max="24" value="24" required></label>
+    <% elsif kind == "sales" %>
+      <label>Group by region<select name="column"><option value="1">Revenue</option><option value="0">Units</option></select></label>
+    <% elsif kind == "sheet" %>
+      <label>Price in cents<input name="price" type="number" min="0" max="99999" value="1200" required></label>
+      <label>Units<input name="units" type="number" min="1" max="999" value="5" required></label>
+      <label>Discount (%)<input name="percent" type="number" min="0" max="100" value="10" required></label>
+    <% elsif kind == "discounts" %>
+      <label>15% from (cents)<input name="minimum" type="number" min="0" max="99999" value="9000" required></label>
+      <label>5% from (units)<input name="bulk" type="number" min="1" max="999" value="10" required></label>
+    <% elsif kind == "search" %>
+      <label>Search the docs<input name="term" type="search" value="memory" maxlength="64" required></label>
+    <% elsif kind == "similar" %>
+      <label>Find pages like<select name="page">
+        <% i = 0 %>
+        <% for page in Pages.list() %>
+          <option value="<%= i %>" data-path="<%= Pages.path(page[0]) %>" <% if page[0] == "memory" %>selected<% end %>><%= page[1] %></option>
+          <% i += 1 %>
+        <% end %>
+      </select></label>
+    <% elsif kind == "flight" %>
+      <label>Gravity (px/s²)<input name="gravity" type="number" min="50" max="900" value="420" required></label>
+      <label>Drag (%)<input name="drag" type="number" min="0" max="100" value="10" required></label>
+      <label>Steps<input name="steps" type="number" min="0" max="480" value="240" required></label>
+    <% end %>
+    <button type="submit">Run</button>
+    <% if kind == "flight" %>
+      <button type="button" data-step>Step</button>
+      <button type="button" data-reset>Reset</button>
+    <% end %>
+  </div>
+  <div class="results"></div>
+  <div class="timing" role="status"></div>
+</form>

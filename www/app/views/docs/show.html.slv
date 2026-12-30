@@ -4,6 +4,11 @@ html = @page["html"]
 if html.includes?(Demos.mark("engraving"))
   html = html.replace(Demos.mark("engraving"), partial("docs/engraving", {}))
 end
+if @page["slug"] == "workshop"
+  for kind in ["traffic", "sales", "sheet", "discounts", "search", "similar", "flight"]
+    html = html.replace(Demos.mark(kind), partial("docs/workshop", {"kind": kind}))
+  end
+end
 for name in Demos.names()
   next unless html.includes?(Demos.mark(name))
 
@@ -13,6 +18,9 @@ end
 <%- html %>
 <% if html.includes?("data-demo") %>
   <script src="<%= public_path("js/demos.js") %>" defer></script>
+<% end %>
+<% if @page["slug"] == "workshop" || html.includes?("data-demo") %>
+  <script src="<%= public_path("js/compare.js") %>" defer></script>
 <% end %>
 <nav class="pager" aria-label="Previous and next page">
   <% if @page["previous"] %>

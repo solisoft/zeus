@@ -8,6 +8,7 @@ const DOC_GROUPS = [
     ["language", "Language"],
     ["memory", "Memory"],
     ["demos", "Demos"],
+    ["workshop", "Soli workshop"],
     ["model", "A language model"]
   ]},
   {"name": "Connect", "pages": [
@@ -39,6 +40,7 @@ const DIVINE_NAMES = {
   "language": ["ΟΡΚΙΟΣ", "Horkios", "who holds you to your oath"],
   "memory": ["ΕΡΚΕΙΟΣ", "Herkeios", "who guards the walled courtyard"],
   "demos": ["ΣΗΜΑΛΕΟΣ", "Semaleos", "who gives signs"],
+  "workshop": ["ΜΗΤΙΕΤΑ", "Metieta", "of wise counsel"],
   "model": ["ΜΟΙΡΑΓΕΤΗΣ", "Moiragetes", "who leads the Fates, and knows what comes next"],
   "soli": ["ΟΜΟΓΝΙΟΣ", "Homognios", "who watches over kin"],
   "python": ["ΞΕΝΙΟΣ", "Xenios", "who protects the guest"],

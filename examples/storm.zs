@@ -73,3 +73,14 @@ export def sky(pixels: Byte[], width: Int, table: Float[], time: Float, strike_x
     end
   end
 end
+
+# Fix the noise, time and bolt for the comparison.
+export def sample() -> Byte[]
+  let table: Float[] = Array.new(SIDE * SIDE, 0)
+  for i in 0...table.length
+    table[i] = (i * 7919 % 9973).to_f / 9973.0
+  end
+  let pixels: Byte[] = Array.new(90 * 60 * 4, 0)
+  sky(pixels, 90, table, 7.5, 40, 12, 1.5)
+  pixels
+end
