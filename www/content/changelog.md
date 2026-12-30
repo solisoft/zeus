@@ -2,9 +2,9 @@
 
 What each version brings, the newest first.
 
-## 1.3.0, in progress
+## 1.3.0, December 30, 2026
 
-A real language model runs on the graphics card, and what it asked for is in the language.
+A real language model runs on the graphics card, loops on the cores take about the time of C, and JSON is read and written in the types of the program.
 
 - [The graphics card](/docs/language#the-graphics-card) is faster: a product of two matrices of 1024 by 1024 takes 1.5 ms instead of 2.7, and 2.4 instead of 3.1 in a browser. The program gives it the next loops before it ends the ones it has, sends an array again only after a change, and `gpu for` on tables of rows and columns is one piece of work. Loops that need nothing from each other run side by side, small tables have a version of their own, and numbers of 8 and 16 bits go through the memory by whole words.
 - Products of matrices of `Float16`, and of `Int8` in blocks, use [the matrix instructions](/docs/language#the-graphics-card) of the cards that have them. With them, and more of its steps side by side, [the language model](/docs/performance#a-language-model) reads a text twice as fast: 3,600 pieces a second for a text of 600, and faster than Ollama on the same card for each size measured, from 17 pieces to 3,500. It writes 95 pieces a second, against 99.

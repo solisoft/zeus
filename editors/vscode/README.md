@@ -12,7 +12,7 @@ To build it from this folder:
 ```bash
 npm install
 npm run package
-code --install-extension zeus-language-1.2.0.vsix
+code --install-extension zeus-language-1.3.0.vsix
 ```
 
 The server only reads your files. It never runs your programs.
