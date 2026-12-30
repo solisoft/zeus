@@ -1351,8 +1351,13 @@ impl<'a> Gen<'a> {
         names.push(me.clone());
         let slots = &self.slots;
         // The steps of a reader are many and short. LLVM would copy them in one
-        // program and not in another.
-        let short = self.src.files[home].own && !f.recursive && !takes_time(&f.body) && body.lines().count() < 200;
+        // program and not in another. Without optimisation, the variables of each
+        // copy would stay apart, and take room at every level of a deep value.
+        let short = self.opts.fast
+            && self.src.files[home].own
+            && !f.recursive
+            && !takes_time(&f.body)
+            && body.lines().count() < 200;
         let attrs = if short && attrs == "nounwind" { "nounwind alwaysinline" } else { &attrs };
         let mut out = format!(
             "\ndefine internal fastcc {ret} {me}ptr %arena{params}) {attrs} {{\nentry:\n\

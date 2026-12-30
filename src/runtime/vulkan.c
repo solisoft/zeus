@@ -867,15 +867,15 @@ static double left(void) {
   for (int32_t i = 1; i <= z_vk.sent; i++) all += z_vk.lists[(z_vk.list - i + LISTS) % LISTS].takes;
   return all;
 }
-enum { LONG = 40000000 }; // the most that a part of a loop takes, in nanoseconds
+enum { LONGEST = 40000000 }; // the most that a part of a loop takes, in nanoseconds
 // Does the loop after those that are there, and does not wait. A list goes when
 // it is long, or when the card has nothing else to do and it is worth the trip.
 static int go_on(double takes) {
   end(takes);
-  while (z_vk.sent && left() > 2 * LONG)
+  while (z_vk.sent && left() > 2 * LONGEST)
     if (!wait_one()) return 0;
   double all = z_vk.lists[z_vk.list].takes;
-  int full = z_vk.lists[z_vk.list].loops == EACH || all > LONG / 8;
+  int full = z_vk.lists[z_vk.list].loops == EACH || all > LONGEST / 8;
   int idle = !z_vk.sent || !vkGetFenceStatus(z_vk.device, z_vk.lists[(z_vk.list - 1 + LISTS) % LISTS].done);
   return full || (idle && all > 2 * z_vk.cost) ? send() : 1;
 }
@@ -938,7 +938,7 @@ static int turns(int32_t kernel, const uint32_t size[2], void (*last)(void)) {
   uint32_t all = size[along], across = size[!along];
   if (!all || !across) return last(), finish(); // the arrays still go there
   for (uint32_t from = 0; from < all;) {
-    double most = made->pace > 0 ? (double)LONG / made->pace / across : over(all, 64);
+    double most = made->pace > 0 ? (double)LONGEST / made->pace / across : over(all, 64);
     uint32_t count = all - from;
     if (most < count) count = most < 1 ? 1 : (uint32_t)most;
     uint32_t at[2] = {0, 0}, part[2] = {size[0], size[1]};
@@ -988,7 +988,7 @@ static int32_t ask(int32_t kernel) {
   uint32_t groups[2];
   if (kernel >= 0 && !groups_of(kernel, groups)) return 0;
   double takes = kernel >= 0 && is_known(kernel) ? z_made[kernel].of[z_made[kernel].size].pace * groups[0] * groups[1] : 0;
-  int known = z_card.sure && !z_each && takes > 0 && takes < LONG, leaves = known;
+  int known = z_card.sure && !z_each && takes > 0 && takes < LONGEST, leaves = known;
   // Does it need what the loops since the last wait write, or write what they
   // need? If not, the card can run it beside them.
   int free = known;
