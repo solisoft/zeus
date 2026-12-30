@@ -22,11 +22,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        kinds: [programs texts, nil errors shown, small indexes generic, extreme, cores arenas damaged]
+        kinds: [programs texts, nil errors shown, small indexes generic, extreme, cores arenas damaged, card]
     steps:
       - uses: actions/checkout@v5
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - run: bash .github/install-soli.sh
+      # A graphics card that the processor plays.
+      - if: contains(matrix.kinds, 'card')
+        run: sudo apt-get update -qq && sudo apt-get install -qq -y mesa-vulkan-drivers
       # The sanitizers are in a package of their own, and those of clang 18 do
       # not start where addresses are too random.
       - run: |

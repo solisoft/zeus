@@ -43,11 +43,23 @@ enum { IN_COMPUTE = 0x20, BASE = 0x10, AGAIN = 2, ONCE = 1 };
 enum { AT_START = 1, AT_COMPUTE = 0x800, AT_COPY = 0x1000, AT_HOST = 0x4000, AT_END = 0x2000 }; // the steps
 enum { READS = 0x8000, WRITES = 0x10000 };
 
-typedef struct { int32_t type; const void *next; const char *name; uint32_t version; const char *engine; uint32_t engine_version, api; } VkApplicationInfo;
-typedef struct { int32_t type; const void *next; uint32_t flags; const VkApplicationInfo *program; uint32_t layers; const char *const *layer_names; uint32_t extensions; const char *const *extension_names; } VkInstanceCreateInfo;
-typedef struct { int32_t type; const void *next; uint32_t flags, family, count; const float *priorities; } VkDeviceQueueCreateInfo;
+typedef struct {
+  int32_t type; const void *next; const char *name; uint32_t version; const char *engine;
+  uint32_t engine_version, api;
+} VkApplicationInfo;
+typedef struct {
+  int32_t type; const void *next; uint32_t flags; const VkApplicationInfo *program; uint32_t layers;
+  const char *const *layer_names; uint32_t extensions; const char *const *extension_names;
+} VkInstanceCreateInfo;
+typedef struct {
+  int32_t type; const void *next; uint32_t flags, family, count; const float *priorities;
+} VkDeviceQueueCreateInfo;
 typedef struct { uint32_t robust, others[54]; } VkPhysicalDeviceFeatures;
-typedef struct { int32_t type; const void *next; uint32_t flags, queues; const VkDeviceQueueCreateInfo *queue; uint32_t layers; const char *const *layer_names; uint32_t extensions; const char *const *extension_names; const VkPhysicalDeviceFeatures *features; } VkDeviceCreateInfo;
+typedef struct {
+  int32_t type; const void *next; uint32_t flags, queues; const VkDeviceQueueCreateInfo *queue;
+  uint32_t layers; const char *const *layer_names; uint32_t extensions;
+  const char *const *extension_names; const VkPhysicalDeviceFeatures *features;
+} VkDeviceCreateInfo;
 typedef struct {
   uint32_t images[6], uniform_range, storage_range, constants, allocations, samplers;
   VkDeviceSize granularity, sparse;
@@ -55,30 +67,63 @@ typedef struct {
   uint32_t set_samplers, set_uniforms, set_moving_uniforms, set_storages, set_others[4];
   VkDeviceSize rest[47];
 } VkPhysicalDeviceLimits;
-typedef struct { uint32_t api, driver, vendor, device, kind; char name[256]; uint8_t cache[16]; VkPhysicalDeviceLimits limits; uint32_t sparse[5]; } VkPhysicalDeviceProperties;
-typedef struct { uint32_t types; struct { uint32_t flags, heap; } type[32]; uint32_t heaps; struct { VkDeviceSize size; uint32_t flags; } heap[16]; } VkPhysicalDeviceMemoryProperties;
+typedef struct {
+  uint32_t api, driver, vendor, device, kind; char name[256]; uint8_t cache[16];
+  VkPhysicalDeviceLimits limits; uint32_t sparse[5];
+} VkPhysicalDeviceProperties;
+typedef struct {
+  uint32_t types; struct { uint32_t flags, heap; } type[32]; uint32_t heaps;
+  struct { VkDeviceSize size; uint32_t flags; } heap[16];
+} VkPhysicalDeviceMemoryProperties;
 typedef struct { uint32_t flags, count, clock, image[3]; } VkQueueFamilyProperties;
-typedef struct { int32_t type; const void *next; uint32_t flags; VkDeviceSize size; uint32_t usage, sharing, families; const uint32_t *family; } VkBufferCreateInfo;
+typedef struct {
+  int32_t type; const void *next; uint32_t flags; VkDeviceSize size;
+  uint32_t usage, sharing, families; const uint32_t *family;
+} VkBufferCreateInfo;
 typedef struct { VkDeviceSize size, alignment; uint32_t types; } VkMemoryRequirements;
 typedef struct { int32_t type; const void *next; VkDeviceSize size; uint32_t kind; } VkMemoryAllocateInfo;
 typedef struct { uint32_t binding, kind, count, stages; const void *samplers; } VkDescriptorSetLayoutBinding;
-typedef struct { int32_t type; const void *next; uint32_t flags, count; const VkDescriptorSetLayoutBinding *bindings; } VkDescriptorSetLayoutCreateInfo;
-typedef struct { int32_t type; const void *next; uint32_t flags, count; const VkHandle *sets; uint32_t constants; const void *constant; } VkPipelineLayoutCreateInfo;
-typedef struct { int32_t type; const void *next; uint32_t flags; size_t size; const uint32_t *code; } VkShaderModuleCreateInfo;
-typedef struct { int32_t type; const void *next; uint32_t flags, stage; VkHandle module; const char *name; const void *constants; } VkPipelineShaderStageCreateInfo;
-typedef struct { int32_t type; const void *next; uint32_t flags; VkPipelineShaderStageCreateInfo stage; VkHandle layout, base; int32_t base_index; } VkComputePipelineCreateInfo;
+typedef struct {
+  int32_t type; const void *next; uint32_t flags, count;
+  const VkDescriptorSetLayoutBinding *bindings;
+} VkDescriptorSetLayoutCreateInfo;
+typedef struct {
+  int32_t type; const void *next; uint32_t flags, count; const VkHandle *sets; uint32_t constants;
+  const void *constant;
+} VkPipelineLayoutCreateInfo;
+typedef struct {
+  int32_t type; const void *next; uint32_t flags; size_t size; const uint32_t *code;
+} VkShaderModuleCreateInfo;
+typedef struct {
+  int32_t type; const void *next; uint32_t flags, stage; VkHandle module; const char *name;
+  const void *constants;
+} VkPipelineShaderStageCreateInfo;
+typedef struct {
+  int32_t type; const void *next; uint32_t flags; VkPipelineShaderStageCreateInfo stage;
+  VkHandle layout, base; int32_t base_index;
+} VkComputePipelineCreateInfo;
 typedef struct { uint32_t kind, count; } VkDescriptorPoolSize;
-typedef struct { int32_t type; const void *next; uint32_t flags, sets, count; const VkDescriptorPoolSize *sizes; } VkDescriptorPoolCreateInfo;
-typedef struct { int32_t type; const void *next; VkHandle pool; uint32_t count; const VkHandle *layouts; } VkDescriptorSetAllocateInfo;
+typedef struct {
+  int32_t type; const void *next; uint32_t flags, sets, count; const VkDescriptorPoolSize *sizes;
+} VkDescriptorPoolCreateInfo;
+typedef struct {
+  int32_t type; const void *next; VkHandle pool; uint32_t count; const VkHandle *layouts;
+} VkDescriptorSetAllocateInfo;
 typedef struct { VkHandle buffer; VkDeviceSize from, size; } VkDescriptorBufferInfo;
-typedef struct { int32_t type; const void *next; VkHandle set; uint32_t binding, element, count, kind; const void *images; const VkDescriptorBufferInfo *buffers; const void *views; } VkWriteDescriptorSet;
+typedef struct {
+  int32_t type; const void *next; VkHandle set; uint32_t binding, element, count, kind;
+  const void *images; const VkDescriptorBufferInfo *buffers; const void *views;
+} VkWriteDescriptorSet;
 typedef struct { int32_t type; const void *next; uint32_t flags, family; } VkCommandPoolCreateInfo;
 typedef struct { int32_t type; const void *next; VkHandle pool; uint32_t level, count; } VkCommandBufferAllocateInfo;
 typedef struct { int32_t type; const void *next; uint32_t flags; const void *outer; } VkCommandBufferBeginInfo;
 typedef struct { int32_t type; const void *next; uint32_t from, to; } VkMemoryBarrier;
 typedef struct { VkDeviceSize from, to, size; } VkBufferCopy;
 typedef struct { int32_t type; const void *next; uint32_t flags; } VkFenceCreateInfo;
-typedef struct { int32_t type; const void *next; uint32_t waits; const VkHandle *wait; const uint32_t *stages; uint32_t count; const VkCommandBuffer *commands; uint32_t signals; const VkHandle *signal; } VkSubmitInfo;
+typedef struct {
+  int32_t type; const void *next; uint32_t waits; const VkHandle *wait; const uint32_t *stages;
+  uint32_t count; const VkCommandBuffer *commands; uint32_t signals; const VkHandle *signal;
+} VkSubmitInfo;
 
 #ifdef _WIN32
 #define VK_CALL __stdcall
@@ -108,7 +153,8 @@ typedef struct { int32_t type; const void *next; uint32_t waits; const VkHandle 
   F(int32_t, vkCreatePipelineLayout, VkDevice, const VkPipelineLayoutCreateInfo *, const void *, VkHandle *) \
   F(int32_t, vkCreateShaderModule, VkDevice, const VkShaderModuleCreateInfo *, const void *, VkHandle *) \
   F(void, vkDestroyShaderModule, VkDevice, VkHandle, const void *) \
-  F(int32_t, vkCreateComputePipelines, VkDevice, VkHandle, uint32_t, const VkComputePipelineCreateInfo *, const void *, VkHandle *) \
+  F(int32_t, vkCreateComputePipelines, VkDevice, VkHandle, uint32_t, const VkComputePipelineCreateInfo *, \
+    const void *, VkHandle *) \
   F(int32_t, vkCreateDescriptorPool, VkDevice, const VkDescriptorPoolCreateInfo *, const void *, VkHandle *) \
   F(int32_t, vkAllocateDescriptorSets, VkDevice, const VkDescriptorSetAllocateInfo *, VkHandle *) \
   F(void, vkUpdateDescriptorSets, VkDevice, uint32_t, const VkWriteDescriptorSet *, uint32_t, const void *) \
@@ -117,10 +163,12 @@ typedef struct { int32_t type; const void *next; uint32_t waits; const VkHandle 
   F(int32_t, vkBeginCommandBuffer, VkCommandBuffer, const VkCommandBufferBeginInfo *) \
   F(int32_t, vkEndCommandBuffer, VkCommandBuffer) \
   F(void, vkCmdBindPipeline, VkCommandBuffer, uint32_t, VkHandle) \
-  F(void, vkCmdBindDescriptorSets, VkCommandBuffer, uint32_t, VkHandle, uint32_t, uint32_t, const VkHandle *, uint32_t, const uint32_t *) \
+  F(void, vkCmdBindDescriptorSets, VkCommandBuffer, uint32_t, VkHandle, uint32_t, uint32_t, const VkHandle *, \
+    uint32_t, const uint32_t *) \
   F(void, vkCmdDispatchBase, VkCommandBuffer, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) \
   F(void, vkCmdCopyBuffer, VkCommandBuffer, VkHandle, VkHandle, uint32_t, const VkBufferCopy *) \
-  F(void, vkCmdPipelineBarrier, VkCommandBuffer, uint32_t, uint32_t, uint32_t, uint32_t, const VkMemoryBarrier *, uint32_t, const void *, uint32_t, const void *) \
+  F(void, vkCmdPipelineBarrier, VkCommandBuffer, uint32_t, uint32_t, uint32_t, uint32_t, \
+    const VkMemoryBarrier *, uint32_t, const void *, uint32_t, const void *) \
   F(int32_t, vkCreateFence, VkDevice, const VkFenceCreateInfo *, const void *, VkHandle *) \
   F(int32_t, vkGetFenceStatus, VkDevice, VkHandle) \
   F(int32_t, vkWaitForFences, VkDevice, uint32_t, const VkHandle *, uint32_t, uint64_t) \
@@ -225,7 +273,8 @@ static int buffer(ZRoom *r, uint64_t size, uint32_t needs, const uint32_t *nice)
 static int buffer_there(ZRoom *r, uint64_t size) {
   // A card in the processor has no memory of its own: the cores then read the
   // same bytes, and nothing has to come back.
-  static const uint32_t far_nice[] = {ON_CARD | SEEN | COHERENT, ON_CARD, 0}, near_nice[] = {SEEN | COHERENT | CACHED, 0};
+  static const uint32_t far_nice[] = {ON_CARD | SEEN | COHERENT, ON_CARD, 0};
+  static const uint32_t near_nice[] = {SEEN | COHERENT | CACHED, 0};
   uint32_t kind = z_vk.about.kind;
   int made = buffer(r, size, 0, kind == INTEGRATED || kind == SOFTWARE ? near_nice : far_nice);
   if (z_apart) r->seen = NULL, r->cached = 0; // to test here what other cards do
@@ -277,7 +326,8 @@ static int open_card(void) {
   VkPhysicalDevice card = NULL;
   VkApplicationInfo program = {APPLICATION_INFO, .engine = "zeus", .api = VK_1_1};
   VkInstanceCreateInfo start = {INSTANCE_CREATE_INFO, .program = &program};
-  if (vkEnumerateInstanceVersion(&version) || version < VK_1_1 || vkCreateInstance(&start, NULL, &z_vk.instance)) return 0;
+  if (vkEnumerateInstanceVersion(&version) || version < VK_1_1) return 0;
+  if (vkCreateInstance(&start, NULL, &z_vk.instance)) return 0;
   if (!find_card(z_vk.instance, &card) || !find_queue(card, &family)) return 0;
   vkGetPhysicalDeviceMemoryProperties(card, &z_vk.memory);
 
@@ -327,7 +377,8 @@ static int open_card(void) {
 
 // Gives the code of a loop to the card, which makes its own of it.
 static int make(const ZKernel *k, VkHandle *to) {
-  if (!k->size || (uint32_t)k->arrays > z_vk.arrays || (uint32_t)k->words * 4 > z_vk.about.limits.uniform_range) return 0;
+  if (!k->size || (uint32_t)k->arrays > z_vk.arrays) return 0;
+  if ((uint32_t)k->words * 4 > z_vk.about.limits.uniform_range) return 0;
   VkHandle module;
   VkShaderModuleCreateInfo code = {SHADER_MODULE_CREATE_INFO, NULL, 0, (size_t)k->size, k->code};
   if (vkCreateShaderModule(z_vk.device, &code, NULL, &module)) return 0;
@@ -590,8 +641,10 @@ static int32_t ask(int32_t kernel) {
   } else {
     then();
     uint32_t count = (uint32_t)z_card.count + 2;
-    for (uint32_t i = 0; i < count; i++)
-      sets[i] = (VkWriteDescriptorSet){WRITE_DESCRIPTOR_SET, .set = z_vk.set, .binding = i, .count = 1, .kind = i ? A_STORAGE : A_UNIFORM, .buffers = &seen[i]};
+    for (uint32_t i = 0; i < count; i++) {
+      sets[i] = (VkWriteDescriptorSet){WRITE_DESCRIPTOR_SET, .set = z_vk.set, .binding = i, .count = 1};
+      sets[i].kind = i ? A_STORAGE : A_UNIFORM, sets[i].buffers = &seen[i];
+    }
     vkUpdateDescriptorSets(z_vk.device, count, sets, 0, NULL);
     good = turns(kernel, take_back);
   }

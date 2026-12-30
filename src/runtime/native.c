@@ -106,7 +106,9 @@ static int32_t attempt(ZGuard *guard, ZBody *body, void *env) {
 #include "team.c"
 
 // What to do before the program ends, if something needs it.
-static void (*z_at_end)(void);
+// `volatile`: clang would call the only function there is by its name, and every
+// program would have its code.
+static void (*volatile z_at_end)(void);
 static void at_end(void) {
   if (z_at_end) z_at_end();
 }

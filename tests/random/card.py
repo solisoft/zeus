@@ -428,7 +428,8 @@ def source(r, work: Work, name):
 
 def one(r, work: Work):
     source(r, work, "program.zs")
-    ways = ("off", r.choice(["wait,say", "wait,apart,say"]))
+    # One that the processor plays is enough. "apart": as if it had its own memory.
+    ways = ("off", r.choice(["soft,say", "soft,apart,say"]))
     if r.random() < 0.2:
         made = watched.build(work, "program.zs", watched.MEMORY, watched.kept(watched.MEMORY), "program")
         cores, card = (watched.run(work, made, ZEUS_CARD=how) for how in ways)

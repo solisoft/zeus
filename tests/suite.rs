@@ -782,6 +782,33 @@ fn runs_on_a_graphics_card() {
     assert_eq!(loops, Some("loops: 34, given back to the cores: 3\n"), "{said}");
 }
 
+/// A library uses the card for the arrays of its host, and gives them back.
+#[test]
+fn a_library_uses_a_graphics_card() {
+    if !has_python() {
+        return;
+    }
+    let tmp = Temp::new("card-library");
+    let so = tmp.lib("card");
+    assert_eq!(text(&zeus(&["build", "tests/host/card.zs", "--lib", "-o", &so]).stderr), "");
+    let run = |how: &str| {
+        let out = Command::new(PYTHON)
+            .envs([("PYTHONPATH", root("python").as_os_str()), ("PYTHONDONTWRITEBYTECODE", "1".as_ref())])
+            .env("ZEUS_CARD", how)
+            .arg(root("tests/host/card.py"))
+            .arg(&so)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{how}: {}", text(&out.stderr));
+        text(&out.stdout)
+    };
+    let cores = run("off");
+    assert!(cores.contains("threads []"), "{cores}");
+    for how in ["soft", "soft,apart"] {
+        same(how, &run(how), &cores).unwrap();
+    }
+}
+
 /// The same in a browser, on a card that Chromium plays on the processor, so that
 /// any machine with this browser has it.
 #[test]

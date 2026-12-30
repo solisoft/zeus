@@ -819,25 +819,9 @@ impl<'a> Writer<'a> {
 
     fn repeat(&mut self) -> Done<()> {
         let (head, next, end) = self.start();
-        self.names.push(HashMap::new());
-        let mut last = false;
-        while !self.eat("}") {
-            // It is at the end, and sees the names of the lines before.
-            last = self.eat("continuing");
-            if last {
-                self.jump(next);
-                self.label(next);
-                self.need("{")?;
-                self.lines()?;
-            } else {
-                self.statement()?;
-            }
-        }
-        self.names.pop();
-        if !last {
-            self.jump(next);
-            self.label(next);
-        }
+        self.lines()?;
+        self.jump(next);
+        self.label(next);
         self.end(op::BRANCH, &[head]);
         self.loops.pop();
         self.label(end);
