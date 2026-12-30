@@ -236,7 +236,7 @@ boolean 0
 
 An array that JavaScript gives to a function goes to the card and returns at each call. To do several steps, make one call that has the loop on the steps: [the arrays stay there](/docs/language#the-graphics-card) between them.
 
-Chrome and Edge have WebGPU since version 113, Safari since 26, and Firefox on Windows since 141.
+Chrome and Edge have WebGPU since version 113 on Windows and macOS, Safari since 26, and Firefox on Windows since 141. On Linux, Chrome has it since 144 with an Intel processor and 147 with an NVIDIA card. For the others it is behind a setting, `chrome://flags/#enable-unsafe-webgpu`.
 
 ## What is different there
 

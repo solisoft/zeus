@@ -58,6 +58,25 @@ zeus build bench/cores.zs -o cores && ZEUS_THREADS=8 ./cores
 
 Loops that only move numbers gain less, because the cores share the memory: to double five million numbers takes 3.2 ms on one core and 2.2 on 8, when their square roots take 9.8 and 2.4.
 
+## On the graphics card
+
+The same program with [`gpu for`](/docs/language#the-graphics-card), built for the computer, where the 16 threads run it, then for a browser. The card is the small one inside this processor, a Radeon 780M. The arrays are there already, and stay there.
+
+| Loop | 16 threads | Card |
+|---|---:|---:|
+| The Mandelbrot set, 1920 by 1080 | 28 ms | 1.5 ms |
+| The product of two matrices, 1024 by 1024 | 13 ms | 4.2 ms |
+| [The temple](/docs/demos#a-temple-in-the-sun), 840 by 520 | 100 ms | 8 ms |
+
+```bash
+zeus build bench/card.zs -o card && ./card
+zeus build bench/card.zs --wasm -o card.js && node tests/wasm/card.mjs card.js && cat card.js.out
+```
+
+The order of the loops counts more on the cores than on the card. They need 13 ms for the product when it adds whole rows, and 400 when it computes the elements one by one, as the card likes it. The program has both.
+
+What costs is the way there and back. A loop that does nothing takes 0.2 ms, and the product 9 ms when its three arrays of 4 MB travel each time.
+
 ## A language model
 
 A small transformer in Zeus writes [as fast as the same one in C](/docs/model#compared-with-c): 4,685 characters a second against 4,806.
@@ -106,4 +125,5 @@ With `-g`, every part has the numbers of its lines, so a new line at the top com
 - Use [blocks](/docs/language#blocks) freely: `map`, `reduce` or your own function with a block run as fast as the loop written by hand. Each `map` or `filter` of a chain makes an array, so one loop is faster than a long chain.
 - Sort with `sort` and `sort_by`: a million integers take 19 ms, and a million short texts 47 ms.
 - Put `parallel for` on the outer loop, with a function that computes one element. A parallel loop inside another one stays on one core.
+- Give `gpu for` the loops that compute much with little data, and keep them one after the other.
 - Try `--native` on the machine that will run the program.

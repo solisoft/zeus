@@ -67,6 +67,18 @@ An error stops the parts after its own, and lets the ones before end: one of the
 
 Finding what a turn may write is the work of the analysis that already tells Python and C which arrays a function changes. The test suite was also run with ThreadSanitizer, which found no race.
 
+## How loops for the graphics card are compiled
+
+A [`gpu for`](/docs/language#the-graphics-card) is compiled twice. Once as a `parallel for`, for the cores. And once from the same tree, in `src/card.rs`, to WGSL, the language of the cards in a browser. The functions that a turn calls go along, one copy for each array that they receive.
+
+WGSL has no errors: a number that is too large turns around, and an index out of bounds reads something else. So the code that Zeus writes checks both, and raises a flag. After the loop, the runtime reads the flag. When it is up, it forgets what the card did, and the cores run the loop from its start with whole `Int`s. They give the right number, or the error with its place. These checks cost little where they are made once, at the two ends of a loop, as [for the cores](#how-an-index-is-checked).
+
+A table in `src/runtime/card.c` knows which arrays are on the card, and which side has the latest numbers. The compiler finds the functions whose arrays come to such a loop, and adds a question before the lines that use these arrays: nothing happens when the card has nothing new. A program without `gpu for` has none of this.
+
+WebGPU gives its answers between two tasks of a page, and a function that waits for one never ends its own. So a worker talks to the card, and the page watches a number in the memory that they share. A browser looks at the card every 2 ms, unless somebody asks it something: the worker asks for nothing again and again, and the answer comes in 0.2 ms.
+
+When a turn is a loop itself, `src/tiles.rs` looks if its turns need each other. If each has its own elements, the card runs a turn for each pair of row and column. When the pairs read the same elements, as in a product of matrices, one turn of the card takes 4 rows by 4 columns and reads each element once, which is three times as fast.
+
 ## How an index is checked
 
 An index is compared with the length of the array, and a wrong one stops the program with its line. A short loop does it once for all its turns:
@@ -164,6 +176,7 @@ Tests written by hand only find what their author thinks of. `tests/random` writ
 | `extreme` | every function, with the values where a mistake would hide: the largest numbers, `nan`, places past the end | the program without optimisation, and the one with AddressSanitizer |
 | `generic` | structs for any type | a struct written for each type |
 | `cores` | parallel loops | one core, and the exact places that each turn touches |
+| `card` | loops for the graphics card, and what the cores do between them | the cores |
 | `arenas` | arenas in loops, blocks and calls | the program that gives nothing back, both with AddressSanitizer |
 | `damaged` | files with a piece missing or added | nothing: the compiler must answer |
 
