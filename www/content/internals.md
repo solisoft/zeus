@@ -132,8 +132,9 @@ A processor guesses which way a jump goes, and a wrong guess costs it 15 to 20 c
 - When one side of the `if` gives `x / 2` to `x` and the other one `3 * x + 1`, both are computed after one look at `x`: when it is not huge, both fit.
 - `a[i] = t if t < a[i]` always writes the element. LLVM does not, because another thread could write it in between. In Zeus none can: a [parallel loop](/docs/language#several-cores) is refused when a turn may write what another one uses.
 - `c == 3 or (c == 2 and a[at] == 1)` reads `a[at]` even when `c` is 3, if the loop knows that the index is right.
+- `(x >> 7 | x << 25) & 0xffffffff` takes one jump that always goes the same way: a number of 32 bits turns in one instruction, and any other one is computed as it is written.
 
-The last one lets LLVM use vectors for the game of life, which takes a third of the time of the same loop in C.
+The condition lets LLVM use vectors for the game of life, which takes a third of the time of the same loop in C.
 
 With a check for each number of both sides, a jump that is easy to guess would be faster, so other `if` keep it.
 

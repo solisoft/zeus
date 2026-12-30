@@ -20,36 +20,35 @@ Shorter programs, each with one loop that does the work: text, tables, matrices,
 
 | Kernel | C | Zeus | against C | with `--wrap`, against C |
 |---|---:|---:|---:|---:|
-| `life`, the game of life, bytes in a table | 57.8 ms | 20.5 ms | 0.35 | 0.35 |
-| `hashstr`, counting words in a hash | 35.7 ms | 19.4 ms | 0.54 | 0.54 |
-| `mandel`, the Mandelbrot set | 53.7 ms | 37.3 ms | 0.69 | 0.64 |
-| `matmul`, a product of two matrices | 9.7 ms | 8.3 ms | 0.86 | 0.88 |
-| `hashint`, a hash of whole numbers | 116.6 ms | 107.5 ms | 0.92 | 0.93 |
-| `knapsack`, the best total of a bag | 7.4 ms | 7.0 ms | 0.94 | 0.99 |
-| `heap`, a queue with priorities | 52.8 ms | 50.8 ms | 0.96 | 1.01 |
-| `spectral`, the norm of a matrix | 9.3 ms | 9.3 ms | 1.00 | 1.01 |
+| `life`, the game of life, bytes in a table | 57.9 ms | 20.3 ms | 0.35 | 0.35 |
+| `hashstr`, counting words in a hash | 35.3 ms | 19.3 ms | 0.55 | 0.54 |
+| `mandel`, the Mandelbrot set | 53.7 ms | 37.2 ms | 0.69 | 0.64 |
+| `matmul`, a product of two matrices | 9.6 ms | 8.4 ms | 0.87 | 0.88 |
+| `heap`, a queue with priorities | 53.8 ms | 50.3 ms | 0.94 | 0.99 |
+| `knapsack`, the best total of a bag | 7.3 ms | 6.9 ms | 0.94 | 1.01 |
+| `hashint`, a hash of whole numbers | 115.6 ms | 110.5 ms | 0.96 | 0.94 |
+| `floyd`, the shortest paths | 9.2 ms | 9.0 ms | 0.98 | 0.94 |
+| `spectral`, the norm of a matrix | 9.4 ms | 9.2 ms | 0.98 | 0.98 |
+| `tree`, a binary tree in an array | 38.9 ms | 38.3 ms | 0.98 | 1.02 |
 | `crc`, a checksum with a table | 37.4 ms | 37.7 ms | 1.01 | 1.01 |
-| `floyd`, the shortest paths | 9.1 ms | 9.2 ms | 1.01 | 0.95 |
-| `tree`, a binary tree in an array | 38.6 ms | 39.6 ms | 1.03 | 0.97 |
-| `fannkuch`, permutations | 8.1 ms | 8.3 ms | 1.04 | 1.05 |
-| `queens`, eleven queens, with bits | 0.7 ms | 0.7 ms | 1.04 | 1.03 |
-| `quicksort`, a sort in place | 50.4 ms | 52.1 ms | 1.04 | 1.04 |
-| `lu`, a matrix in two triangles | 3.6 ms | 3.8 ms | 1.06 | 1.05 |
-| `edit`, the distance between two texts | 5.9 ms | 6.5 ms | 1.10 | 1.00 |
-| `histogram`, counting bytes | 10.5 ms | 11.7 ms | 1.11 | 1.01 |
-| `parseint`, writing and reading numbers | 20.8 ms | 24.3 ms | 1.17 | 1.06 |
-| `base64`, bytes into letters | 7.6 ms | 9.7 ms | 1.27 | 1.24 |
-| `sha256`, the hash of a text | 17.8 ms | 23.4 ms | 1.32 | 1.36 |
-| `collatz`, the longest chain of numbers | 40.1 ms | 60.4 ms | 1.51 | 1.00 |
-| Mean | | | 0.96 | 0.93 |
-| Median | | | 1.03 | 1.01 |
+| `fannkuch`, permutations | 8.5 ms | 8.7 ms | 1.03 | 1.03 |
+| `queens`, eleven queens, with bits | 0.7 ms | 0.7 ms | 1.03 | 1.03 |
+| `quicksort`, a sort in place | 50.3 ms | 52.2 ms | 1.04 | 1.04 |
+| `lu`, a matrix in two triangles | 3.6 ms | 3.7 ms | 1.05 | 1.06 |
+| `sha256`, the hash of a text | 17.6 ms | 18.6 ms | 1.06 | 1.08 |
+| `edit`, the distance between two texts | 6.3 ms | 6.7 ms | 1.07 | 0.97 |
+| `histogram`, counting bytes | 10.5 ms | 11.6 ms | 1.11 | 1.01 |
+| `parseint`, writing and reading numbers | 20.6 ms | 24.1 ms | 1.17 | 1.08 |
+| `base64`, bytes into letters | 7.6 ms | 9.6 ms | 1.26 | 1.22 |
+| `collatz`, the longest chain of numbers | 40.1 ms | 52.6 ms | 1.31 | 1.00 |
+| Mean | | | 0.94 | 0.92 |
+| Median | | | 1.01 | 1.01 |
 
 The mean owes much to `life`, `hashstr` and `mandel`: the median says more. The slowest are:
 
-- `collatz`, which does nothing but one product and two additions at each turn, and checks them. It is as fast as C with `--wrap`.
-- `base64`, part of which is not explained yet.
-- `sha256`, whose numbers have 32 bits and wrap. C has a type for that. Here they are `Int`, with a mask.
-- `parseint`, which takes 33 MB where C takes 12: its array grows while it is filled, and the text is a copy of it.
+- `collatz`, which does nothing but one product and two additions at each turn, and checks them. The same loop in C takes 48 ms with these checks, and Zeus 40 without them.
+- `base64`, where C knows the size of the data when it compiles. It is written in the program, and clang makes a better loop of the last sum with it: 2.5 ms, but 3.8 when the size comes from elsewhere, as in Zeus.
+- `parseint`, which checks the numbers that it reads, for 1.9 ms, and that its text is good UTF-8, for 0.6.
 
 ```bash
 python3 bench/kernels/run.py

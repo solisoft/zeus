@@ -514,6 +514,8 @@ struct Gen<'a> {
     sure: Sure,
     /// The pair of a hash that the statement of now has looked for.
     looked: Option<Looked>,
+    /// A variable, and a number that divides it on this side of an `if`.
+    exact: Option<(usize, i64)>,
     /// The totals that a loop adds up apart: where, and on 32 bits or 64.
     apart: HashMap<usize, (String, &'static str)>,
     ret: Ty,
@@ -556,6 +558,7 @@ impl<'a> Gen<'a> {
             loops: Vec::new(),
             sure: Sure::default(),
             looked: None,
+            exact: None,
             apart: HashMap::new(),
             ret: Ty::Void,
             exit: None,
@@ -654,6 +657,7 @@ impl<'a> Gen<'a> {
         // that, LLVM sees that much of the arithmetic on indexes cannot overflow.
         let most = 1i64 << if self.opts.wasm { 31 } else { 56 };
         let _ = writeln!(out, "!17 = !{{i64 0, i64 {most}}}\n!18 = !{{}}");
+        out.push_str("!19 = !{!\"branch_weights\", i32 2000, i32 1}\n"); // a jump that nearly always goes the first way
         if let Some(d) = &self.debug {
             out.push_str("declare void @llvm.dbg.declare(metadata, metadata, metadata)\n");
             out.push_str(d.shared());
@@ -877,6 +881,11 @@ impl<'a> Gen<'a> {
     }
     fn branch(&mut self, cond: &str, yes: &str, no: &str) {
         self.line(&format!("br i1 {cond}, label %{yes}, label %{no}"));
+        self.done = true;
+    }
+    /// The same, when it nearly always goes to `yes`.
+    fn likely(&mut self, cond: &str, yes: &str, no: &str) {
+        self.line(&format!("br i1 {cond}, label %{yes}, label %{no}, !prof !19"));
         self.done = true;
     }
     /// A place as the runtime takes it: see `ZAt` there.
@@ -2862,8 +2871,10 @@ impl<'a> Gen<'a> {
                     let ok = self.tmp(&format!("or i1 {x}, {y}"));
                     self.guard(&ok, &format!("@zs_fail_overflow({at})"));
                 }
-                let how = if op == BinOp::Div { "sdiv" } else { "srem" };
-                self.tmp(&format!("{how} i64 {a}, {b}"))
+                if op == BinOp::Div {
+                    return self.tmp(&format!("sdiv{} i64 {a}, {b}", self.without_rest(l, r)));
+                }
+                self.tmp(&format!("srem i64 {a}, {b}"))
             }
             BinOp::BitAnd => self.tmp(&format!("and i64 {a}, {b}")),
             BinOp::BitOr => self.tmp(&format!("or i64 {a}, {b}")),
@@ -2878,17 +2889,37 @@ impl<'a> Gen<'a> {
     }
 
     /// `(x >> n | x << 32 - n) & 0xffffffff`: one instruction for a number of 32
-    /// bits. LLVM keeps only that when it knows that it is one.
+    /// bits. Any other number hardly ever comes here, so it takes a jump, and LLVM
+    /// knows on the short way that `x` has no more bits.
     fn rotate(&mut self, x: &TExpr, n: &TExpr, all: &TExpr) -> String {
-        let other = self.expr(all);
-        let other = self.tmp(&format!("and i64 {other}, 4294967295"));
-        let (x, n) = (self.expr(x), self.expr(n));
-        let (a, b) = (self.tmp(&format!("icmp ult i64 {x}, 4294967296")), self.tmp(&format!("icmp ult i64 {n}, 32")));
+        // What can be wrong in the two distances is so in the order of the source.
+        if let TKind::Bin(_, a, b) = &all.kind {
+            for side in [a, b] {
+                if let TKind::Bin(_, _, by) = &side.kind {
+                    self.expr(by);
+                }
+            }
+        }
+        let out = self.slot("i64");
+        let (whole, by) = (self.expr(x), self.expr(n));
+        let a = self.tmp(&format!("icmp ult i64 {whole}, 4294967296"));
+        let b = self.tmp(&format!("icmp ult i64 {by}, 32"));
         let small = self.tmp(&format!("and i1 {a}, {b}"));
-        let (x, n) = (self.tmp(&format!("trunc i64 {x} to i32")), self.tmp(&format!("trunc i64 {n} to i32")));
+        let (short, long, end) = (self.label("turns"), self.label("shifts"), self.label("end"));
+        self.likely(&small, &short, &long);
+        self.open(&short);
+        let (x, n) = (self.tmp(&format!("trunc i64 {whole} to i32")), self.tmp(&format!("trunc i64 {by} to i32")));
         let turned = self.tmp(&format!("call i32 @llvm.fshr.i32(i32 {x}, i32 {x}, i32 {n})"));
         let turned = self.tmp(&format!("zext i32 {turned} to i64"));
-        self.tmp(&format!("select i1 {small}, i64 {turned}, i64 {other}"))
+        self.line(&format!("store i64 {turned}, ptr {out}"));
+        self.jump(&end);
+        self.open(&long);
+        let other = self.expr(all);
+        let other = self.tmp(&format!("and i64 {other}, 4294967295"));
+        self.line(&format!("store i64 {other}, ptr {out}"));
+        self.jump(&end);
+        self.open(&end);
+        self.tmp(&format!("load i64, ptr {out}"))
     }
 
     fn builtin(&mut self, b: Builtin, args: &[TExpr], e: &TExpr) -> String {

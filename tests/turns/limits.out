@@ -37,3 +37,20 @@ after index -1 is out of bounds (length 3) at tests/turns/limits.zs:162:36
 twice 4
 twice index 4 is out of bounds (length 3) at tests/turns/limits.zs:174:18
 twice integer overflow: the result does not fit in an Int at tests/turns/limits.zs:174:6
+442 -442 3131 -2931 4101 -3921 0
+halves integer overflow: the result does not fit in an Int at tests/turns/limits.zs:188:9
+halves integer overflow: the result does not fit in an Int at tests/turns/limits.zs:188:9
+0 2147483649 4294967295 4294967294
+1 3221225472 4294967295 4294967295
+31 3 4294967295 4294967295
+32 2147483649 4294967295 4294967295
+33 0 1073741823 4294967295
+64 2147483649 4294967295 4294967294
+-1 0 0 4294967295
+added 2147483647
+by_place 1073741825
+by_place index 2 is out of bounds (length 2) at tests/turns/limits.zs:220:16
+1 2147483648 4294967295
+7 33554432 4294967295
+31 2 4294967295
+3003 -3003 0 0 -23039

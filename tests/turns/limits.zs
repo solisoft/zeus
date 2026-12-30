@@ -178,3 +178,71 @@ end
 try_it("twice") { twice([1, 2, 3], 1) }
 try_it("twice") { twice([1, 2, 3], 2) }
 try_it("twice") { twice([1, 2, 3], LAST) }
+
+# Half of an even number, and of others that only look like it.
+def halves(x: Int) -> Int
+  a = x
+  if a % 4 == 0
+    a = a / 2
+  else
+    a = 5 * a + 1
+  end
+  b = x
+  if b % 2 != 0
+    b = 7 * b - 1
+  else
+    b = b / 2
+  end
+  c = x
+  if c % 2 == 0
+    c = c / 4
+  else
+    c = 3 * c
+  end
+  a * 100 + b * 10 + c
+end
+
+print(halves(8), halves(-8), halves(6), halves(-6), halves(7), halves(-7), halves(0))
+try_it("halves") { halves(LAST) }
+try_it("halves") { halves(0 - LAST) }
+
+# A number of 32 bits that turns, and one that is too large to.
+def turned(x: Int, n: Int) -> Int
+  (x >> n | x << (32 - n)) & 0xffffffff
+end
+
+for n in [0, 1, 31, 32, 33, 64, -1]
+  print(n, turned(0x80000001, n), turned(LAST, n), turned(-2, n))
+end
+try_it("added") { ((LAST >> 1) + (LAST << 31)) & 0xffffffff }
+
+def by_place(x: Int, places: Int[], i: Int) -> Int
+  (x >> places[i] | x << (32 - places[i])) & 0xffffffff
+end
+
+try_it("by_place") { by_place(5, [1, 2], 1) }
+try_it("by_place") { by_place(5, [1, 2], 2) }
+
+# One bit too many to turn.
+for n in [1, 7, 31]
+  print(n, turned(0x100000001, n), turned(0x1fffffffe, n))
+end
+
+# The half that has a rest, below 0 too.
+def rests(x: Int) -> Int
+  a = x
+  if a % 2 == 0
+    a = 3 * a + 1
+  else
+    a = a / 2
+  end
+  b = x
+  if b % 2 != 0
+    b = b / 2
+  else
+    b = 5 * b + 1
+  end
+  a * 1000 + b
+end
+
+print(rests(7), rests(-7), rests(-1), rests(1), rests(-8))

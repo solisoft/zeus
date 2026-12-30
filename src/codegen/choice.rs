@@ -62,21 +62,30 @@ impl Gen<'_> {
         let asks = self.ask_value(cond);
         let c = self.expr(cond);
         self.asks = asks;
-        let sides = [&yes, &no].map(|side| {
-            let values = side.iter().map(|(v, e)| (*v, self.both(e)));
-            values.collect::<Vec<(usize, String)>>()
+        let sides = [(&yes, true), (&no, false)].map(|(side, holds)| {
+            self.exact = multiple(cond, holds);
+            let values = side.iter().map(|(v, e)| (*v, self.both(e))).collect::<Vec<(usize, String)>>();
+            self.exact = None;
+            values
         });
         // Hardly any number is not that small.
         let slot = self.vars[alone].clone();
         let x = self.tmp(&format!("load i64, ptr {slot}"));
         let up = self.tmp(&format!("add i64 {x}, {}", 1u64 << k));
-        let large = self.tmp(&format!("icmp ugt i64 {up}, {}", 1u64 << (k + 1)));
+        let small = self.tmp(&format!("icmp ule i64 {up}, {}", 1u64 << (k + 1)));
         let (rare, fine, end) = (self.label("large"), self.label("small"), self.label("end"));
-        self.branch(&large, &rare, &fine);
+        self.likely(&small, &fine, &rare);
         self.open(&rare);
         let (a, b) = (self.label("then"), self.label("else"));
         self.branch(&c, &a, &b);
-        self.sides((&a, then), (&b, els), &end);
+        for (label, lines, holds) in [(a, then, true), (b, els, false)] {
+            self.open(&label);
+            // LLVM makes one of the two halves, and keeps what is true of both.
+            self.exact = multiple(cond, holds);
+            self.block(lines);
+            self.exact = None;
+            self.jump(&end);
+        }
         self.open(&fine);
         let mut done: Vec<(usize, String)> = Vec::new();
         for (v, _) in yes.iter().chain(&no) {
@@ -242,6 +251,14 @@ impl Gen<'_> {
         }
     }
 
+    /// Without a rest, half of a number is one instruction, and not three.
+    pub fn without_rest(&self, l: &TExpr, r: &TExpr) -> &'static str {
+        match (self.exact, &l.kind, &r.kind) {
+            (Some((v, by)), TKind::Var(w), TKind::Int(n @ 1..)) if v == *w && by % n == 0 => " exact",
+            _ => "",
+        }
+    }
+
     /// The value of an easy expression, whose numbers fit when it is of use.
     fn both(&mut self, e: &TExpr) -> String {
         let TKind::Bin(op, l, r) = &e.kind else { return self.expr(e) };
@@ -255,9 +272,21 @@ impl Gen<'_> {
                 let b = self.tmp(&format!("and i64 {b}, 63"));
                 self.tmp(&format!("{} i64 {a}, {b}", if *op == BinOp::Shl { "shl" } else { "ashr" }))
             }
-            BinOp::Div => self.tmp(&format!("sdiv i64 {a}, {b}")),
+            BinOp::Div => self.tmp(&format!("sdiv{} i64 {a}, {b}", self.without_rest(l, r))),
             _ => self.tmp(&format!("srem i64 {a}, {b}")),
         }
+    }
+}
+
+/// The variable of `x % 4 == 0`, and 4, on the side of an `if` where it is so.
+fn multiple(cond: &TExpr, holds: bool) -> Option<(usize, i64)> {
+    let TKind::Bin(op, rest, zero) = &cond.kind else { return None };
+    let TKind::Bin(BinOp::Rem, x, by) = &rest.kind else { return None };
+    match (&x.kind, &by.kind, &zero.kind) {
+        (TKind::Var(v), TKind::Int(n @ 1..), TKind::Int(0)) if *op == if holds { BinOp::Eq } else { BinOp::Ne } => {
+            Some((*v, *n))
+        }
+        _ => None,
     }
 }
 

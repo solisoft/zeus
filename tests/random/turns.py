@@ -97,6 +97,7 @@ class Maker:
                 [f"h = h + k if h + k {r.choice('<>')} acc"],
                 [f"{a}[{i}] = h if h {r.choice(['<', '>', '<=', '>='])} {a}[{i}]"],
                 [f"{a}[{i}] = i if {a}[{i}] {r.choice(['<', '>', '<=', '>='])} i"],
+                [f"if h % {r.choice('2248')} {r.choice(['==', '!='])} 0", f"  h = h / {r.choice('224')}", "else", f"  h = {r.choice(['h / 2', '3 * h + 1', 'h - 1', 'h / 4'])}", "end"],
                 [f"h = {self.turned('h')}"],
                 [f"h = ({self.turned('h')} + {self.turned('s')} + i) & 0xffffffff"],
                 [f"acc = acc ^ {self.turned(r.choice(['h', 's', 'i', 'acc', 'at']))}"],
