@@ -219,11 +219,15 @@ Milliseconds, best of 5 runs, in Node 26. `bench/web.sh` repeats them.
 
 | Program | WebAssembly | with `--wrap` | JavaScript | Compiled for the processor |
 |---|---|---|---|---|
-| `fib`, calls | 155 | | 760 | 199 |
-| `sieve`, a large array of booleans | 257 | 253 | 313 | 243 |
-| `nbody`, floats in structs | 290 | 282 | 385 | 280 |
-| `words`, small texts | 280 | 264 | 693 | 194 |
-| `dot`, sums of whole numbers | 489 | 126 | 1,350 | 142 |
-| `blur`, an image of 1920 by 1080 | 50 | 45 | 74 | 33 |
+| `fib`, calls | 152 | | 729 | 199 |
+| `sieve`, a large array of booleans | 253 | 239 | 297 | 243 |
+| `nbody`, floats in structs | 276 | 276 | 371 | 280 |
+| `words`, small texts | 286 | 251 | 668 | 194 |
+| `dot`, sums of whole numbers | 456 | 122 | 1,349 | 142 |
+| `blur`, an image of 1920 by 1080 | 49 | 42 | 73 | 33 |
 
 WebAssembly has no instruction that says that a sum overflowed, so the check costs more there than on a processor: that is what `dot` shows. The compiler removes the check where the bounds of a loop show that the number fits. `--wrap` leaves the checks out, for a function that you have tested without it.
+
+### The first call
+
+These are the times once the program is warm. Node and Chrome compile a function quickly when it is first called, then better while it runs, but a call that has begun ends in the first code. So a function that is called once, with a long loop in it, can take nearly twice as long. The one that the loop calls is replaced on the way. When a page computes only once, put what is inside its longest loop in a function that has a loop itself: one row of an image, for example.

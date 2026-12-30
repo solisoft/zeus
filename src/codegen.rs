@@ -871,6 +871,9 @@ impl<'a> Gen<'a> {
             }
             // The block of a call is then copied where the function calls it.
             None if takes_block(f) && !f.recursive => ("nounwind alwaysinline".into(), 0),
+            // V8 compiles in haste, then better, and a call that has begun ends in
+            // the first code. So a long one has to call something.
+            None if self.opts.wasm && takes_time(&f.body) => ("nounwind noinline".into(), 0),
             None => ("nounwind".into(), 0),
         };
         for (i, (_, t)) in f.params.iter().enumerate() {
@@ -2918,6 +2921,22 @@ fn loops(b: &[TStmt], me: usize) -> bool {
         | TStmt::ForHash { body, .. } => {
             matches!(body.last(), Some(TStmt::Return(Some(e))) if own(e))
         }
+        _ => false,
+    })
+}
+
+/// Is there a loop in it? One of a few turns, always the same, does not count:
+/// LLVM unrolls it.
+fn takes_time(b: &[TStmt]) -> bool {
+    b.iter().any(|s| match s {
+        TStmt::ForRange { from, to, body, .. } => match (&from.kind, &to.kind) {
+            (TKind::Int(from), TKind::Int(to)) if to.saturating_sub(*from) <= 8 => takes_time(body),
+            _ => true,
+        },
+        TStmt::While { .. } | TStmt::ForEach { .. } | TStmt::ForHash { .. } => true,
+        TStmt::If { then, els, .. } => takes_time(then) || takes_time(els),
+        TStmt::Arena(body) => takes_time(body),
+        TStmt::Try(t) => takes_time(&t.body) || takes_time(t.after()),
         _ => false,
     })
 }

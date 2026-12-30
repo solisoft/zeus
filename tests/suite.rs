@@ -638,6 +638,27 @@ fn assumes_nothing_of_small_values() {
     }
 }
 
+/// An engine replaces its first code only between two calls, so in WebAssembly a
+/// function with a loop stays one.
+#[test]
+fn keeps_loops_apart_in_webassembly() {
+    let tmp = Temp::new("apart");
+    let main = tmp.file("apart.zs");
+    let source = "def long(n: Int) -> Int\n  sum = 0\n  for i in 0...n\n    sum += i % 7\n  end\n  sum\nend\n\n\
+                  def short(n: Int) -> Int\n  sum = n\n  for i in 0...3\n    sum += i * n\n  end\n  sum\nend\n\n\
+                  export def both(n: Int) -> Int\n  long(n) + short(n)\nend\n";
+    std::fs::write(&main, source).unwrap();
+    for (kind, name, apart) in
+        [("--wasm", "long", true), ("--wasm", "short", false), ("--lib", "long", false), ("--lib", "short", false)]
+    {
+        let out = zeus(&["build", &main, kind, "--emit-ir"]);
+        let ir = text(&out.stdout);
+        let line = ir.lines().find(|l| l.starts_with("define") && l.contains(&format!("z.{name}\"(")));
+        let line = line.unwrap_or_else(|| panic!("no {name}: {}\n{ir}", text(&out.stderr)));
+        assert_eq!(line.contains("noinline"), apart, "{kind}: {line}");
+    }
+}
+
 #[test]
 fn builds_a_library_for_c() {
     let tmp = Temp::new("lib");

@@ -7,6 +7,7 @@ What each version brings, the newest first.
 Not released yet.
 
 - [Several cores in the browser](/docs/browser#several-cores): `parallel for` shares its turns between workers, in a page that its server allows to and in Node. [The storm](/docs/demos#a-storm-on-every-core) takes 7 ms a frame in place of 50 on 8 cores, and JavaScript 61.
+- In the browser, [the first call](/docs/browser#the-first-call) of a program that loops through functions takes up to half the time. `dot` takes 0.47 s instead of 0.92, and `nbody` 0.28 instead of 0.48.
 - In WebAssembly and on ARM, `floor` and `ceil` are one instruction. A program for the browser that places points in a grid takes 160 ms instead of 273.
 
 ## 1.0.0, December 30, 2026
