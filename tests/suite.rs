@@ -777,7 +777,7 @@ fn runs_on_a_graphics_card() {
     }
     assert!(out.status.success(), "{}", text(&out.stderr));
     // The loops that it cannot compute come back, and only those.
-    assert_eq!(text(&out.stdout), "gpu.js: 11 on the card, 3 given back\n");
+    assert_eq!(text(&out.stdout), "gpu.js: 14 on the card, 3 given back\n");
     same("the card", &read(js + ".out"), &read(root("tests/run/gpu.out"))).unwrap();
 }
 

@@ -6,7 +6,7 @@
 //! give the true answer or the true error. So the card never has to explain
 //! anything.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 
 use crate::ast::BinOp;
@@ -21,9 +21,9 @@ pub struct Shared {
     pub item: Ty,
     pub reads: bool,
     pub writes: bool,
-    /// Each turn writes its own element, whatever happens: what was in there
-    /// does not matter, when there are as many turns as elements.
-    pub whole: bool,
+    /// How many elements of its own each turn writes, whatever happens. When the
+    /// turns have all of them, what was in there does not matter.
+    pub whole: usize,
 }
 
 impl Shared {
@@ -148,12 +148,12 @@ pub fn kernel(m: &Module, f: &Func, p: &Parallel) -> Result<Kernel, Vec<Diag>> {
         None => {
             let line = format!("{} = u.start + i32(turn);", main.var(turn));
             s.lines(&mut main, lines);
-            s.filled(turn, lines);
+            s.filled(lines);
             line
         }
         Some(t) => {
-            let on = t.on.take();
-            main.tile = on.map(|on| Tile { on, at: (0, 0), loads: HashMap::new() });
+            let shared = t.shared.take();
+            main.tile = shared.as_ref().map(|s| Tile { on: s.on.clone(), at: (0, 0), loads: HashMap::new() });
             let mut start = Vec::new();
             for d in 0..if main.tile.is_some() { TILE } else { 1 } {
                 if let Some(tile) = &mut main.tile {
@@ -163,10 +163,15 @@ pub fn kernel(m: &Module, f: &Func, p: &Parallel) -> Result<Kernel, Vec<Diag>> {
                 start.push(format!("{row} = u.start + min(row + {d}, i32(u.turns) - 1);"));
                 start.push(format!("{column} = u.start2 + min(column + {d}, i32(u.turns2) - 1);"));
             }
-            for lines in [t.before, t.body] {
-                if main.tile.is_some() { s.tile(&mut main, lines) } else { s.lines(&mut main, lines) }
+            match shared {
+                None => [t.before, t.body].iter().for_each(|lines| s.lines(&mut main, lines)),
+                Some(shared) => {
+                    s.tile(&mut main, t.before);
+                    s.tile(&mut main, shared.first);
+                    s.one_by_one(&mut main, (turn, t.var), &[t.before, shared.first], shared.then);
+                }
             }
-            s.filled(t.var, t.body);
+            s.filled(t.body);
             start.join("\n  ")
         }
     };
@@ -500,7 +505,7 @@ impl<'a> Shader<'a> {
                             item: (**item).clone(),
                             reads: false,
                             writes: false,
-                            whole: false,
+                            whole: 0,
                         });
                         self.arrays.len() - 1
                     }
@@ -682,38 +687,81 @@ impl<'a> Shader<'a> {
                         self.line(b, s);
                     }
                 }
-                TStmt::Store { .. } => {
-                    for (r, c) in (0..TILE).flat_map(|r| (0..TILE).map(move |c| (r, c))) {
-                        b.stand((r, c));
-                        // Past the end, a lane does the last turn again.
-                        b.line(&format!("if (row + {r} < i32(u.turns) && column + {c} < i32(u.turns2)) {{"));
-                        b.depth += 1;
-                        self.line(b, s);
-                        b.depth -= 1;
-                        b.line("}");
-                        b.tile.iter_mut().for_each(|t| t.loads.clear());
-                    }
-                }
                 _ => self.line(b, s),
             }
         }
         b.tile.iter_mut().for_each(|t| t.loads.clear());
     }
 
-    /// Does each turn write its element of an array, whatever happens?
-    fn filled(&mut self, turn: usize, lines: &[TStmt]) {
-        for line in lines {
-            if leaves(line) {
-                return;
-            }
-            let TStmt::Store { arr: TExpr { kind: TKind::Var(v), .. }, idx, path, .. } = line else { continue };
-            let mine = |v: usize| v == turn;
-            if let Some(a) = self.arrays.iter_mut().find(|a| a.var == *v)
-                && path.is_empty()
-                && uses(idx, &mine)
+    /// The last lines of a tile, in a loop on its lanes. Each one starts with
+    /// what the lines `before` left it.
+    fn one_by_one(&mut self, b: &mut Body<'a>, turns: (usize, usize), before: &[&'a [TStmt]], lines: &'a [TStmt]) {
+        let (mut set, mut used) = (HashSet::new(), BTreeSet::new());
+        for lines in before {
+            walk(lines, &mut |n| {
+                if let Node::Sets(v, _) = n {
+                    set.insert(v);
+                }
+            });
+        }
+        walk(lines, &mut |n| {
+            if let Node::Sets(v, _) | Node::Expr(&TExpr { kind: TKind::Var(v), .. }) = n
+                && set.contains(&v)
             {
-                a.whole = !a.reads;
+                used.insert(v);
             }
+        });
+        let mut start = Vec::new();
+        for v in used {
+            let mut names = Vec::new();
+            for lane in b.lanes_of(v) {
+                b.stand(lane);
+                names.push(b.var(v));
+            }
+            let ty = self.name(&b.f.vars[v].ty);
+            b.line(&format!("var l{v} = array<{ty}, {}>({});", names.len(), names.join(", ")));
+            let on = b.tile.as_ref().and_then(|t| t.on.get(&v)).copied().unwrap_or_default();
+            let lane = match on {
+                (true, true) => "lane".into(),
+                (true, false) => format!("lane / {TILE}"),
+                (false, true) => format!("lane % {TILE}"),
+                (false, false) => "0".into(),
+            };
+            start.push(format!("v{v} = l{v}[{lane}];"));
+        }
+        let tile = b.tile.take();
+        let (row, column) = (b.var(turns.0), b.var(turns.1));
+        b.line(&format!("for (var lane = 0; lane < {}; lane++) {{", TILE * TILE));
+        b.depth += 1;
+        b.line(&format!("let r = row + lane / {TILE};"));
+        b.line(&format!("let c = column + lane % {TILE};"));
+        b.line("if (r >= i32(u.turns) || c >= i32(u.turns2)) { continue; }");
+        b.line(&format!("{row} = u.start + r;"));
+        b.line(&format!("{column} = u.start2 + c;"));
+        start.iter().for_each(|line| b.line(line));
+        // A `next` leaves it.
+        b.line("loop {");
+        self.block(b, lines);
+        b.line("  break;");
+        b.line("}");
+        b.depth -= 1;
+        b.line("}");
+        b.tile = tile;
+    }
+
+    /// How many elements of each array does a turn write, whatever happens?
+    fn filled(&mut self, lines: &[TStmt]) {
+        let values = tiles::Values::new(lines);
+        let mut places: HashMap<usize, Vec<&TExpr>> = HashMap::new();
+        for line in lines.iter().take_while(|line| !leaves(line)) {
+            if let TStmt::Store { arr: TExpr { kind: TKind::Var(v), .. }, idx, path, .. } = line
+                && path.is_empty()
+            {
+                places.entry(*v).or_default().push(idx);
+            }
+        }
+        for a in self.arrays.iter_mut().filter(|a| !a.reads) {
+            a.whole = places.get(&a.var).map_or(0, |all| values.filled(all));
         }
     }
 
@@ -1278,12 +1326,6 @@ fn step(e: &TExpr, var: usize, set: &HashSet<usize>) -> Option<bool> {
 fn lanes(on: tiles::On) -> Vec<(usize, usize)> {
     let count = |on: bool| if on { TILE } else { 1 };
     (0..count(on.0)).flat_map(|r| (0..count(on.1)).map(move |c| (r, c))).collect()
-}
-
-fn uses(e: &TExpr, which: &dyn Fn(usize) -> bool) -> bool {
-    let mut any = false;
-    walk_expr(e, &mut |n| any |= matches!(n, Node::Expr(TExpr { kind: TKind::Var(v), .. }) if which(*v)));
-    any
 }
 
 fn fields(path: &[usize]) -> String {

@@ -52,6 +52,53 @@ def product(a: Float32[], b: Float32[], n: Int) -> Float32[]
   c
 end
 
+# A picture: four elements for each column.
+def paint(pixels: Byte[], width: Int)
+  gpu for row in 0...pixels.length / 4 / width
+    for column in 0...width
+      at = (row * width + column) * 4
+      for c in 0...3
+        pixels[at + c] = (column * 10 + c).to_byte
+      end
+      pixels[at + 3] = row.to_byte
+    end
+  end
+end
+
+# What comes after the sum is not the same for all the columns.
+def near(a: Int[], b: Float32[], out: Float32[], n: Int)
+  gpu for i in 0...n
+    for j in 0...n
+      whole = 0
+      let sum: Float32 = j.to_f32
+      for k in 0...n
+        whole += a[k * n + j]
+        sum += b[i * n + k]
+      end
+      next if i == j
+
+      sum = -sum if whole.odd?
+      out[i * n + j] = sum
+    end
+  end
+end
+
+def smooth(b: Float32[], out: Float32[], n: Int)
+  gpu for i in 0...n
+    for j in 0...n
+      let sum: Float32 = 0
+      for k in 0...n
+        sum += b[i * n + k] * b[k * n + j]
+      end
+      next if i == j
+
+      sum = sum / 2 if sum > 10
+      out[(i * n + j) * 2 + 1] = sum
+      out[(i * n + j) * 2] = j.to_f32
+    end
+  end
+end
+
 let xs: Float32[] = Array.new(1000, 1)
 scale(xs, 2)
 scale(xs, 3)
@@ -63,6 +110,15 @@ print(xs[4], xs[5])
 ys = steps(xs, 3)
 print(ys[0], ys[5], peak(ys, 0, 1000))
 print(product([1, 2, 3, 4], [5, 6, 7, 8], 2))
+let pixels: Byte[] = Array.new(2 * 3 * 4, 0)
+paint(pixels, 3)
+print(pixels)
+let table: Float32[] = [1, 2, 3, 4, 5, 6, 7, 8, 9]
+let out: Float32[] = Array.new(18, -1)
+near([1, 2, 3, 4, 5, 6, 7, 8, 10], table, out, 3)
+print(out)
+smooth(table, out, 3)
+print(out)
 
 # Every kind of array.
 let bytes: Byte[] = Array.new(10, 250)

@@ -242,11 +242,17 @@ def rows(r, n):
     kind, zero = ("Float32", "0.to_f32") if f else ("Int", "0")
     one, two, out = f"one{n}", f"two{n}", f"out{n}"
     size = max(h, w, deep, 1) ** 2 + 40
+    # Several elements for each column, as the colours of a pixel.
+    wide = r.choice([1, 1, 3, 4])
+    room = max(h * w * wide + r.choice([0, 0, 5]), 3)
     many = f"{r.randint(2, 9)}"
     lines = [
-        *[f"let {xs}: {kind}[] = Array.new({size}, 0)" for xs in (one, two, out)],
+        *[f"let {xs}: {kind}[] = Array.new({n}, 0)" for xs, n in ((one, size), (two, size), (out, room))],
+        f"for q in 0...{room}",
+        f"  {out}[q] = (q * 3 % 31 - 9)" + (".to_f32 / 4" if f else ""),
+        "end",
         f"for q in 0...{size}",
-        *[f"  {xs}[q] = (q * {m} % 31 - 9)" + (".to_f32 / 4" if f else "") for xs, m in ((one, 7), (two, 11), (out, 3))],
+        *[f"  {xs}[q] = (q * {m} % 31 - 9)" + (".to_f32 / 4" if f else "") for xs, m in ((one, 7), (two, 11))],
         "end",
         f"h = {h}",
         f"w = {w}",
@@ -281,17 +287,28 @@ def rows(r, n):
         body = [f"next if (i + j) % {many} == 1", *body]
     if r.random() < 0.15:
         body += [f"if {value} > 3", f"  {out}[{place}] = 1", "end"]
+    before = ["row = i * w"] if place == "row + j" else []
     if place == "at":
         body = ["at = i * w + j", *body]
+    if wide > 1:
+        place = f"({place}) * {wide}"
+        if r.random() < 0.5:
+            spot = r.choice([int(body[:1] == ["at = i * w + j"]), len(body)])
+            body = [*body[:spot], f"to = {place}", *body[spot:]]
+            place = "to"
+        parts = r.sample(range(1, wide), r.randint(0, wide - 1))
+        if r.random() < 0.3:
+            body += [f"for c in 1...{wide}", f"  {out}[{place} + c] = {number('(j * c)')}", "end"]
+        else:
+            body += [f"{out}[{place} + {c}] = {r.choice([value, number('j'), number('i')])}" for c in parts]
     body += [f"{out}[{place}] {r.choice(['=', '=', '+='])} {value}"]
-    before = ["row = i * w"] if place == "row + j" else []
     after = []
     if r.random() < 0.15:
         # From one column to the next: they have to stay in order.
         before += ["last = 0"]
         body += [f"{out}[{place}] += {number('last')}", "last = last * 3 % 17 + j"]
     if r.random() < 0.1:
-        after = [f"  {out}[i * w] += 1"]
+        after = [f"  {out}[i * w * {wide}] += 1"]
     return [
         *lines,
         "gpu for i in 0...h",
@@ -391,7 +408,9 @@ def one(r, work: Work):
         wants.append(done.stdout + done.stderr)
     with _browser:
         soft = ["--soft"] if r.random() < 0.3 else []
-        done = work.run("node", ROOT / "tests/wasm/card.mjs", *soft, *made, limit=False)
+        # It ends its browser itself, so this lets it finish.
+        limits = {"limit": False, "seconds": 60, "env": {"TMPDIR": str(work.folder)}}
+        done = work.run("node", ROOT / "tests/wasm/card.mjs", "--seconds=20", *soft, *made, **limits)
     if done.returncode == 3:
         raise Missing("a graphics card in the browser")
     if done.returncode:

@@ -236,13 +236,16 @@ async function open({ memory, asked, loops }) {
   }
   const card = await adapter.requestDevice({ requiredLimits });
   const { MAP_READ, COPY_SRC, COPY_DST, UNIFORM, STORAGE } = GPUBufferUsage;
-  const pipelines = await Promise.all(loops.map(({ code, writes }) => {
+  const pipelines = [];
+  const ready = loops.map(async ({ code, writes }, i) => {
     const kinds = ["uniform", "storage", ...writes.map((w) => (w ? "storage" : "read-only-storage"))];
     const entries = kinds.map((type, binding) => ({ binding, visibility: GPUShaderStage.COMPUTE, buffer: { type } }));
     const layout = card.createPipelineLayout({ bindGroupLayouts: [card.createBindGroupLayout({ entries })] });
     const compute = { module: card.createShaderModule({ code }) };
-    return card.createComputePipelineAsync({ layout, compute }).catch(() => null); // more than this card can do
-  }));
+    pipelines[i] = await card.createComputePipelineAsync({ layout, compute }).catch(() => null); // more than this card can do
+  });
+  // The cores run a loop that takes too long to prepare, and the card the others.
+  await Promise.race([Promise.all(ready), new Promise((late) => setTimeout(late, 10_000))]);
   const numbers = 4 * Math.max(4, ...loops.map((l) => l.words));
   const about = card.createBuffer({ size: (numbers + 15) & ~15, usage: UNIFORM | COPY_DST });
   const flag = card.createBuffer({ size: 4, usage: STORAGE | COPY_SRC | COPY_DST });

@@ -918,9 +918,10 @@ impl<'a> Gen<'a> {
             }
             arrays.push(self.tmp(&format!("ptrtoint ptr {data} to i64")));
             arrays.push(self.tmp(&format!("mul i64 {len}, {}", self.size(&a.item))));
-            arrays.push(if a.whole {
-                // As many turns as elements, and each one has its own.
-                let whole = self.tmp(&format!("icmp eq i64 {turns}, {len}"));
+            arrays.push(if a.whole > 0 {
+                // The turns have all the elements, and each one its own.
+                let all = self.tmp(&format!("mul i64 {turns}, {}", a.whole));
+                let whole = self.tmp(&format!("icmp eq i64 {all}, {len}"));
                 self.tmp(&format!("select i1 {whole}, i64 3, i64 1"))
             } else {
                 (a.writes as i32).to_string()

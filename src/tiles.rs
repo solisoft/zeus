@@ -14,7 +14,7 @@
 //! When several pairs read the same elements, as here, one turn of the card
 //! takes a tile of four rows by four columns, and reads each element once.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::ast::BinOp;
 use crate::ir::*;
@@ -27,8 +27,18 @@ pub struct Tiles<'a> {
     pub to: &'a TExpr,
     pub inclusive: bool,
     pub body: &'a [TStmt],
-    /// For tiles, on what each variable depends: the row, the column.
-    pub on: Option<HashMap<usize, On>>,
+    pub shared: Option<Shared<'a>>,
+}
+
+/// How a tile reads once what its pairs share.
+pub struct Shared<'a> {
+    /// On what each variable depends: the row, the column.
+    pub on: HashMap<usize, On>,
+    /// The lines that run for all its pairs side by side: the loops inside, and
+    /// what comes before.
+    pub first: &'a [TStmt],
+    /// The lines after, for one pair at a time.
+    pub then: &'a [TStmt],
 }
 
 /// What a value depends on: the row, the column.
@@ -64,33 +74,25 @@ pub fn find<'a>(turn: usize, own: &std::ops::Range<usize>, lines: &'a [TStmt]) -
         }
         _ => {}
     });
-    let mut sets: HashMap<usize, Vec<Option<&TExpr>>> = HashMap::new();
-    let mut whole: HashMap<usize, &TExpr> = HashMap::new();
-    let mut stores: Vec<(usize, &TExpr)> = Vec::new();
-    let mut good = true;
+    let values = Values::new(body);
+    let mut good = !values.sets.keys().any(|v| named.contains(v));
+    // Of an array that it writes, a turn only touches what no other one has:
+    // `pixels[at]` to `pixels[at + 3]`, when `at` goes by 4.
+    let mut spots: HashMap<usize, Vec<&TExpr>> = HashMap::new();
     walk(body, &mut |n| match n {
-        Node::Sets(v, _) => {
-            good &= !named.contains(&v);
-            sets.entry(v).or_default().push(None);
-        }
-        Node::Value(v, e) => {
-            whole.insert(v, e);
-        }
-        Node::Store(TExpr { kind: TKind::Var(a), .. }, idx) => stores.push((*a, idx)),
+        Node::Store(TExpr { kind: TKind::Var(a), .. }, idx) => spots.entry(*a).or_default().push(idx),
         Node::Store(..) => good = false,
         _ => {}
     });
-    let place = Place { var: *var, sets: &sets, whole: &whole };
-    good &= !stores.is_empty() && stores.iter().all(|(_, idx)| matches!(place.steps(idx), Some(1 | -1)));
-    // Of an array that it writes, a turn only touches one element.
-    let mine = |a: usize, idx: &TExpr| stores.iter().all(|(b, other)| a != *b || same(idx, other));
-    good &= stores.iter().all(|(a, idx)| mine(*a, idx));
+    let written: HashSet<usize> = spots.keys().copied().collect();
     walk(body, &mut |n| {
-        let whole = |e: &TExpr| matches!(e.kind, TKind::Var(a) if stores.iter().any(|(b, _)| a == *b));
+        let whole = |e: &TExpr| matches!(e.kind, TKind::Var(a) if written.contains(&a));
         match n {
             Node::Expr(TExpr { kind: TKind::Index(arr, idx), .. }) => {
-                if let TKind::Var(a) = arr.kind {
-                    good &= mine(a, idx);
+                if let TKind::Var(a) = arr.kind
+                    && let Some(all) = spots.get_mut(&a)
+                {
+                    all.push(idx);
                 }
             }
             Node::Each(_, arr) => good &= !whole(arr),
@@ -98,12 +100,18 @@ pub fn find<'a>(turn: usize, own: &std::ops::Range<usize>, lines: &'a [TStmt]) -
             _ => {}
         }
     });
+    good &= !spots.is_empty() && spots.values().all(|all| values.apart(*var, all));
     if !good {
         return None;
     }
-    let on = simple(body).then(|| depend(turn, *var, before, body)).filter(|on| shares(body, on));
-    let on = on.filter(|_| simple(before));
-    Some(Tiles { before, var: *var, from, to, inclusive: *inclusive, body, on })
+    let side = body.iter().take_while(|s| simple(std::slice::from_ref(s))).count();
+    let loops = body[..side].iter().rposition(|s| matches!(s, TStmt::ForRange { .. }));
+    let shared = loops.filter(|_| simple(before)).map(|last| {
+        let (first, then) = body.split_at(last + 1);
+        Shared { on: depend(turn, *var, before, body), first, then }
+    });
+    let shared = shared.filter(|s| shares(s.first, &s.on));
+    Some(Tiles { before, var: *var, from, to, inclusive: *inclusive, body, shared })
 }
 
 /// Can these lines leave the loop around them?
@@ -116,52 +124,134 @@ fn breaks(lines: &[TStmt]) -> bool {
     })
 }
 
-struct Place<'a> {
-    var: usize,
-    sets: &'a HashMap<usize, Vec<Option<&'a TExpr>>>,
-    whole: &'a HashMap<usize, &'a TExpr>,
+/// What the variables of a turn hold, as far as the program says it.
+pub struct Values<'a> {
+    /// How many statements set each one.
+    sets: HashMap<usize, usize>,
+    whole: HashMap<usize, &'a TExpr>,
+    /// The loops that count between two numbers of the program.
+    loops: HashMap<usize, (i64, i64)>,
 }
 
-impl Place<'_> {
-    /// By how much a number changes from one turn to the next.
-    fn steps(&self, e: &TExpr) -> Option<i64> {
+/// A sum of products of variables, each with how many times it is there. The
+/// plain number is the product of nothing.
+type Sum = BTreeMap<Vec<Atom>, i64>;
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Atom {
+    Var(usize),
+    Length(usize),
+}
+
+impl<'a> Values<'a> {
+    pub fn new(body: &'a [TStmt]) -> Values<'a> {
+        let mut v = Values { sets: HashMap::new(), whole: HashMap::new(), loops: HashMap::new() };
+        walk(body, &mut |n| match n {
+            Node::Sets(var, _) => *v.sets.entry(var).or_default() += 1,
+            Node::Value(var, e) => drop(v.whole.insert(var, e)),
+            Node::Counts(var, TExpr { kind: TKind::Int(from), .. }, TExpr { kind: TKind::Int(to), .. }) => {
+                v.loops.insert(var, (*from, *to));
+            }
+            _ => {}
+        });
+        v
+    }
+
+    fn sum(&self, e: &TExpr) -> Option<Sum> {
+        let one = |atom| Some(Sum::from([(vec![atom], 1)]));
         match &e.kind {
-            TKind::Int(_) | TKind::Builtin(Builtin::ArrayLen, _) => Some(0),
-            TKind::Var(v) if *v == self.var => Some(1),
-            TKind::Var(v) => match self.sets.get(v) {
-                None => Some(0),
-                Some(all) if all.len() == 1 => self.steps(self.whole.get(v)?),
-                Some(_) => None,
+            TKind::Int(n) => Some(Sum::from([(Vec::new(), *n)])),
+            TKind::Var(v) => match (self.sets.get(v), self.whole.get(v)) {
+                (None, _) => one(Atom::Var(*v)),
+                (Some(1), Some(e)) => self.sum(e),
+                (Some(1), None) if self.loops.contains_key(v) => one(Atom::Var(*v)),
+                _ => None,
             },
-            TKind::Bin(op, l, r) => {
-                let (l, r) = (self.steps(l)?, self.steps(r)?);
-                match op {
-                    BinOp::Add => l.checked_add(r),
-                    BinOp::Sub => l.checked_sub(r),
-                    BinOp::Mul if l == 0 && r == 0 => Some(0),
-                    _ => None,
+            TKind::Builtin(Builtin::ArrayLen, args) => match args[0].kind {
+                TKind::Var(v) if !self.sets.contains_key(&v) => one(Atom::Length(v)),
+                _ => None,
+            },
+            TKind::Bin(op @ (BinOp::Add | BinOp::Sub | BinOp::Mul), l, r) => {
+                let (l, r) = (self.sum(l)?, self.sum(r)?);
+                let mut out = Sum::new();
+                let mut add = |by: Vec<Atom>, n: i64| {
+                    let all = out.entry(by).or_default();
+                    *all = all.checked_add(n)?;
+                    Some(())
+                };
+                if *op == BinOp::Mul {
+                    for (a, n) in &l {
+                        for (b, m) in &r {
+                            let mut by = [&a[..], &b[..]].concat();
+                            by.sort();
+                            add(by, n.checked_mul(*m)?)?;
+                        }
+                    }
+                } else {
+                    let sign = if *op == BinOp::Add { 1 } else { -1 };
+                    l.into_iter().try_for_each(|(by, n)| add(by, n))?;
+                    r.into_iter().try_for_each(|(by, n)| add(by, n.checked_mul(sign)?))?;
                 }
+                (out.len() <= 16).then_some(out)
             }
             _ => None,
         }
     }
-}
 
-/// The same number, written in the same way.
-fn same(a: &TExpr, b: &TExpr) -> bool {
-    match (&a.kind, &b.kind) {
-        (TKind::Int(a), TKind::Int(b)) => a == b,
-        (TKind::Var(a), TKind::Var(b)) => a == b,
-        (TKind::Bin(o, a, b), TKind::Bin(p, c, d)) => o == p && same(a, c) && same(b, d),
-        (TKind::Builtin(Builtin::ArrayLen, a), TKind::Builtin(Builtin::ArrayLen, b)) => same(&a[0], &b[0]),
-        _ => false,
+    /// Do two turns of a loop on `var` always have other places than each other?
+    /// They do if all go by the same step, and stay in a window of that size.
+    fn apart(&self, var: usize, places: &[&TExpr]) -> bool {
+        let (mut common, mut low, mut high) = (None, i64::MAX, i64::MIN);
+        for e in places {
+            let Some((rest, step, from, to)) = self.window(var, e) else { return false };
+            if *common.get_or_insert_with(|| (rest.clone(), step)) != (rest, step) {
+                return false;
+            }
+            (low, high) = (low.min(from), high.max(to));
+        }
+        let size = high.checked_sub(low);
+        common.is_some_and(|(_, step)| size.is_some_and(|size| size < step.saturating_abs()))
+    }
+
+    /// A place as what does not change, a step, and the smallest and the largest
+    /// number to add.
+    fn window(&self, var: usize, e: &TExpr) -> Option<(Sum, i64, i64, i64)> {
+        let mut sum = self.sum(e)?;
+        let step = sum.remove(&vec![Atom::Var(var)])?;
+        let n = sum.remove(&Vec::new()).unwrap_or(0);
+        let (mut low, mut high) = (n, n);
+        for (v, (from, to)) in &self.loops {
+            let Some(times) = sum.remove(&vec![Atom::Var(*v)]) else { continue };
+            let ends = [from.checked_mul(times)?, to.checked_sub(1)?.checked_mul(times)?];
+            low = low.checked_add(ends[0].min(ends[1]))?;
+            high = high.checked_add(ends[0].max(ends[1]))?;
+        }
+        sum.retain(|_, n| *n != 0);
+        let counts = |a: &Atom| matches!(a, Atom::Var(v) if *v == var || self.loops.contains_key(v));
+        (!sum.keys().flatten().any(counts)).then_some((sum, step, low, high))
+    }
+
+    /// How many elements one after the other each turn writes for sure, given
+    /// where it stores.
+    pub fn filled(&self, places: &[&TExpr]) -> usize {
+        let mut common = None;
+        let mut seen = HashSet::new();
+        for e in places {
+            let Some(mut sum) = self.sum(e) else { continue };
+            let n = sum.remove(&Vec::new()).unwrap_or(0);
+            if *common.get_or_insert_with(|| sum.clone()) == sum {
+                seen.insert(n);
+            }
+        }
+        seen.len()
     }
 }
 
-/// Lines that a tile can do side by side: they all run, whatever the values.
+/// Lines that a tile can do side by side: they all run, whatever the values, and
+/// only set variables.
 fn simple(lines: &[TStmt]) -> bool {
     let whole = |s: &TStmt| match s {
-        TStmt::Set { path, .. } | TStmt::Store { path, .. } => path.is_empty(),
+        TStmt::Set { path, .. } => path.is_empty(),
         TStmt::ForRange { body, .. } => simple(body),
         _ => false,
     };
@@ -205,24 +295,41 @@ pub fn depends(e: &TExpr, on: &HashMap<usize, On>) -> On {
     all
 }
 
-/// Does a loop inside read elements that several pairs need? Its own bounds
-/// have to be the same for all of them.
+/// What a loop inside may do for each pair, in parts of expressions: a tile has
+/// it 16 times, and a card takes long to prepare a large program.
+const MOST: usize = 16;
+
+/// Does a loop inside read elements that several pairs need, and do little else?
+/// Its own bounds have to be the same for all of them.
 fn shares(lines: &[TStmt], on: &HashMap<usize, On>) -> bool {
-    let (mut shares, mut even) = (false, true);
-    fn loops(lines: &[TStmt], on: &HashMap<usize, On>, inside: bool, shares: &mut bool, even: &mut bool) {
-        for s in lines {
-            if let TStmt::ForRange { from, to, body, .. } = s {
-                *even &= depends(from, on) == (false, false) && depends(to, on) == (false, false);
-                loops(body, on, true, shares, even);
-            } else if inside {
-                walk(std::slice::from_ref(s), &mut |n| {
-                    if let Node::Expr(TExpr { kind: TKind::Index(_, idx), .. }) = n {
-                        *shares |= depends(idx, on) != (true, true);
-                    }
-                });
+    let (mut shares, mut good, mut parts) = (false, true, 0);
+    let mut look = |s: &TStmt| {
+        walk(std::slice::from_ref(s), &mut |n| {
+            let Node::Expr(e) = n else { return };
+            let both = depends(e, on) == (true, true);
+            parts += both as usize;
+            match &e.kind {
+                TKind::Index(_, idx) => shares |= depends(idx, on) != (true, true),
+                TKind::Call(..) => good = false,
+                // Whole numbers have to be checked, one by one.
+                TKind::Bin(..) | TKind::Neg(_) => good &= !(both && e.ty.is_whole()),
+                _ => {}
             }
+        });
+    };
+    let even = loops(lines, on, false, &mut look);
+    shares && good && even && parts <= MOST
+}
+
+/// Shows the lines that are in loops. Are the bounds the same for all the pairs?
+fn loops(lines: &[TStmt], on: &HashMap<usize, On>, inside: bool, look: &mut dyn FnMut(&TStmt)) -> bool {
+    let mut even = true;
+    for s in lines {
+        if let TStmt::ForRange { from, to, body, .. } = s {
+            even &= [from, to].iter().all(|e| depends(e, on) == (false, false)) && loops(body, on, true, look);
+        } else if inside {
+            look(s);
         }
     }
-    loops(lines, on, false, &mut shares, &mut even);
-    shares && even
+    even
 }

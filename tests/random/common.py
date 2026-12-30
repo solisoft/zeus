@@ -79,7 +79,7 @@ class Work:
         path.write_text(text, encoding="utf-8")
         return path
 
-    def run(self, *command, limit=True, env=None, input=None):
+    def run(self, *command, limit=True, env=None, input=None, seconds=SECONDS):
         command = [str(c) for c in command]
         if limit:
             command = ["bash", "-c", f'ulimit -v {MEMORY} 2> /dev/null; exec "$@"', "bash", *command]
@@ -91,7 +91,7 @@ class Work:
             capture_output=True,
             text=True,
             errors="replace",
-            timeout=SECONDS,
+            timeout=seconds,
         )
         if "panicked at" in done.stderr:
             raise AssertionError(f"the compiler stops: {done.stderr[:600]}")
