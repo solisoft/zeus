@@ -77,12 +77,12 @@ pub enum Touch {
     Any,
 }
 
-/// The arrays of these variables, and whether it writes them, and those that are
-/// in these fields of a variable.
+/// The arrays of these variables, and those that are in these fields of a variable,
+/// and whether it writes them.
 #[derive(Debug, Clone, Default)]
 pub struct These {
     pub vars: BTreeMap<usize, bool>,
-    pub fields: Vec<TExpr>,
+    pub fields: Vec<(TExpr, bool)>,
     /// The arrays that functions with a loop for the card give, and whether it
     /// writes them. The code asks for each when it is there.
     pub given: Option<bool>,
@@ -238,6 +238,7 @@ impl<'a> Held<'a> {
         // are only read.
         let (mut come, mut quiet) = (0, 0);
         let comes = |e: &TExpr| matches!(e.kind, TKind::Call(g, _) if self.comes[g]);
+        let loud = self.loud(lines);
         walk(lines, &mut |n| match n {
             Node::Value(v, e) => values.entry(v).or_default().push(e),
             Node::Store(arr, _) => used.push(arr),
@@ -302,8 +303,12 @@ impl<'a> Held<'a> {
             true => BTreeSet::new(),
             false => writes::changed(self.m, &self.known, f, lines),
         };
-        // One that is in something else could be any of them.
-        if written.iter().any(|v| taken.contains(v) || self.deep(&f.vars[*v].ty)) {
+        let mut seen = BTreeSet::new();
+        fields.retain(|e| seen.insert(path(e)));
+        any |= fields.len() > 16;
+        // One that is in something else could be any of them, unless each array that
+        // the lines look at there is known.
+        if written.iter().any(|v| taken.contains(v) || any && self.deep(&f.vars[*v].ty)) {
             return Touch::Any;
         }
         // What a variable had when a loop ran may not be what it has after it.
@@ -319,12 +324,51 @@ impl<'a> Held<'a> {
         // One that only these lines set has no array yet, or one that is gone.
         all.retain(|v| here.get(v).is_none_or(|n| *n < self.sets[id].get(v).copied().unwrap_or(0)));
         let vars = all.into_iter().map(|v| (v, written.contains(&v))).collect();
-        let mut seen = BTreeSet::new();
-        fields.retain(|e| seen.insert(path(e)));
-        if any || fields.len() > 16 {
+        if any {
             return Touch::Reads(These { vars, fields: Vec::new(), given });
         }
+        let near = |a: &[usize], b: &[usize]| a.iter().zip(b).all(|(a, b)| a == b);
+        let writes = |e: &TExpr| {
+            path(e).is_none_or(|(v, all)| written.contains(&v) && loud.iter().any(|(w, p)| *w == v && near(p, &all)))
+        };
+        let fields = fields.into_iter().map(|e| (writes(&e), e)).map(|(writes, e)| (e, writes)).collect();
         Touch::These(These { vars, fields, given })
+    }
+
+    /// The variables and the fields that these lines do more with than read: when one
+    /// field of a variable is written, the others may not be.
+    fn loud(&self, lines: &[TStmt]) -> Vec<(usize, Vec<usize>)> {
+        let mut uses: BTreeMap<(usize, Vec<usize>), usize> = BTreeMap::new();
+        let mut reads: BTreeMap<(usize, Vec<usize>), usize> = BTreeMap::new();
+        let count = |all: &mut BTreeMap<_, usize>, e: &TExpr| {
+            if let Some(p) = path(e).filter(|_| self.holds(&e.ty, &mut Vec::new())) {
+                *all.entry(p).or_default() += 1;
+            }
+        };
+        walk(lines, &mut |n| match n {
+            Node::Each(_, arr) => {
+                if self.has(&arr.ty) {
+                    count(&mut reads, arr);
+                }
+            }
+            Node::Expr(e) => {
+                count(&mut uses, e);
+                match &e.kind {
+                    TKind::Field(x, _) if path(e).is_some() => count(&mut reads, x),
+                    TKind::Index(arr, _) if self.has(&arr.ty) => count(&mut reads, arr),
+                    TKind::Builtin(Builtin::ArrayLen | Builtin::SameArray, args) => {
+                        args.iter().for_each(|a| count(&mut reads, a));
+                    }
+                    TKind::Call(g, args) => {
+                        let only = args.iter().enumerate().filter(|(i, _)| self.known.only_reads(*g, *i));
+                        only.for_each(|(_, a)| count(&mut reads, a));
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        });
+        uses.into_iter().filter(|(p, n)| reads.get(p).is_none_or(|r| r < n)).map(|(p, _)| p).collect()
     }
 
     /// Finds the arrays that are in the fields of a value, when it is `known`: a

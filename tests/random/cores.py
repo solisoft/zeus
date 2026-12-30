@@ -160,6 +160,23 @@ def places(r):
         if r.random() < 0.3:
             inside += f" + {r.randint(0, 2)}"
         text += inside
+        if r.random() < 0.25:
+            # A row of each turn, used from some place on.
+            many = r.choice(["w", "h", "w * h", "s", "7", "20", size])
+            start = r.choice(["s", "s", "s * w", "h", "(w - h)", "s - 1", "1 + s", "s * 2 - h"])
+            wide = loops[-1][1]
+            text = r.choice([f"i * {many} + {start} + j", f"{start} + {many} * i + j", f"i * {many} + j + {start} + 1"])
+            if len(loops) > 1:
+                text = r.choice([
+                    f"({text}) * {wide} + k",
+                    f"({text}) * {wide} + k",
+                    f"k + {wide} * ({text})",
+                    f"i * {many} * {wide} + {start} * {wide} + j * {wide} + k",
+                    f"i * {many} * {wide} + {start} + j * {wide} + k",
+                    f"({text}) * {wide} + k + {start}",
+                    f"({text}) * h + k",
+                    f"{text} + k",
+                ])  # fmt: skip
         return r.choice(["i", "i", text]) if alone else text
 
     def after(text):
@@ -252,9 +269,10 @@ def one(r, work: Work):
             if wrong and wrong[0]["code"] != "E0214":
                 raise AssertionError(f"places{n}.zs, line {wrong[0]['span']['line']}: {wrong[0]['message']}")
             if not wrong and not apart(turns):
-                # The program looks at the numbers that must not be 0 before the loop.
+                # Before the loop, the program looks at the numbers that must not be 0,
+                # and at the ends of a row that a turn uses from some place on.
                 said = work.run(work.build(f"places{n}.zs"), limit=False).stderr
-                if "is 0: two turns would write the same element" not in said:
+                if "two turns would write the same element" not in said:
                     raise AssertionError(f"places{n}.zs is accepted, and two turns use the same place")
         return
     if r.random() < 0.4:

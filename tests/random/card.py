@@ -265,6 +265,19 @@ def run_in(h: Held, n: Int, p: Int) -> Int
   work(h.a, h.b, h.x, n, p) + 1
 end
 
+def give(to: Int[], from: Int[], v: Int)
+  to[0] = from[from.length - 1] % 1000 + v
+end
+
+def cross(t: Holder, n: Int, p: Int)
+  give(t.one.a, t.one.b, p)
+  run_in(t.one, n, 2)
+  own = t.one.b
+  own[n - 1] = t.one.a[0] % 100
+  run_in(t.one, n, 3)
+  give(t.one.b, t.one.a, 1)
+end
+
 def again(turns: Int, block: Fn(Int) -> Int) -> Int
   out = 0
   for i in 0...turns
@@ -308,6 +321,11 @@ def held(r):
             ["print(look(pair))"],
             ["print(look(holder.one))"],
             ["print(look_all(holder))"],
+            ["cross(holder, n, p)"],
+            ["give(pair.a, pair.b, p)"],
+            ["give(holder.one.b, holder.one.a, 5)"],
+            ["pair.x[0] = pair.a[n - 1].to_f32 % 8"],
+            ["run_in(pair, n, p)", "give(pair.b, pair.a, 3)", "run_in(pair, n, 1)"],
             ["print(pair.x[n - 1], holder.one.a[0])"],
             ["spoil(pair, 4)"],
             ["spoil(holder.one, p)"],

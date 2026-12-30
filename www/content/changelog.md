@@ -7,6 +7,7 @@ What each version brings, the newest first.
 A real language model runs on the graphics card, and what it asked for is in the language.
 
 - [The graphics card](/docs/language#the-graphics-card) is faster: a product of two matrices of 1024 by 1024 takes 1.5 ms instead of 2.7, and 2.4 instead of 3.1 in a browser. The program gives it the next loops before it ends the ones it has, sends an array again only after a change, and `gpu for` on tables of rows and columns is one piece of work. Loops that need nothing from each other run side by side, small tables have a version of their own, and numbers of 8 and 16 bits go through the memory by whole words.
+- Products of matrices of `Float16`, and of `Int8` in blocks, use [the matrix instructions](/docs/language#the-graphics-card) of the cards that have them. With them, and more of its steps side by side, [the language model](/docs/performance#a-language-model) reads a text twice as fast: 3,500 pieces a second, more than Ollama on the same card.
 - A line can mix the card and the cores, as `best(model.scores(x))`. Only what the cores look at comes back. All the arrays used to, and [a language model](/docs/performance#a-language-model) wrote 6 words a second in place of 86.
 - [`JSON.parse` and `JSON.stringify`](/docs/language#json) read and write JSON in the types of the program, without another form between, and an error says which value is wrong: `items[0].count is 300, which does not fit in a Byte`. They are written in Zeus, and as fast as the same in C: 880 MB a second to read an array of structs, and 1.1 GB to write it.
 - Loops are faster, with all their checks. A `while` that counts, a total, a `push` at each turn and an index such as `x & 1023` are [checked once](/docs/internals#what-else-a-loop-checks-once) before the first turn, and [a short `if`](/docs/internals#how-a-short-if-is-compiled) takes no jump. Over [twenty-one kernels](/docs/performance#twenty-one-kernels), the median is 1.03 times the time of C with the checks, and 1.01 without the one for overflows.
@@ -18,6 +19,7 @@ A real language model runs on the graphics card, and what it asked for is in the
 - [An application](/docs/model#in-a-web-page) made with Soli, where you ask the model a question and read its answer while it is written.
 - `ZEUS_CARD=time` says how long the card takes for each loop.
 - A turn of `parallel for` or `gpu for` can have [several columns side by side](/docs/language#rows): `xs[(row * n + i) * m + k]`.
+- A turn can use its row [from some place on](/docs/language#rows), `xs[i * n + from + j]`: the program checks before the loop that it stays in the row.
 - [Several patterns](/docs/language#enums) can share an arm of a `match`: `0 | 7 => "end"`.
 - `x ?? throw "…"` stops with an error in place of `nil`.
 - `&=`, `|=` and `^=`.
@@ -25,6 +27,7 @@ A real language model runs on the graphics card, and what it asked for is in the
 **Repairs**
 
 - An array came back from the card after each loop when the loop was in a block, as in `best("product") do … end`.
+- When the cores wrote an array in a field of a struct, all the arrays of the struct came back from the card and went there again.
 - A struct of the program can have the name `T`, `K` or `V`.
 - `zeus fix` writes `@name` where a method uses a field or a method of its struct without the `@`.
 - `-o` with the name of a folder says so.

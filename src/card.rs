@@ -13,6 +13,7 @@ use crate::around::{Around, Sum};
 use crate::ast::BinOp;
 use crate::diag::{Diag, Span};
 use crate::even;
+use crate::grids::{self, Grid, What};
 use crate::ir::*;
 use crate::spirv;
 use crate::sums;
@@ -61,6 +62,12 @@ impl Shared {
 /// tables there are.
 pub struct Kernel {
     pub code: String,
+    /// The same for a card that reads and writes numbers of 16 bits in its memory,
+    /// when an array has some.
+    pub halves: Option<String>,
+    /// And for one that multiplies matrices: at least 16 rows and columns, by groups
+    /// of `LANES` turns, no more and no less.
+    pub grid: Option<String>,
     pub scalars: Vec<Scalar>,
     pub arrays: Vec<Shared>,
     pub across: Option<Across>,
@@ -138,6 +145,10 @@ pub const SIDE: usize = 8;
 /// The side of a tile: four by four sums, and what they add, fit in the
 /// registers of any card.
 const TILE: usize = 4;
+/// How many turns of a card multiply matrices together, and how many of these a
+/// group has: two by two, which are as many rows and columns as a group of tiles.
+const LANES: usize = 32;
+const GRIDS: usize = 2;
 
 /// The errors of the loops that a card cannot run.
 pub fn refused(m: &Module) -> Vec<Diag> {
@@ -181,14 +192,14 @@ pub struct Ready<T> {
 }
 
 /// In the order of `all`, then those of `small`.
-fn ready<T>(m: &Module, code: impl Fn(&str) -> T) -> Vec<Ready<T>> {
+fn ready<T>(m: &Module, code: impl Fn(&Kernel) -> T) -> Vec<Ready<T>> {
     let (mut out, mut small) = (Vec::new(), Vec::new());
     for f in m.fns.iter().filter(|f| !f.generic) {
         walk(&f.body, &mut |n| {
             let Node::Parallel(p) = n else { return };
             let Some(Ok(k)) = p.card.then(|| kernel(m, f, p)) else { return };
             let one = |k: &Kernel| Ready {
-                code: code(&k.code),
+                code: code(k),
                 words: 5 + k.scalars.len() + k.arrays.len(),
                 tile: k.across.as_ref().map_or(0, |a| a.size),
                 sure: k.check.is_some(),
@@ -235,7 +246,7 @@ fn without_tiles(m: &Module, f: &Func, p: &Parallel, k: &Kernel) -> Option<Kerne
 
 /// The loops for JavaScript.
 pub fn list(m: &Module) -> String {
-    let all = ready(m, |code| code.replace('\\', "\\\\").replace('`', "\\`").replace("${", "\\${"));
+    let all = ready(m, |k| k.code.replace('\\', "\\\\").replace('`', "\\`").replace("${", "\\${"));
     let all = all.iter().map(|k| {
         let (code, words, tile, sure) = (&k.code, k.words, k.tile, k.sure);
         format!("\n  {{ words: {words}, tile: {tile}, sure: {sure}, writes: {:?}, code: `\n{code}` }},", k.writes)
@@ -245,12 +256,15 @@ pub fn list(m: &Module) -> String {
 
 /// The loops for Vulkan. The cores run one without code.
 pub fn binaries(m: &Module) -> Vec<Ready<Binary>> {
-    ready(m, |code| {
-        let plain = WITHOUT_FOURS.iter().fold(code.to_string(), |code, (from, to)| code.replace(from, to));
-        let same = plain == code;
+    let other = |code: &Option<String>| code.as_ref().and_then(|code| spirv::words(code).ok()).unwrap_or_default();
+    ready(m, |k| {
+        let plain = WITHOUT_FOURS.iter().fold(k.code.clone(), |code, (from, to)| code.replace(from, to));
+        let same = plain == k.code;
         Binary {
-            code: spirv::words(code).unwrap_or_default(),
+            code: spirv::words(&k.code).unwrap_or_default(),
             plain: if same { Vec::new() } else { spirv::words(&plain).unwrap_or_default() },
+            halves: other(&k.halves),
+            grid: other(&k.grid),
         }
     })
 }
@@ -260,6 +274,10 @@ pub struct Binary {
     pub code: Vec<u32>,
     /// The same without the instructions that some cards do not have, if it has any.
     pub plain: Vec<u32>,
+    /// With numbers of 16 bits as they are, if it has some, and the one that
+    /// multiplies matrices, if that is what it does.
+    pub halves: Vec<u32>,
+    pub grid: Vec<u32>,
 }
 
 pub fn kernel(m: &Module, f: &Func, p: &Parallel) -> Result<Kernel, Vec<Diag>> {
@@ -320,6 +338,7 @@ fn write(m: &Module, f: &Func, p: &Parallel, ahead: bool, like: Option<&Kernel>)
     {
         deep = tiles.replace(inside);
     }
+    let mut grid = None;
     let start = match &mut tiles {
         None => {
             let line = format!("{} = u.start + i32(turn);", main.var(turn));
@@ -334,6 +353,7 @@ fn write(m: &Module, f: &Func, p: &Parallel, ahead: bool, like: Option<&Kernel>)
             if deep.is_some() {
                 start.push(format!("{} = deep;", main.var(turn)));
             }
+            let table = deep.as_ref().map(|_| turn);
             let turn = deep.as_ref().map_or(turn, |d| d.var);
             let first = deep.as_ref().map_or(&[][..], |d| d.before);
             for d in 0..if main.tile.is_some() { TILE } else { 1 } {
@@ -347,6 +367,8 @@ fn write(m: &Module, f: &Func, p: &Parallel, ahead: bool, like: Option<&Kernel>)
             match shared {
                 None => [first, t.before, t.body].iter().for_each(|lines| s.lines(&mut main, lines)),
                 Some(shared) => {
+                    grid = grids::find(&shared, first.iter().chain(t.before))
+                        .map(|g| (g, (table, turn, t.var), shared.then));
                     s.tile(&mut main, first);
                     s.tile(&mut main, t.before);
                     s.tile(&mut main, shared.first);
@@ -360,19 +382,21 @@ fn write(m: &Module, f: &Func, p: &Parallel, ahead: bool, like: Option<&Kernel>)
     if !s.errors.is_empty() {
         return Err(s.errors);
     }
-    let mut code =
+    let mut given =
         String::from("struct U {\n  start: i32,\n  turns: u32,\n  wide: u32,\n  start2: i32,\n  turns2: u32,\n");
     for x in &s.scalars {
         let kind = if matches!(x.ty, Ty::Float32 | Ty::Float16) { "f32" } else { "i32" };
-        let _ = writeln!(code, "  {}: {kind},", x.name());
+        let _ = writeln!(given, "  {}: {kind},", x.name());
     }
     for i in 0..s.arrays.len() {
-        let _ = writeln!(code, "  len{i}: u32,");
+        let _ = writeln!(given, "  len{i}: u32,");
     }
-    code += "}\n@group(0) @binding(0) var<uniform> u: U;\n@group(0) @binding(1) var<storage, read_write> flag: atomic<u32>;\n";
+    given += "}\n@group(0) @binding(0) var<uniform> u: U;\n@group(0) @binding(1) var<storage, read_write> flag: atomic<u32>;\n";
+    let mut code = given.clone();
     for (n, (i, a)) in s.arrays.iter().enumerate().filter(|(_, a)| a.used()).enumerate() {
-        code += &access(i, a, n + 2);
+        code += &access(i, a, n + 2, false);
     }
+    let after = code.len();
     code += HELP;
     if s.arrays.iter().any(|a| a.fours) {
         code += FOURS;
@@ -416,9 +440,19 @@ fn write(m: &Module, f: &Func, p: &Parallel, ahead: bool, like: Option<&Kernel>)
         code += "  if (bad) { atomicStore(&flag, 1u); }\n";
     }
     code += "}\n";
+    // The same lines, on arrays that have their numbers of 16 bits as they are.
+    let mut other = given;
+    for (n, (i, a)) in s.arrays.iter().enumerate().filter(|(_, a)| a.used()).enumerate() {
+        other += &access(i, a, n + 2, true);
+    }
+    let main = code[after..].find("@compute").map_or(code.len(), |at| after + at);
+    let halves = s.arrays.iter().any(|a| a.used() && a.item == Ty::Float16).then(|| other.clone() + &code[after..]);
+    let grid = grid.filter(|_| check.is_some() && size == TILE).and_then(|(grid, vars, then)| {
+        s.grid(f, p, &grid, vars, then).map(|lines| other + &code[after..main] + &lines)
+    });
     let one = |t: Tiles| Ends { from: t.from.clone(), to: t.to.clone(), inclusive: t.inclusive };
     let across = tiles.map(|t| Across { rows: deep.map(one), columns: one(t), size });
-    Ok(Kernel { code, scalars: s.scalars, arrays: s.arrays, across, check })
+    Ok(Kernel { code, halves, grid, scalars: s.scalars, arrays: s.arrays, across, check })
 }
 
 /// The numbers of the loop, at the start of `main`: a card reads them each time
@@ -529,13 +563,15 @@ pub const WITHOUT_FOURS: [(&str, &str); 2] = [
 
 /// The declaration of an array, and how to read and write an element. The card
 /// has words of 32 bits: the small numbers share them.
-fn access(i: usize, a: &Shared, binding: usize) -> String {
+/// With `halves`, those of 16 bits are in the memory as they are.
+fn access(i: usize, a: &Shared, binding: usize, halves: bool) -> String {
     let small = |bits: u32| (32 / bits, bits, if bits == 8 { "0xffu" } else { "0xffffu" });
     let (kind, value, per) = match a.item {
         Ty::Float32 => ("f32", "f32", None),
         Ty::Int32 => ("i32", "i32", None),
         Ty::Int => ("vec2u", "i32", None),
         Ty::Int16 => ("u32", "i32", Some(small(16))),
+        Ty::Float16 if halves => ("f16", "f32", None),
         Ty::Float16 => ("u32", "f32", Some(small(16))),
         Ty::Bool => ("u32", "bool", Some(small(8))),
         _ => ("u32", "i32", Some(small(8))),
@@ -566,6 +602,7 @@ fn access(i: usize, a: &Shared, binding: usize) -> String {
             None if a.item == Ty::Int => format!(
                 "let w = a{i}[i]; let n = bitcast<i32>(w.x); if (bitcast<i32>(w.y) != (n >> 31u)) {{ fail(); }} return n;"
             ),
+            None if a.item == Ty::Float16 => format!("return f32(a{i}[i]);"),
             None => format!("return a{i}[i];"),
         };
         let _ = writeln!(out, "fn at{i}(i: i32) -> {value} {{ {get} }}");
@@ -579,6 +616,7 @@ fn access(i: usize, a: &Shared, binding: usize) -> String {
             let word = format!("a{i}[u32(i) / 2u + k / 2u]");
             let word = if shared { format!("atomicLoad(&{word})") } else { word };
             let get = match a.item {
+                Ty::Float16 if halves => format!("return f32(a{i}[u32(i) + k]);"),
                 Ty::Float16 => format!("let w = unpack2x16float({word}); return select(w.x, w.y, k % 2u == 1u);"),
                 _ => format!("return extractBits(bitcast<i32>({word}), k % 2u * 16u, 16u);"),
             };
@@ -600,6 +638,7 @@ fn access(i: usize, a: &Shared, binding: usize) -> String {
                 )
             }
             None if a.item == Ty::Int => format!("a{i}[i] = vec2u(bitcast<u32>(x), bitcast<u32>(x >> 31u));"),
+            None if a.item == Ty::Float16 => format!("a{i}[i] = f16(x);"),
             None => format!("a{i}[i] = x;"),
         };
         let _ = writeln!(out, "fn put{i}(i: i32, x: {value}) {{ {set} }}");
@@ -691,6 +730,21 @@ struct Turns<'a, 'b> {
     body: &'a [TStmt],
     /// What comes before the loop.
     here: &'a [TStmt],
+}
+
+/// When a card can write a tile of a product of matrices at once, the value of each
+/// number, and the lines that write them.
+type Whole<'a> = (String, &'a TExpr, Vec<String>);
+
+/// The names of what a product of matrices goes through: the first row and the
+/// first column of a group, the turn of the loop that adds, the first one and how
+/// many there are.
+struct Spots<'b> {
+    row: &'b str,
+    column: &'b str,
+    counter: &'b str,
+    first: &'b str,
+    count: &'b str,
 }
 
 /// What the turns of a loop do not have to check, once it is good at both ends.
@@ -1562,6 +1616,449 @@ impl<'a> Shader<'a> {
         }
         b.line("}");
         b.tile = tile;
+    }
+
+    /// The loop on tiles, for a card that multiplies matrices: the lines of `main`,
+    /// for the turns of a group that compute two of them by two.
+    fn grid(
+        &mut self,
+        f: &'a Func,
+        p: &'a Parallel,
+        g: &Grid<'a>,
+        vars: (Option<usize>, usize, usize),
+        then: &'a [TStmt],
+    ) -> Option<String> {
+        let mut b = Body::new(f, HashMap::new());
+        b.outside = Some(&p.turns.own);
+        b.depth = 1;
+        let (deep, row, column) = (vars.0.map(|v| b.var(v)), b.var(vars.1), b.var(vars.2));
+        if let Some(deep) = deep {
+            b.line(&format!("{deep} = deep;"));
+        }
+        let start = self.expr(&mut b, g.start);
+        let all = || (0..GRIDS).flat_map(|r| (0..GRIDS).map(move |c| (r, c)));
+        for (r, c) in all() {
+            b.line(&format!("var g{r}{c} = sums_f32({start});"));
+        }
+        // A card may refuse what is after the end of an array: the last matrix
+        // begins before its place, and has what another one has too.
+        for (name, from, turns) in [("r", "row", "u.turns"), ("c", "column", "u.turns2")] {
+            for k in 0..GRIDS {
+                let side = grids::SIDE;
+                b.line(&format!("let {name}{k} = min({from} + {}, i32({turns}) - {side});", k * side));
+            }
+        }
+        b.line(&format!("{row} = u.start + row;"));
+        b.line(&format!("{column} = u.start2 + column;"));
+        let v = self.list(&mut b, &[g.turns.from, g.turns.to]);
+        let first = b.keep(&v[0]);
+        let count = b.keep(&format!("{} - {first}{}", v[1], if g.turns.inclusive { " + 1" } else { "" }));
+        let counter = b.var(g.turns.var);
+        let places = Spots { row: &row, column: &column, counter: &counter, first: &first, count: &count };
+        let shares = match &g.what {
+            What::Halves(..) => self.halves(&mut b, g, vars, &places)?,
+            What::Bytes(..) => self.bytes(&mut b, g, vars, &places)?,
+        };
+        // Which of the sums does a turn have?
+        for i in 0..256 / LANES {
+            b.line(&format!("spots[lane + {0}] = lane + {0};", i * LANES));
+        }
+        b.line("barrier();");
+        b.line("var at = load_sums_i32(&spots[0], 16, 1);");
+        let sum = b.var(g.sum);
+        let whole = self.whole(&mut b, g, (vars.1, vars.2), (&row, &column), then);
+        if let Some((tests, value, stores)) = &whole {
+            // A tile that has its own places: the card writes it at once.
+            b.line(&format!("if ({tests}) {{"));
+            b.depth += 1;
+            let (last, before) = then.split_last()?;
+            for ((r, c), i) in all().flat_map(|at| (0..256 / LANES).map(move |i| (at, i))) {
+                b.line("{");
+                b.depth += 1;
+                b.line(&format!("let n = at[{i}];"));
+                b.line(&format!("{row} = u.start + r{r} + (n >> 4u);"));
+                b.line(&format!("{column} = u.start2 + c{c} + (n & 15);"));
+                b.line(&format!("{sum} = g{r}{c}[{i}];"));
+                self.names(&mut b, g, std::slice::from_ref(last));
+                self.names(&mut b, g, before);
+                self.block(&mut b, before);
+                let x = self.expr(&mut b, value);
+                b.line(&format!("g{r}{c}[{i}] = {x};"));
+                b.depth -= 1;
+                b.line("}");
+            }
+            stores.iter().for_each(|line| b.line(line));
+            b.depth -= 1;
+            b.line("} else {");
+            b.depth += 1;
+        }
+        for ((r, c), i) in all().flat_map(|at| (0..256 / LANES).map(move |i| (at, i))) {
+            b.line("{");
+            b.depth += 1;
+            b.line(&format!("let n = at[{i}];"));
+            b.line(&format!("let r = r{r} + (n >> 4u);"));
+            b.line(&format!("let c = c{c} + (n & 15);"));
+            let own = [r, c].map(|k| k * grids::SIDE);
+            b.line(&format!("if (r >= row + {} && c >= column + {}) {{", own[0], own[1]));
+            b.depth += 1;
+            b.line(&format!("{row} = u.start + r;"));
+            b.line(&format!("{column} = u.start2 + c;"));
+            b.line(&format!("{sum} = g{r}{c}[{i}];"));
+            self.names(&mut b, g, then);
+            // A `next` leaves it.
+            b.line("loop {");
+            self.block(&mut b, then);
+            b.line("  break;");
+            b.line("}");
+            b.depth -= 1;
+            b.line("}");
+            b.depth -= 1;
+            b.line("}");
+        }
+        if whole.is_some() {
+            b.depth -= 1;
+            b.line("}");
+        }
+        let side = GRIDS * grids::SIDE;
+        let which = match vars.0 {
+            Some(_) => format!(
+                "let high = (u.turns + {}u) / {side}u;\n  let deep = i32(id.y / high);\n  let row = i32(id.y % high) * {side};",
+                side - 1
+            ),
+            None => format!("let row = i32(id.y) * {side};"),
+        };
+        Some(read_once(format!(
+            "var<workgroup> spots: array<i32, 256>;\n{shares}\n@compute @workgroup_size({LANES})\n\
+             fn main(@builtin(global_invocation_id) id: vec3u) {{\n  let lane = i32(id.x % {LANES}u);\n  {which}\n  \
+             let column = i32(id.x / {LANES}u) * {side};\n  \
+             if (row >= i32(u.turns) || column >= i32(u.turns2)) {{ return; }}\n{}{}}}\n",
+            b.vars(self),
+            b.text
+        )))
+    }
+
+    /// When the last line writes one number for each row and column, and those of a
+    /// row or of a column follow each other.
+    fn whole(
+        &mut self,
+        b: &mut Body<'a>,
+        g: &Grid<'a>,
+        (row, column): (usize, usize),
+        at: (&str, &str),
+        then: &'a [TStmt],
+    ) -> Option<Whole<'a>> {
+        fn plain(lines: &[TStmt]) -> bool {
+            lines.iter().all(|s| match s {
+                TStmt::Set { .. } => true,
+                TStmt::If { then, els, .. } => plain(then) && plain(els),
+                _ => false,
+            })
+        }
+        let (TStmt::Store { arr, idx, path, value, .. }, before) = then.split_last()? else { return None };
+        let small = match &arr.ty {
+            Ty::Array(t) if **t == Ty::Float16 => true,
+            Ty::Array(t) if **t == Ty::Float32 => false,
+            _ => return None,
+        };
+        // The place only depends on the row and the column.
+        let mut own = HashSet::new();
+        walk(before, &mut |n| {
+            if let Node::Sets(v, _) = n {
+                own.insert(v);
+            }
+        });
+        let mut free = true;
+        walk_expr(idx, &mut |n| {
+            if let Node::Expr(TExpr { kind: TKind::Var(v), .. }) = n {
+                free &= !own.contains(v);
+            }
+        });
+        let down = match (g.step(idx, row), g.step(idx, column)) {
+            (Some(1), _) => true,
+            (_, Some(1)) => false,
+            _ => return None,
+        };
+        if !plain(before) || !path.is_empty() || !free || !self.inside.contains(&(arr as *const TExpr)) {
+            return None;
+        }
+        let a = self.array(b, arr)?;
+        let base = [(at.0, "u.start + r0"), (at.1, "u.start2 + c0")];
+        let mut place = |s: &mut Self, more: [&str; 2]| {
+            let vars = [0, 1].map(|i| (base[i].0, format!("{}{}", base[i].1, more[i])));
+            s.there(b, g, idx, &vars)
+        };
+        let first = place(self, ["", ""]);
+        let next = [place(self, [" + 1", ""]), place(self, ["", " + 1"])];
+        let next = next.map(|x| format!("({x} - {first})"));
+        let far = &next[down as usize];
+        let rest = if small { 7 } else { 3 };
+        let side = grids::SIDE;
+        let test = format!(
+            "r{0} == row + {1} && c{0} == column + {1} && ({far} & {rest}) == 0 && ({first} & {rest}) == 0",
+            GRIDS - 1,
+            (GRIDS - 1) * side
+        );
+        let kind = if small { "sums_f16" } else { "sums_f32" };
+        let stores = (0..GRIDS).flat_map(|r| (0..GRIDS).map(move |c| (r, c))).map(|(r, c)| {
+            let from = format!("{first} + {} * {} + {} * {}", r * side, next[0], c * side, next[1]);
+            format!("store_sums(&a{a}[{from}], {far}, {}, {kind}(g{r}{c}));", !down as u32)
+        });
+        let stores = stores.collect();
+        Some((test, value, stores))
+    }
+
+    /// The names that these lines need, before them.
+    fn names(&mut self, b: &mut Body<'a>, g: &Grid<'a>, lines: &[TStmt]) {
+        let mut wanted = HashSet::new();
+        walk(lines, &mut |n| {
+            if let Node::Expr(TExpr { kind: TKind::Var(v), .. }) = n {
+                wanted.insert(*v);
+            }
+        });
+        self.wanted(b, g, wanted);
+    }
+    fn wanted(&mut self, b: &mut Body<'a>, g: &Grid<'a>, mut wanted: HashSet<usize>) {
+        let more = if let What::Bytes(x) = &g.what { &x.names[..] } else { &[] };
+        let mut lines = Vec::new();
+        for s in g.names.iter().chain(more).rev() {
+            if let TStmt::Set { var, value, .. } = s
+                && wanted.contains(var)
+            {
+                walk_expr(value, &mut |n| {
+                    if let Node::Expr(TExpr { kind: TKind::Var(v), .. }) = n {
+                        wanted.insert(*v);
+                    }
+                });
+                lines.push(*s);
+            }
+        }
+        lines.into_iter().rev().for_each(|s| self.line(b, s));
+    }
+
+    /// The value of `e` when its variables are those.
+    fn there(&mut self, b: &mut Body<'a>, g: &Grid<'a>, e: &'a TExpr, vars: &[(&str, String)]) -> String {
+        for (name, value) in vars {
+            b.line(&format!("{name} = {value};"));
+        }
+        let mut wanted = HashSet::new();
+        walk_expr(e, &mut |n| {
+            if let Node::Expr(TExpr { kind: TKind::Var(v), .. }) = n {
+                wanted.insert(*v);
+            }
+        });
+        self.wanted(b, g, wanted);
+        let x = self.expr(b, e);
+        b.keep(&x)
+    }
+
+    /// Sums of products of two numbers of 16 bits, 16 turns of the loop at a time.
+    /// The card reads them where they are when they follow each other. If not, and
+    /// for the last turns, the group first puts them in order in its own memory.
+    fn halves(
+        &mut self,
+        b: &mut Body<'a>,
+        g: &Grid<'a>,
+        (_, row, column): (Option<usize>, usize, usize),
+        at: &Spots,
+    ) -> Option<String> {
+        let What::Halves(left, right) = g.what else { return None };
+        let mut tests = vec![format!("n + 16 <= {}", at.count)];
+        let mut loads = Vec::new();
+        let base = [(at.row, "u.start + row"), (at.column, "u.start2 + column"), (at.counter, at.first)];
+        let base = base.map(|(name, value)| (name, value.to_string()));
+        for (name, e, var, across) in [("left", left, row, at.row), ("right", right, column, at.column)] {
+            let place = match &e.kind {
+                TKind::Index(arr, idx) if self.inside.contains(&(e as *const TExpr)) => Some((arr, idx)),
+                _ => None,
+            };
+            let along = place.and_then(|(_, idx)| match (g.step(idx, g.turns.var), g.step(idx, var)) {
+                (Some(1), _) => Some(true),
+                (_, Some(1)) => Some(false),
+                _ => None,
+            });
+            let (Some((arr, idx)), Some(along)) = (place, along) else {
+                tests = vec!["false".into()];
+                continue;
+            };
+            let a = self.array(b, arr)?;
+            let start = self.there(b, g, idx, &base);
+            let mut step = |s: &mut Self, name: &str, from: &str| {
+                let mut other = base.clone();
+                other.iter_mut().filter(|(n, _)| *n == name).for_each(|(_, v)| *v = format!("{from} + 1"));
+                let next = s.there(b, g, idx, &other);
+                b.keep(&format!("{next} - {start}"))
+            };
+            let turn = step(self, at.counter, at.first);
+            let next = step(self, across, if name == "left" { "u.start + row" } else { "u.start2 + column" });
+            // The numbers that follow are on a row of the left side when they are
+            // for the turns of the loop, and in a column of the right side.
+            let rows = (name == "left") == along;
+            let far = if along { &next } else { &turn };
+            tests.push(format!("({far} & 7) == 0"));
+            let (spot, from) = if name == "left" { ("r", "row") } else { ("c", "column") };
+            for k in 0..GRIDS {
+                let first = b.keep(&format!("{start} + ({spot}{k} - {from}) * {next}"));
+                tests.push(format!("({first} & 7) == 0"));
+                loads
+                    .push(format!("{name}{k} = load_{name}_f16(&a{a}[{first} + n * {turn}], {far}, {});", rows as u32));
+            }
+        }
+        b.line(&format!("for (var n = 0; n < {}; n = n + 16) {{", at.count));
+        b.depth += 1;
+        for name in ["left", "right"] {
+            (0..GRIDS).for_each(|k| b.line(&format!("var {name}{k}: {name}_f16;")));
+        }
+        b.line(&format!("if ({}) {{", tests.join(" && ")));
+        b.depth += 1;
+        loads.iter().for_each(|line| b.line(line));
+        b.depth -= 1;
+        b.line("} else {");
+        b.depth += 1;
+        b.line("barrier();");
+        b.line(&format!("for (var m = lane; m < {}; m = m + {LANES}) {{", GRIDS * 256));
+        b.depth += 1;
+        for (i, e, across, start) in
+            [(0, left, at.row, "u.start + select(r0, r1"), (1, right, at.column, "u.start2 + select(c0, c1")]
+        {
+            b.line(&format!("var x{i} = 0.0;"));
+            b.line(&format!("if (m % 16 < {} - n) {{", at.count));
+            b.depth += 1;
+            let vars = [
+                (across, format!("{start}, m >= 256) + m / 16 % 16")),
+                (at.counter, format!("{} + n + m % 16", at.first)),
+            ];
+            let x = self.there(b, g, e, &vars);
+            b.line(&format!("x{i} = {x};"));
+            b.depth -= 1;
+            b.line("}");
+            b.line(&format!("sides[m + {}] = f16(x{i});", i * GRIDS * 256));
+        }
+        b.depth -= 1;
+        b.line("}");
+        b.line("barrier();");
+        for (i, name) in ["left", "right"].iter().enumerate() {
+            for k in 0..GRIDS {
+                let from = (i * GRIDS + k) * 256;
+                b.line(&format!("{name}{k} = load_{name}_f16(&sides[{from}], 16, {});", 1 - i));
+            }
+        }
+        b.depth -= 1;
+        b.line("}");
+        for r in 0..GRIDS {
+            for c in 0..GRIDS {
+                b.line(&format!("g{r}{c} = add_products(left{r}, right{c}, g{r}{c});"));
+            }
+        }
+        b.depth -= 1;
+        b.line("}");
+        Some(format!("var<workgroup> sides: array<f16, {}>;", 2 * GRIDS * 256))
+    }
+
+    /// Sums of products of numbers of 8 bits, by blocks that have scales. A group
+    /// reads the scales of some blocks at a time.
+    fn bytes(
+        &mut self,
+        b: &mut Body<'a>,
+        g: &Grid<'a>,
+        (_, row, column): (Option<usize>, usize, usize),
+        at: &Spots,
+    ) -> Option<String> {
+        const BLOCKS: usize = 8;
+        const AHEAD: usize = 4;
+        let What::Bytes(x) = &g.what else { return None };
+        let rows = GRIDS * grids::SIDE;
+        // Where the numbers of a side are, by four, and how much further those of
+        // the next row or column and of the next block are.
+        let inner = b.var(x.var);
+        let base = [
+            (at.row, "u.start + row".to_string()),
+            (at.column, "u.start2 + column".to_string()),
+            (at.counter, at.first.to_string()),
+            (&inner[..], "0".to_string()),
+        ];
+        let mut loads = Vec::new();
+        for (name, e, var, across) in [("left", x.row, row, at.row), ("right", x.column, column, at.column)] {
+            let TKind::Index(arr, idx) = &e.kind else { return None };
+            let a = self.array(b, arr)?;
+            let good = self.inside.contains(&(e as *const TExpr)) && !self.arrays[a].writes;
+            if !good || g.step(idx, x.var) != Some(1) || !g.even(idx, x.var) || g.step(idx, var) == Some(0) {
+                return None;
+            }
+            let first = self.there(b, g, idx, &base);
+            let mut step = |s: &mut Self, of: &str| {
+                let mut other = base.clone();
+                other.iter_mut().filter(|(n, _)| *n == of).for_each(|(_, v)| *v += " + 1");
+                let next = s.there(b, g, idx, &other);
+                b.keep(&format!("({next} - {first}) / 4"))
+            };
+            let (far, block) = (step(self, across), step(self, at.counter));
+            let (spot, from) = if name == "left" { ("r", "row") } else { ("c", "column") };
+            let starts: Vec<String> =
+                (0..GRIDS).map(|k| b.keep(&format!("{first} / 4 + ({spot}{k} - {from}) * {far}"))).collect();
+            loads.push((name, a, starts, far, block));
+        }
+        let sides = [
+            ("by_row", &x.by_row, at.row, "u.start + select(r0, r1"),
+            ("by_column", &x.by_column, at.column, "u.start2 + select(c0, c1"),
+        ];
+        let all = || (0..GRIDS).flat_map(|r| (0..GRIDS).map(move |c| (r, c)));
+        // The memory is slow to answer: a turn asks for the numbers of several blocks,
+        // then works on them.
+        for ahead in [AHEAD, 1] {
+            let first = if ahead > 1 { "0".into() } else { format!("{} / {AHEAD} * {AHEAD}", at.count) };
+            b.line(&format!("for (var n = {first}; n + {ahead} <= {}; n = n + {ahead}) {{", at.count));
+            b.depth += 1;
+            b.line(&format!("if (n % {BLOCKS} == 0) {{"));
+            b.depth += 1;
+            b.line("barrier();");
+            // Some of these may come after the last block: nothing uses them.
+            for (name, all, across, start) in &sides {
+                for k in (0..BLOCKS).filter(|_| !all.is_empty()) {
+                    let vars = [
+                        (*across, format!("{start}, lane >= 16) + lane % 16")),
+                        (at.counter, format!("{} + n + {k}", at.first)),
+                    ];
+                    let value: Vec<String> = all.iter().map(|e| self.there(b, g, e, &vars)).collect();
+                    b.line(&format!("{name}[lane + {}] = {};", k * rows, value.join(" * ")));
+                }
+            }
+            b.line("barrier();");
+            b.depth -= 1;
+            b.line("}");
+            let parts = x.count / grids::SIDE;
+            for (k, part) in (0..ahead).flat_map(|k| (0..parts).map(move |part| (k, part))) {
+                for (name, a, starts, far, block) in &loads {
+                    for (i, start) in starts.iter().enumerate() {
+                        let from = format!("{start} + (n + {k}) * {block} + {}", part * grids::SIDE / 4);
+                        let rows = (*name == "left") as u32;
+                        b.line(&format!("let {name}{i}_{k}_{part} = load_{name}_i8(&a{a}[{from}], {far}, {rows});"));
+                    }
+                }
+            }
+            for k in 0..ahead {
+                // The scale of a row is the same for all its columns.
+                for (side, (name, all, ..)) in sides.iter().enumerate() {
+                    for i in (0..GRIDS).filter(|_| !all.is_empty()) {
+                        let from = format!("(n + {k}) % {BLOCKS} * {rows} + {}", i * grids::SIDE);
+                        b.line(&format!("let {name}{i}_{k} = load_sums_f32(&{name}[{from}], 0, {side});"));
+                    }
+                }
+                for (r, c) in all() {
+                    b.line(&format!("var p{r}{c}_{k} = sums_i32(0);"));
+                    for part in 0..parts {
+                        let product = format!("add_products(left{r}_{k}_{part}, right{c}_{k}_{part}, p{r}{c}_{k})");
+                        b.line(&format!("p{r}{c}_{k} = {product};"));
+                    }
+                    let by = [(0, r), (1, c)].into_iter().filter(|(side, _)| !sides[*side].1.is_empty());
+                    let by: String = by.map(|(side, i)| format!(" * {}{i}_{k}", sides[side].0)).collect();
+                    b.line(&format!("g{r}{c} = g{r}{c} + sums_f32(p{r}{c}_{k}){by};"));
+                }
+            }
+            b.depth -= 1;
+            b.line("}");
+        }
+        let size = BLOCKS * rows;
+        Some(format!("var<workgroup> by_row: array<f32, {size}>;\nvar<workgroup> by_column: array<f32, {size}>;"))
     }
 
     /// How many elements of each array does a turn write, whatever happens?

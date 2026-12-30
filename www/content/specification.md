@@ -542,6 +542,7 @@ A turn of a `parallel for` is an arena.
 - The totals of floats are added in 1024 parts of the turns, in order, whatever the number of cores.
 - When turns fail, the error is that of the first one in the order of the loop. Turns after it may have run.
 - When two of its variables hold the same array and a turn could read what another one writes, the loop fails before its first turn.
+- It also fails there when a turn that uses its row [from some place on](/docs/language#rows) would go out of it.
 
 `gpu for` follows the same rules, and a turn is limited to what [a graphics card](/docs/language#the-graphics-card) can do. A card may run the turns, or the cores. Then:
 

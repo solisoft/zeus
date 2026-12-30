@@ -463,7 +463,7 @@ fn loop_on(var: usize, lines: &mut [TStmt]) -> Option<&mut Vec<TStmt>> {
 }
 
 /// `ZKernel` in the runtime.
-const CARD: &str = "{ ptr, ptr, i32, i32, i32, i32, i32, ptr }";
+const CARD: &str = "{ [4 x ptr], [4 x i32], i32, i32, i32, ptr }";
 
 /// What a variable is, for the checks before a loop: a number, or what a turn
 /// computes once.
@@ -706,16 +706,18 @@ impl<'a> Gen<'a> {
                 let _ = writeln!(out, "@{name}{i} = private unnamed_addr constant [{n} x i32] [{}]", code.join(", "));
                 format!("@{name}{i}")
             };
-            let (code, plain) = (place("zs_card", &k.code.code), place("zs_plain", &k.code.plain));
-            let sizes = [&k.code.code, &k.code.plain].map(|code| 4 * code.len());
+            let all = [&k.code.code, &k.code.plain, &k.code.halves, &k.code.grid];
+            let names = ["zs_card", "zs_plain", "zs_halves", "zs_grid"];
+            let codes = all.iter().zip(names).map(|(code, name)| format!("ptr {}", place(name, code)));
+            let codes = codes.collect::<Vec<_>>().join(", ");
+            let sizes = all.map(|code| format!("i32 {}", 4 * code.len())).join(", ");
             let (words, tile, arrays) = (k.words, k.tile, k.writes.len());
             let (file, line, _) = self.src.at(k.at.start);
             let name = format!("{}:{line}", file.path).replace(['\\', '"'], "/");
             let _ =
                 writeln!(out, "@zs_loop{i} = private unnamed_addr constant [{} x i8] c\"{name}\\00\"", name.len() + 1);
             table.push(format!(
-                "{CARD} {{ ptr {code}, ptr {plain}, i32 {}, i32 {}, i32 {words}, i32 {tile}, i32 {arrays}, ptr @zs_loop{i} }}",
-                sizes[0], sizes[1]
+                "{CARD} {{ [4 x ptr] [{codes}], [4 x i32] [{sizes}], i32 {words}, i32 {tile}, i32 {arrays}, ptr @zs_loop{i} }}"
             ));
         }
         let _ = writeln!(out, "@zs_cards = hidden constant [{} x {CARD}] [{}]", table.len(), table.join(", "));
@@ -1148,10 +1150,10 @@ impl<'a> Gen<'a> {
             let size = self.size(&t);
             self.line(&format!("call void @zs_card_touch(ptr {array}, i64 {size}, i32 {})", *writes as i32));
         }
-        for e in &these.fields {
+        for (e, writes) in &these.fields {
             let Ty::Array(t) = &e.ty else { continue };
             let (array, size) = (self.expr(e), self.size(t));
-            self.line(&format!("call void @zs_card_touch(ptr {array}, i64 {size}, i32 0)"));
+            self.line(&format!("call void @zs_card_touch(ptr {array}, i64 {size}, i32 {})", *writes as i32));
         }
     }
 

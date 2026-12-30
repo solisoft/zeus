@@ -34,6 +34,16 @@ enum { // the first number of a structure
   COMMAND_BUFFER_BEGIN_INFO = 42,
   MEMORY_BARRIER = 46,
   INTEGER_DOT_PRODUCT_FEATURES = 1000280000,
+  FEATURES_2 = 1000059000,
+  PROPERTIES_2 = 1000059001,
+  SMALL_NUMBERS_FEATURES = 1000082000,
+  HALVES_FEATURES = 1000083000,
+  SUBGROUP_SIZE_PROPERTIES = 1000225000,
+  SUBGROUP_SIZE = 1000225001,
+  SUBGROUP_SIZE_FEATURES = 1000225002,
+  MEMORY_MODEL_FEATURES = 1000211000,
+  GRID_FEATURES = 1000506000,
+  GRID_PROPERTIES = 1000506001,
 };
 enum { VK_1_1 = 1 << 22 | 1 << 12 };
 enum { INTEGRATED = 1, DISCRETE = 2, VIRTUAL = 3, SOFTWARE = 4 };           // what a device is
@@ -41,7 +51,7 @@ enum { GRAPHICS = 1, COMPUTE = 2 };                                        // wh
 enum { ON_CARD = 1, SEEN = 2, COHERENT = 4, CACHED = 8 };                  // what a memory is
 enum { COPY_FROM = 1, COPY_TO = 2, UNIFORM = 0x10, STORAGE = 0x20 };       // what a buffer is for
 enum { A_UNIFORM = 6, A_STORAGE = 7 };                                     // what a loop sees of it
-enum { IN_COMPUTE = 0x20, BASE = 0x10, AGAIN = 2, ONCE = 1 };
+enum { IN_COMPUTE = 0x20, BASE = 0x10, AGAIN = 2, ONCE = 1, WHOLE_GROUPS = 2 };
 enum { AT_START = 1, AT_COMPUTE = 0x800, AT_COPY = 0x1000, AT_HOST = 0x4000, AT_END = 0x2000 }; // the steps
 // What a loop or a copy does, and what the cores do.
 enum { LOOP_READS = 0x828, LOOP_WRITES = 0x1040, HOST_READS = 0x2000 };
@@ -58,7 +68,21 @@ typedef struct {
   int32_t type; const void *next; uint32_t flags, family, count; const float *priorities;
 } VkDeviceQueueCreateInfo;
 typedef struct { uint32_t robust, others[54]; } VkPhysicalDeviceFeatures;
-typedef struct { int32_t type; const void *next; uint32_t on; } VkPhysicalDeviceShaderIntegerDotProductFeatures;
+typedef struct { int32_t type; void *next; uint32_t on; } VkPhysicalDeviceShaderIntegerDotProductFeatures;
+typedef struct { int32_t type; void *next; VkPhysicalDeviceFeatures features; } VkPhysicalDeviceFeatures2;
+typedef struct { int32_t type; void *next; uint32_t halves, bytes; } VkPhysicalDeviceShaderFloat16Int8Features;
+typedef struct { int32_t type; void *next; uint32_t on, others[3]; } VkPhysicalDevice16BitStorageFeatures;
+typedef struct { int32_t type; void *next; uint32_t on, whole; } VkPhysicalDeviceSubgroupSizeControlFeatures;
+typedef struct {
+  int32_t type; void *next; uint32_t least, most, groups, stages;
+} VkPhysicalDeviceSubgroupSizeControlProperties;
+typedef struct { int32_t type; const void *next; uint32_t size; } VkPipelineShaderStageRequiredSubgroupSizeCreateInfo;
+typedef struct { int32_t type; void *next; uint32_t on, others[2]; } VkPhysicalDeviceVulkanMemoryModelFeatures;
+typedef struct { int32_t type; void *next; uint32_t on, robust; } VkPhysicalDeviceCooperativeMatrixFeaturesKHR;
+typedef struct {
+  int32_t type; void *next; uint32_t rows, columns, middle; int32_t left, right, sums, answer;
+  uint32_t saturates; int32_t scope;
+} VkCooperativeMatrixPropertiesKHR;
 typedef struct { char name[256]; uint32_t version; } VkExtensionProperties;
 typedef struct {
   int32_t type; const void *next; uint32_t flags, queues; const VkDeviceQueueCreateInfo *queue;
@@ -76,6 +100,7 @@ typedef struct {
   uint32_t api, driver, vendor, device, kind; char name[256]; uint8_t cache[16];
   VkPhysicalDeviceLimits limits; uint32_t sparse[5];
 } VkPhysicalDeviceProperties;
+typedef struct { int32_t type; void *next; VkPhysicalDeviceProperties of; } VkPhysicalDeviceProperties2;
 typedef struct {
   uint32_t types; struct { uint32_t flags, heap; } type[32]; uint32_t heaps;
   struct { VkDeviceSize size; uint32_t flags; } heap[16];
@@ -144,6 +169,9 @@ typedef struct {
   F(void, vkGetPhysicalDeviceProperties, VkPhysicalDevice, VkPhysicalDeviceProperties *) \
   F(void, vkGetPhysicalDeviceMemoryProperties, VkPhysicalDevice, VkPhysicalDeviceMemoryProperties *) \
   F(void, vkGetPhysicalDeviceQueueFamilyProperties, VkPhysicalDevice, uint32_t *, VkQueueFamilyProperties *) \
+  F(void, vkGetPhysicalDeviceFeatures2, VkPhysicalDevice, VkPhysicalDeviceFeatures2 *) \
+  F(void, vkGetPhysicalDeviceProperties2, VkPhysicalDevice, VkPhysicalDeviceProperties2 *) \
+  F(void *, vkGetInstanceProcAddr, VkInstance, const char *) \
   F(int32_t, vkEnumerateDeviceExtensionProperties, VkPhysicalDevice, const char *, uint32_t *, \
     VkExtensionProperties *) \
   F(int32_t, vkCreateDevice, VkPhysicalDevice, const VkDeviceCreateInfo *, const void *, VkDevice *) \
@@ -193,13 +221,23 @@ VULKAN(DECLARE)
 
 // The code of a loop. The compiler makes a table of them.
 typedef struct {
-  const uint32_t *code, *plain; // the second one without `z_vk.fours`, or NULL
-  int32_t size, plain_size; // of the code, in bytes
+  // Four of them, or NULL when there is no such one: the usual code, and the same
+  // for a card that is below `FOURS`, from `HALVES`, and from `GRIDS`.
+  const uint32_t *code[4];
+  int32_t size[4]; // of the code, in bytes
   int32_t words;  // how many numbers `u` has
   int32_t tile;   // the side of the tiles of a loop on rows and columns, or 0
   int32_t arrays; // how many it receives
   const char *place; // the file and the line
 } ZKernel;
+enum { USUAL, PLAIN, WITH_HALVES, WITH_GRIDS };
+// What a card can do. Each one also does what those before it do.
+enum {
+  FOURS = 1, // to multiply four numbers of 8 bits at a time
+  HALVES,    // to have numbers of 16 bits in its memory
+  GRIDS,     // to multiply matrices of `GRID` by `GRID`, in groups of `LANES` turns
+};
+enum { GRID = 16, LANES = 32 };
 // How many lists of loops the card can have, and how many loops one can have.
 enum { LISTS = 4, EACH = 32, QUEUE = LISTS * EACH };
 enum { GROUP = 64, SIDE = 8 }; // how many turns run together, and the same in rows and columns
@@ -252,7 +290,7 @@ static struct {
   // What the loops read and answer, the arrays, a copy of those that they may
   // spoil, and what goes there and comes back.
   ZRoom numbers, flag, held[PLACES], spare[USES], go, come;
-  int32_t fours; // it multiplies four numbers of 8 bits at a time
+  int32_t can;  // up to which one of `FOURS`, `HALVES` and `GRIDS`
   int32_t lost; // it does not answer any more
   // When each loop began and ended, if the card has a clock.
   int32_t ticks;
@@ -264,7 +302,9 @@ static struct {
 
 static const ZKernel *z_kernels;
 static int32_t z_kernel_count;
-static ZMade z_made[KERNELS];
+// Those that multiply matrices come after all the others.
+static ZMade z_made[2 * KERNELS];
+static const ZKernel *kernel_of(int32_t k) { return &z_kernels[k % z_kernel_count]; }
 static _Atomic int z_open;       // 0 at first, then one of these
 enum { OPENING = 1, OPEN_CARD, NO_CARD };
 static _Atomic int z_wanted;     // the loop that the program waits for
@@ -275,7 +315,7 @@ static _Thread_local int z_mine; // and it is this one
 static _Atomic int z_left;
 static ZThread z_opener;
 static int z_opens; // it was started
-static int z_waits, z_software, z_apart, z_plain, z_each, z_times, z_says; // what ZEUS_CARD asks for
+static int z_waits, z_software, z_apart, z_plain, z_tiles, z_each, z_times, z_says; // what ZEUS_CARD asks for
 
 // ---- its memory ------------------------------------------------------------
 
@@ -373,15 +413,89 @@ static int find_queue(VkPhysicalDevice card, uint32_t *to) {
   return best;
 }
 
-static int has_extension(VkPhysicalDevice card, const char *name) {
+// What to ask of a card, each one from what it has to do.
+static const struct { int32_t can; const char *name; } z_extensions[] = {
+    {FOURS, "VK_KHR_shader_integer_dot_product"}, {HALVES, "VK_KHR_shader_float16_int8"},
+    {GRIDS, "VK_EXT_subgroup_size_control"},      {GRIDS, "VK_KHR_vulkan_memory_model"},
+    {GRIDS, "VK_KHR_cooperative_matrix"},
+};
+enum { EXTENSIONS = sizeof z_extensions / sizeof *z_extensions };
+static struct {
+  VkPhysicalDeviceFeatures2 all;
+  VkPhysicalDeviceShaderIntegerDotProductFeatures fours;
+  VkPhysicalDeviceShaderFloat16Int8Features small;
+  VkPhysicalDevice16BitStorageFeatures halves;
+  VkPhysicalDeviceSubgroupSizeControlFeatures lanes;
+  VkPhysicalDeviceVulkanMemoryModelFeatures memory;
+  VkPhysicalDeviceCooperativeMatrixFeaturesKHR grids;
+} z_asks = {
+    .all = {.type = FEATURES_2},
+    .fours = {.type = INTEGER_DOT_PRODUCT_FEATURES},
+    .small = {.type = SMALL_NUMBERS_FEATURES},
+    .halves = {.type = HALVES_FEATURES},
+    .lanes = {.type = SUBGROUP_SIZE_FEATURES},
+    .memory = {.type = MEMORY_MODEL_FEATURES},
+    .grids = {.type = GRID_FEATURES},
+};
+// The list of what comes with one of `FOURS`, `HALVES` and `GRIDS`.
+static void ask_for(int32_t can) {
+  z_asks.all.next = can >= FOURS ? &z_asks.fours : NULL;
+  z_asks.fours.next = can >= HALVES ? &z_asks.small : NULL;
+  z_asks.small.next = &z_asks.halves;
+  z_asks.halves.next = can >= GRIDS ? &z_asks.lanes : NULL;
+  z_asks.lanes.next = &z_asks.memory, z_asks.memory.next = &z_asks.grids;
+}
+
+// Does the card multiply matrices of these sizes, with groups of `LANES` turns?
+static int has_grids(VkPhysicalDevice card) {
+  VkPhysicalDeviceSubgroupSizeControlProperties size = {.type = SUBGROUP_SIZE_PROPERTIES};
+  VkPhysicalDeviceProperties2 about = {.type = PROPERTIES_2, .next = &size};
+  vkGetPhysicalDeviceProperties2(card, &about);
+  if (size.least > LANES || size.most < LANES || !(size.stages & IN_COMPUTE)) return 0;
+  typedef int32_t(VK_CALL * List)(VkPhysicalDevice, uint32_t *, VkCooperativeMatrixPropertiesKHR *);
+  List list = (List)vkGetInstanceProcAddr(z_vk.instance, "vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR");
+  VkCooperativeMatrixPropertiesKHR all[64];
+  uint32_t count = 64;
+  for (uint32_t i = 0; i < count; i++) all[i] = (VkCooperativeMatrixPropertiesKHR){.type = GRID_PROPERTIES};
+  if (!list || list(card, &count, all) < 0) return 0;
+  enum { F16 = 0, F32 = 1, I8 = 3, I32 = 5, IN_SUBGROUP = 3 };
+  int halves = 0, bytes = 0;
+  for (uint32_t i = 0; i < count; i++) {
+    const VkCooperativeMatrixPropertiesKHR *g = &all[i];
+    if (g->rows != GRID || g->columns != GRID || g->middle != GRID || g->scope != IN_SUBGROUP || g->saturates) continue;
+    halves |= g->left == F16 && g->right == F16 && g->sums == F32 && g->answer == F32;
+    bytes |= g->left == I8 && g->right == I8 && g->sums == I32 && g->answer == I32;
+  }
+  return halves && bytes;
+}
+
+// What the card can do of what the loops would use.
+static int32_t abilities(VkPhysicalDevice card) {
+  int32_t can = 0;
+  for (int32_t i = 0; i < z_kernel_count; i++) {
+    const uint32_t *const *code = z_kernels[i].code;
+    int32_t would = code[WITH_GRIDS] ? GRIDS : code[WITH_HALVES] ? HALVES : code[PLAIN] ? FOURS : 0;
+    if (would > can) can = would;
+  }
+  if (z_tiles && can > HALVES) can = HALVES;
+  if (z_plain || !can) return 0;
   uint32_t count = 0;
   if (vkEnumerateDeviceExtensionProperties(card, NULL, &count, NULL) || !count) return 0;
   VkExtensionProperties *all = malloc(count * sizeof *all);
-  int found = 0;
-  if (all && vkEnumerateDeviceExtensionProperties(card, NULL, &count, all) >= 0)
-    for (uint32_t i = 0; i < count && !found; i++) found = !strcmp(all[i].name, name);
+  if (!all || vkEnumerateDeviceExtensionProperties(card, NULL, &count, all) < 0) count = 0;
+  for (int e = 0; e < EXTENSIONS; e++) {
+    int found = 0;
+    for (uint32_t i = 0; i < count && !found; i++) found = !strcmp(all[i].name, z_extensions[e].name);
+    if (!found && can >= z_extensions[e].can) can = z_extensions[e].can - 1;
+  }
   free(all);
-  return found;
+  ask_for(can);
+  vkGetPhysicalDeviceFeatures2(card, &z_asks.all);
+  if (can >= GRIDS && !(z_asks.lanes.on && z_asks.lanes.whole && z_asks.memory.on && z_asks.grids.on &&
+                        z_asks.small.bytes && has_grids(card)))
+    can = HALVES;
+  if (can >= HALVES && !(z_asks.small.halves && z_asks.halves.on)) can = FOURS;
+  return can >= FOURS && !z_asks.fours.on ? 0 : can;
 }
 
 static int open_card(void) {
@@ -401,22 +515,19 @@ static int open_card(void) {
 
   // An index out of an array then reads or writes nothing else. A card that
   // cannot do it is refused here.
-  VkPhysicalDeviceFeatures features = {.robust = 1};
   float first = 1;
   VkDeviceQueueCreateInfo queue = {DEVICE_QUEUE_CREATE_INFO, NULL, 0, family, 1, &first};
-  VkDeviceCreateInfo device = {DEVICE_CREATE_INFO, .queues = 1, .queue = &queue, .features = &features};
-  const char *products = "VK_KHR_shader_integer_dot_product";
-  VkPhysicalDeviceShaderIntegerDotProductFeatures fours = {INTEGER_DOT_PRODUCT_FEATURES, NULL, 1};
-  int wanted = 0;
-  for (int32_t i = 0; i < z_kernel_count; i++) wanted |= z_kernels[i].plain != NULL;
-  if (wanted && !z_plain && has_extension(card, products))
-    device.next = &fours, device.extensions = 1, device.extension_names = &products;
-  if (vkCreateDevice(card, &device, NULL, &z_vk.device)) {
-    if (!device.extensions) return 0;
-    device.next = NULL, device.extensions = 0;
-    if (vkCreateDevice(card, &device, NULL, &z_vk.device)) return 0;
+  VkDeviceCreateInfo device = {DEVICE_CREATE_INFO, .next = &z_asks.all, .queues = 1, .queue = &queue};
+  const char *names[EXTENSIONS];
+  device.extension_names = names;
+  for (z_vk.can = abilities(card);; z_vk.can = 0) {
+    z_asks.all.features = (VkPhysicalDeviceFeatures){.robust = 1};
+    ask_for(z_vk.can), device.extensions = 0;
+    for (int e = 0; e < EXTENSIONS; e++)
+      if (z_extensions[e].can <= z_vk.can) names[device.extensions++] = z_extensions[e].name;
+    if (!vkCreateDevice(card, &device, NULL, &z_vk.device)) break;
+    if (!z_vk.can) return 0;
   }
-  z_vk.fours = device.extensions;
   vkGetDeviceQueue(z_vk.device, family, 0, &z_vk.queue);
 
   // All the loops see the same: `u`, the flag, then the arrays.
@@ -462,12 +573,17 @@ static int open_card(void) {
 }
 
 // Gives the code of a loop to the card, which makes its own of it.
-static int make(const ZKernel *k, VkHandle *to) {
-  if (!k->size || (uint32_t)k->arrays > z_vk.arrays) return 0;
+static int make(int32_t kernel, VkHandle *to) {
+  const ZKernel *k = kernel_of(kernel);
+  int which = kernel >= z_kernel_count                      ? WITH_GRIDS
+              : z_vk.can >= HALVES && k->code[WITH_HALVES] ? WITH_HALVES
+              : z_vk.can < FOURS && k->code[PLAIN]         ? PLAIN
+                                                            : USUAL;
+  if (!k->size[which] || (uint32_t)k->arrays > z_vk.arrays) return 0;
   if ((uint32_t)k->words * 4 > z_vk.about.limits.uniform_range) return 0;
   VkHandle module;
-  VkShaderModuleCreateInfo code = {SHADER_MODULE_CREATE_INFO, NULL, 0, (size_t)k->size, k->code};
-  if (k->plain && !z_vk.fours) code.size = (size_t)k->plain_size, code.code = k->plain;
+  VkShaderModuleCreateInfo code = {SHADER_MODULE_CREATE_INFO, NULL, 0, (size_t)k->size[which], k->code[which]};
+  static const VkPipelineShaderStageRequiredSubgroupSizeCreateInfo lanes = {SUBGROUP_SIZE, NULL, LANES};
   if (vkCreateShaderModule(z_vk.device, &code, NULL, &module)) return 0;
   VkComputePipelineCreateInfo info = {
       .type = COMPUTE_PIPELINE_CREATE_INFO,
@@ -476,6 +592,7 @@ static int make(const ZKernel *k, VkHandle *to) {
       .layout = z_vk.layout,
       .base_index = -1,
   };
+  if (which == WITH_GRIDS) info.stage.next = &lanes, info.stage.flags = WHOLE_GROUPS;
   int bad = vkCreateComputePipelines(z_vk.device, 0, 1, &info, NULL, to);
   vkDestroyShaderModule(z_vk.device, module, NULL);
   return !bad;
@@ -486,10 +603,12 @@ static void say_times(void) {
   fprintf(stderr, "at work: %.1f ms, between two loops: %.1f ms\n", z_vk.busy / 1e6, z_vk.idle / 1e6);
   for (;;) {
     ZMade *best = NULL;
-    for (int32_t i = 0; i < z_kernel_count; i++)
+    for (int32_t i = 0; i < 2 * z_kernel_count; i++)
       if (z_made[i].times && (!best || z_made[i].took > best->took)) best = &z_made[i];
     if (!best) return;
-    fprintf(stderr, "%10.1f ms %7d times  %s\n", best->took / 1e6, best->times, z_kernels[best - z_made].place);
+    int32_t k = (int32_t)(best - z_made);
+    const char *how = k >= z_kernel_count ? ", with matrices" : "";
+    fprintf(stderr, "%10.1f ms %7d times  %s%s\n", best->took / 1e6, best->times, kernel_of(k)->place, how);
     best->times = 0;
   }
 }
@@ -514,7 +633,7 @@ static void end_card(void) {
   if (z_says) {
     const char *name = *z_vk.about.name ? z_vk.about.name : "none";
     int refused = 0;
-    for (int32_t i = 0; i < z_kernel_count; i++) refused += atomic_load(&z_made[i].made) == BAD;
+    for (int32_t i = 0; i < 2 * z_kernel_count; i++) refused += atomic_load(&z_made[i].made) == BAD;
     fprintf(stderr, "graphics card: %s, loops: %d, given back to the cores: %d", name, z_card.ran, z_card.given_back);
     if (refused) fprintf(stderr, ", refused: %d", refused);
     fputs("\n", stderr);
@@ -535,7 +654,11 @@ static void *open_all(void *unused) {
     int32_t k = atomic_load(&z_wanted);
     if (atomic_load(&z_made[k].made) != WAITS) k = i++;
     if (atomic_load(&z_made[k].made) != WAITS) continue;
-    atomic_store(&z_made[k].made, make(&z_kernels[k], &z_made[k].pipeline) ? GOOD : BAD);
+    // First the one that multiplies matrices: the program goes on after the other.
+    int32_t grid = k + z_kernel_count;
+    if (z_vk.can >= GRIDS && z_kernels[k].code[WITH_GRIDS])
+      atomic_store(&z_made[grid].made, make(grid, &z_made[grid].pipeline) ? GOOD : BAD);
+    atomic_store(&z_made[k].made, make(k, &z_made[k].pipeline) ? GOOD : BAD);
   }
   return NULL;
 }
@@ -556,6 +679,7 @@ void zs_card_start(const ZKernel *all, int32_t count) {
   z_software = strstr(asked, "soft") != NULL;
   z_apart = strstr(asked, "apart") != NULL;
   z_plain = strstr(asked, "plain") != NULL;
+  z_tiles = strstr(asked, "tiles") != NULL; // no matrices
   z_each = strstr(asked, "each") != NULL; // it waits for each loop
   z_times = strstr(asked, "time") != NULL;
   z_says |= z_times;
@@ -760,7 +884,7 @@ static uint32_t over(uint32_t a, uint32_t b) { return a / b + (a % b != 0); }
 
 // The groups of a loop, in two numbers: no card takes more than 65535 in one.
 static int groups_of(int32_t kernel, uint32_t size[2]) {
-  const ZKernel *k = &z_kernels[kernel];
+  const ZKernel *k = kernel_of(kernel);
   uint32_t *u = z_card.numbers;
   if (k->tile) {
     size[0] = over(u[4], SIDE * (uint32_t)k->tile), size[1] = over(u[1], SIDE * (uint32_t)k->tile);
@@ -779,7 +903,7 @@ static int groups_of(int32_t kernel, uint32_t size[2]) {
 // their ends are among its numbers: none may be twice what it was. Those come
 // after the turns, and before the length of each array.
 static int is_known(int32_t kernel) {
-  const ZKernel *k = &z_kernels[kernel];
+  const ZKernel *k = kernel_of(kernel);
   ZMade *made = &z_made[kernel];
   const uint32_t *now = z_card.numbers + 5;
   int32_t count = k->words - 5 - k->arrays;
@@ -853,6 +977,10 @@ static void take_back(void) {
 
 static int32_t ask(int32_t kernel) {
   if (z_vk.lost || atomic_load(&z_open) != OPEN_CARD) return 0;
+  // Matrices, when some of them are full.
+  int32_t grid = kernel + z_kernel_count;
+  const uint32_t *u = z_card.numbers;
+  if (kernel >= 0 && atomic_load(&z_made[grid].made) == GOOD && u[1] >= GRID && u[4] >= GRID) kernel = grid;
   z_vk.kernel = kernel;
   uint64_t goes = 0, comes = 0, size;
   // Does the program go on without waiting for the loop? It has to be one whose
@@ -925,7 +1053,7 @@ static int32_t ask(int32_t kernel) {
     }
     vkUpdateDescriptorSets(z_vk.device, count, sets, 0, NULL);
     const uint32_t none[2] = {0, 0};
-    memcpy(z_vk.numbers.seen + z_vk.wide * (uint64_t)z_vk.slot, z_card.numbers, (size_t)z_kernels[kernel].words * 4);
+    memcpy(z_vk.numbers.seen + z_vk.wide * (uint64_t)z_vk.slot, z_card.numbers, (size_t)kernel_of(kernel)->words * 4);
     z_vk.groups[z_vk.slot] = known ? (double)groups[0] * groups[1] : 0;
     if (known) run(kernel, z_vk.sets[z_vk.slot], none, groups);
     if (known && !leaves) take_back();

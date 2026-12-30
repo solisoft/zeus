@@ -1226,6 +1226,30 @@ print(all)
 [0, 0, 10, 20, 30, 0]
 ```
 
+A turn can use its own row from some place on: `xs[i * n + from + j]`. How far that goes is not known before the program runs, so the program looks before the loop, and stops when a turn would go out of its row:
+
+```zeus run
+# Each table has room for `most` rows. The new ones go after the `seen` first.
+def keep(tables: Int[], most: Int, width: Int, seen: Int, new: Int)
+  parallel for t in 0...tables.length / (most * width)
+    for row in 0...new
+      for i in 0...width
+        tables[(t * most + seen + row) * width + i] = t * 10 + seen + row
+      end
+    end
+  end
+end
+
+tables = Array.new(2 * 3 * 2, 0)
+keep(tables, 3, 2, 0, 1)
+keep(tables, 3, 2, 1, 2)
+print(tables)
+```
+
+```output
+[0, 0, 1, 1, 2, 2, 10, 10, 11, 11, 12, 12]
+```
+
 For [vectors](#vectors), the index is `i * n + j * 8`, where `j` is one of `0...n / 8`. A second loop on `n / 8 * 8...n` does the elements that are left. To compute several vectors in a turn, take steps of 64: `i * n + j * 64 + 8`, with `j` in `0...n / 64`.
 
 Two matrices of 512 by 512 take 1.9 ms on 8 cores, and 9.2 without `parallel`.
@@ -1365,6 +1389,8 @@ print(product([1, 2, 3, 4], [5, 6, 7, 8], 2))
 ```
 
 It does the same for three loops, one in the other, when each turn of the first one is such a product. One loop on ten tables is faster than ten loops on one.
+
+Some cards multiply matrices of 16 by 16 numbers in one instruction. The product above takes it by itself when `a` and `b` are `Float16[]`, and so do numbers of 8 bits in blocks that each have a scale, as in [a language model](/docs/performance#a-language-model). These instructions round in their own way: a sum of products of `Float16` can have other last digits, even when all the numbers are whole.
 
 To start a loop there and wait for it takes about 0.05 ms in a program and 0.2 in a browser, and the first trip of an array more. A loop that the cores do in less stays faster with `parallel for`.
 

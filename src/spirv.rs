@@ -2,7 +2,9 @@
 //! SPIR-V, a binary form, where a browser takes the text that `card.rs` writes.
 //!
 //! This reads that text, which is a small part of WGSL, and only that: what it
-//! does not know is a bug here, and says so.
+//! does not know is a bug here, and says so. It also knows a few things that WGSL
+//! has not, for the cards that multiply matrices: numbers of 16 bits, matrices of
+//! 16 by 16, and what the turns of a group share.
 
 use std::collections::HashMap;
 
@@ -14,6 +16,12 @@ enum Kind {
     I32,
     U32,
     F32,
+    F16,
+    /// Only in a matrix.
+    I8,
+    /// A matrix of 16 by 16, whose parts are in the turns of a group. It is on the
+    /// left of a product, on its right, or in its sums.
+    Grid(Box<Kind>, u32),
     /// `vec2u`, `vec2f` and `vec3u`.
     Vector(Box<Kind>, u32),
     Array(Box<Kind>, u32),
@@ -23,6 +31,23 @@ enum Kind {
 impl Kind {
     fn of_two(k: Kind) -> Kind {
         Kind::Vector(Box::new(k), 2)
+    }
+    fn grid(name: &str) -> Option<Kind> {
+        let (kind, side) = match name {
+            "left_f16" => (Kind::F16, 0),
+            "right_f16" => (Kind::F16, 1),
+            "sums_f16" => (Kind::F16, 2),
+            "sums_f32" => (Kind::F32, 2),
+            "left_i8" => (Kind::I8, 0),
+            "right_i8" => (Kind::I8, 1),
+            "sums_i32" => (Kind::I32, 2),
+            _ => return None,
+        };
+        Some(Kind::Grid(Box::new(kind), side))
+    }
+    /// What its numbers are.
+    fn part(&self) -> &Kind {
+        if let Kind::Grid(of, _) = self { of } else { self }
     }
 }
 
@@ -38,6 +63,7 @@ struct Value {
 enum Class {
     Input = 1,
     Uniform = 2,
+    Group = 4,
     Private = 6,
     Function = 7,
     Storage = 12,
@@ -116,6 +142,7 @@ mod op {
     pub const CONVERT_F_TO_S: u32 = 110;
     pub const CONVERT_S_TO_F: u32 = 111;
     pub const CONVERT_U_TO_F: u32 = 112;
+    pub const CONVERT_F: u32 = 115;
     pub const QUANTIZE_TO_F16: u32 = 116;
     pub const BITCAST: u32 = 124;
     pub const S_NEGATE: u32 = 126;
@@ -162,6 +189,11 @@ mod op {
     pub const BIT_NOT: u32 = 200;
     pub const BITS_SIGNED: u32 = 202;
     pub const BITS_UNSIGNED: u32 = 203;
+    pub const BARRIER: u32 = 224;
+    pub const TYPE_GRID: u32 = 4456;
+    pub const LOAD_GRID: u32 = 4457;
+    pub const STORE_GRID: u32 = 4458;
+    pub const MULTIPLY_GRIDS: u32 = 4459;
     pub const ATOMIC_LOAD: u32 = 227;
     pub const ATOMIC_STORE: u32 = 228;
     pub const ATOMIC_AND: u32 = 240;
@@ -241,6 +273,10 @@ struct Writer<'a> {
     maths: u32,
     /// It multiplies four numbers of 8 bits at a time.
     fours: bool,
+    /// It has numbers of 16 bits, and of 8 bits in matrices.
+    halves: bool,
+    bytes: bool,
+    grids: bool,
 }
 
 /// The binary of a kernel that `card.rs` wrote.
@@ -265,6 +301,9 @@ pub fn words(code: &str) -> Done<Vec<u32>> {
         loops: Vec::new(),
         maths: 0,
         fours: false,
+        halves: false,
+        bytes: false,
+        grids: false,
     };
     w.maths = w.fresh();
     let size = w.module()?;
@@ -278,16 +317,29 @@ pub fn words(code: &str) -> Done<Vec<u32>> {
 
     // The version 1.3, that Vulkan 1.1 takes.
     let mut all = vec![0x0723_0203, 0x0001_0300, 0, w.next, 0];
-    write(&mut all, op::CAPABILITY, &[1]); // Shader
+    let mut needs = vec![1]; // Shader
+    let mut names = Vec::new();
     if w.fours {
-        write(&mut all, op::CAPABILITY, &[6019]); // DotProduct
-        write(&mut all, op::CAPABILITY, &[6018]); // DotProductInput4x8BitPacked
-        write(&mut all, op::EXTENSION, &letters("SPV_KHR_integer_dot_product"));
+        needs.extend([6019, 6018]); // DotProduct, DotProductInput4x8BitPacked
+        names.push("SPV_KHR_integer_dot_product");
     }
+    if w.halves {
+        needs.extend([9, 4433]); // Float16, StorageBuffer16BitAccess
+        names.push("SPV_KHR_16bit_storage");
+    }
+    if w.bytes {
+        needs.push(39); // Int8
+    }
+    if w.grids {
+        needs.extend([6022, 5345]); // CooperativeMatrixKHR, VulkanMemoryModel
+        names.extend(["SPV_KHR_cooperative_matrix", "SPV_KHR_vulkan_memory_model"]);
+    }
+    needs.into_iter().for_each(|n| write(&mut all, op::CAPABILITY, &[n]));
+    names.into_iter().for_each(|name| write(&mut all, op::EXTENSION, &letters(name)));
     let mut maths = vec![w.maths];
     maths.extend(letters("GLSL.std.450"));
     write(&mut all, op::EXT_INST_IMPORT, &maths);
-    write(&mut all, op::MEMORY_MODEL, &[0, 1]); // Logical, GLSL450
+    write(&mut all, op::MEMORY_MODEL, &[0, if w.grids { 3 } else { 1 }]); // Logical, then Vulkan or GLSL450
     let mut entry = vec![5, main]; // GLCompute
     entry.extend(letters("main"));
     entry.extend(input);
@@ -389,6 +441,7 @@ impl<'a> Writer<'a> {
             "i32" => Kind::I32,
             "u32" => Kind::U32,
             "f32" => Kind::F32,
+            "f16" => Kind::F16,
             "vec2u" => Kind::of_two(Kind::U32),
             "vec2f" => Kind::of_two(Kind::F32),
             "vec3u" => Kind::Vector(Box::new(Kind::U32), 3),
@@ -406,9 +459,10 @@ impl<'a> Writer<'a> {
                 self.need(">")?;
                 Kind::Array(Box::new(of), count)
             }
-            name => match self.structs.iter().position(|(n, _)| *n == name) {
-                Some(i) => Kind::Struct(i),
-                None => return self.wrong(&format!("no type is called `{name}`")),
+            name => match (self.structs.iter().position(|(n, _)| *n == name), Kind::grid(name)) {
+                (Some(i), _) => Kind::Struct(i),
+                (None, Some(grid)) => grid,
+                (None, None) => return self.wrong(&format!("no type is called `{name}`")),
             },
         })
     }
@@ -456,6 +510,7 @@ impl<'a> Writer<'a> {
                         "uniform" => Class::Uniform,
                         "storage" => Class::Storage,
                         "private" => Class::Private,
+                        "workgroup" => Class::Group,
                         _ => return self.wrong("this kind of variable is new"),
                     };
                     let reads = self.eat(",") && self.take() == "read";
@@ -529,6 +584,20 @@ impl<'a> Writer<'a> {
             Kind::I32 => self.global(op::TYPE_INT, None, &[32, 1]),
             Kind::U32 => self.global(op::TYPE_INT, None, &[32, 0]),
             Kind::F32 => self.global(op::TYPE_FLOAT, None, &[32]),
+            Kind::F16 => {
+                self.halves = true;
+                self.global(op::TYPE_FLOAT, None, &[16])
+            }
+            Kind::I8 => {
+                self.bytes = true;
+                self.global(op::TYPE_INT, None, &[8, 1])
+            }
+            Kind::Grid(of, side) => {
+                self.grids = true;
+                let (of, group) = (self.ty(of), self.number(3)); // Subgroup
+                let (size, side) = (self.number(16), self.number(*side));
+                self.global(op::TYPE_GRID, None, &[of, group, size, size, side])
+            }
             Kind::Vector(of, n) => {
                 let of = self.ty(of);
                 self.global(op::TYPE_VECTOR, None, &[of, *n])
@@ -581,6 +650,12 @@ impl<'a> Writer<'a> {
             write(&mut self.globals, op::VARIABLE, &[ty, id, class as u32, zero]);
             return id;
         }
+        if class == Class::Group {
+            let ty = self.pointer(class, kind);
+            id = self.fresh();
+            write(&mut self.globals, op::VARIABLE, &[ty, id, class as u32]);
+            return id;
+        }
         let fields = match kind {
             Kind::Struct(i) => {
                 let fields = self.structs[*i].1.clone();
@@ -593,7 +668,11 @@ impl<'a> Writer<'a> {
                     None => {
                         let many = self.fresh();
                         write(&mut self.globals, op::TYPE_RUNTIME_ARRAY, &[many, key[1]]);
-                        let size = if let Kind::Vector(_, n) = **of { 4 * n } else { 4 };
+                        let size = match **of {
+                            Kind::Vector(_, n) => 4 * n,
+                            Kind::F16 => 2,
+                            _ => 4,
+                        };
                         write(&mut self.decorations, op::DECORATE, &[many, 6, size]); // ArrayStride
                         self.known.insert(key, many);
                         many
@@ -740,6 +819,10 @@ impl<'a> Writer<'a> {
                 self.line(op::STORE, &[id, value.id]);
                 self.name(name, Name::Place { id, kind: value.kind, class: Class::Function });
             }
+            "{" => {
+                self.at += 1;
+                return self.lines();
+            }
             "if" => return self.choice(),
             "loop" => {
                 self.at += 1;
@@ -787,7 +870,8 @@ impl<'a> Writer<'a> {
         if value.kind != kind {
             return self.wrong(&format!("a {:?} for a {kind:?}", value.kind));
         }
-        self.line(op::STORE, &[id, value.id]);
+        let seen = self.seen(&place, true);
+        self.line(op::STORE, &[&[id, value.id][..], &seen].concat());
         Ok(())
     }
 
@@ -884,7 +968,9 @@ impl<'a> Writer<'a> {
             if self.eat("[") {
                 let i = self.expr()?;
                 self.need("]")?;
-                let Kind::Array(of, _) = p.kind else { return self.wrong("this is not an array") };
+                let (Kind::Array(of, _) | Kind::Grid(of, _)) = p.kind else {
+                    return self.wrong("this is not an array");
+                };
                 (p.kind, _) = (*of, p.path.push(i.id));
             } else if self.eat(".") {
                 let (n, kind) = self.field(&p.kind)?;
@@ -1051,7 +1137,8 @@ impl<'a> Writer<'a> {
             Some(Name::Place { .. }) => {
                 let place = self.place()?;
                 let from = self.address(&place);
-                Ok(self.value(op::LOAD, place.kind, &[from]))
+                let seen = self.seen(&place, false);
+                Ok(self.value(op::LOAD, place.kind, &[&[from][..], &seen].concat()))
             }
             None => self.call(),
         }
@@ -1087,6 +1174,12 @@ impl<'a> Writer<'a> {
         if name.starts_with("atomic") {
             return self.atomic();
         }
+        if name == "store_sums" {
+            return self.store_grid();
+        }
+        if let Some(kind) = name.strip_prefix("load_").and_then(Kind::grid) {
+            return self.load_grid(kind);
+        }
         if name == "bitcast" {
             self.at += 1;
             self.need("<")?;
@@ -1095,7 +1188,8 @@ impl<'a> Writer<'a> {
             let x = self.one()?;
             return Ok(if x.kind == to { x } else { self.value(op::BITCAST, to, &[x.id]) });
         }
-        if !matches!(name, "i32" | "u32" | "f32" | "bool" | "vec2u" | "vec2f" | "array")
+        if !matches!(name, "i32" | "u32" | "f32" | "f16" | "bool" | "vec2u" | "vec2f" | "array")
+            && Kind::grid(name).is_none()
             && !self.structs.iter().any(|(n, _)| *n == name)
         {
             self.at += 1;
@@ -1128,8 +1222,14 @@ impl<'a> Writer<'a> {
     }
 
     fn convert(&mut self, x: Value, to: Kind) -> Done<Value> {
-        let code = match (&x.kind, &to) {
+        if let Kind::Grid(of, _) = &to
+            && x.kind == **of
+        {
+            return Ok(self.value(op::COMPOSITE_CONSTRUCT, to, &[x.id]));
+        }
+        let code = match (x.kind.part(), to.part()) {
             (a, b) if a == b => return Ok(x),
+            (Kind::F16, Kind::F32) | (Kind::F32, Kind::F16) => op::CONVERT_F,
             (Kind::I32, Kind::U32) | (Kind::U32, Kind::I32) => op::BITCAST,
             (Kind::I32, Kind::F32) => op::CONVERT_S_TO_F,
             (Kind::U32, Kind::F32) => op::CONVERT_U_TO_F,
@@ -1162,6 +1262,59 @@ impl<'a> Writer<'a> {
         })
     }
 
+    /// `load_left_f16(&a[from], step, 1)`: rows of 16 numbers that follow, `step`
+    /// after each other. With a 0 they are columns.
+    fn load_grid(&mut self, kind: Kind) -> Done<Value> {
+        self.at += 1;
+        self.need("(")?;
+        self.need("&")?;
+        let place = self.place()?;
+        let from = self.address(&place);
+        self.need(",")?;
+        let step = self.expr()?;
+        self.need(",")?;
+        let down = self.eat("0");
+        if !down {
+            self.need("1")?;
+        }
+        self.need(")")?;
+        let down = self.number(down as u32);
+        let seen = self.seen(&place, false);
+        Ok(self.value(op::LOAD_GRID, kind, &[&[from, down, step.id][..], &seen].concat()))
+    }
+
+    /// `store_sums(&a[from], step, 1, x)`: writes them the same way.
+    fn store_grid(&mut self) -> Done<Value> {
+        self.at += 1;
+        self.need("(")?;
+        self.need("&")?;
+        let place = self.place()?;
+        let from = self.address(&place);
+        self.need(",")?;
+        let step = self.expr()?;
+        self.need(",")?;
+        let down = self.eat("0");
+        if !down {
+            self.need("1")?;
+        }
+        self.need(",")?;
+        let x = self.expr()?;
+        self.need(")")?;
+        let down = self.number(down as u32);
+        self.line(op::STORE_GRID, &[from, x.id, down, step.id]);
+        Ok(Value { id: 0, kind: Kind::Void })
+    }
+
+    /// What a line that reads or writes a place says more, when the other turns of
+    /// the group have to see it after a barrier.
+    fn seen(&mut self, place: &Place, writes: bool) -> Vec<u32> {
+        if place.class != Class::Group {
+            return Vec::new();
+        }
+        // NonPrivatePointer, and MakePointerAvailable or MakePointerVisible.
+        vec![if writes { 0x28 } else { 0x30 }, self.number(2)]
+    }
+
     /// A function that every card has.
     fn known(&mut self, name: &str, args: &[Value]) -> Done<Value> {
         use Kind::{F32, I32, U32};
@@ -1180,6 +1333,16 @@ impl<'a> Writer<'a> {
                 let (code, back) = if name == "dot4I8Packed" { (op::S_DOT, I32) } else { (op::U_DOT, U32) };
                 // The last one says that a word has four numbers of 8 bits.
                 return Ok(self.value(code, back, &[ids[0], ids[1], 0]));
+            }
+            // The turns of the group wait for each other, and see what all wrote.
+            ("barrier", []) => {
+                let (group, order) = (self.number(2), self.number(0x108));
+                self.line(op::BARRIER, &[group, group, order]);
+                return Ok(Value { id: 0, kind: Kind::Void });
+            }
+            ("add_products", [_, _, sums]) => {
+                let signs = if *sums.part() == I32 { 15 } else { 0 };
+                return Ok(self.value(op::MULTIPLY_GRIDS, (*sums).clone(), &[&ids[..], &[signs]].concat()));
             }
             ("quantizeToF16", [F32]) => return Ok(self.value(op::QUANTIZE_TO_F16, F32, &ids)),
             ("abs", [F32]) => (F_ABS, F32),
@@ -1214,7 +1377,7 @@ impl<'a> Writer<'a> {
         if a.kind != b.kind && !(shifts && b.kind == Kind::U32) {
             return self.wrong(&format!("`{sign}` between a {:?} and a {:?}", a.kind, b.kind));
         }
-        let by_kind = |f: u32, s: u32, u: u32| match a.kind {
+        let by_kind = |f: u32, s: u32, u: u32| match a.kind.part() {
             Kind::F32 => Some(f),
             Kind::I32 => Some(s),
             Kind::U32 => Some(u),

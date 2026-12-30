@@ -785,8 +785,9 @@ fn runs_on_a_graphics_card() {
         let cores = run("off");
         assert_eq!(text(&cores.stderr), "");
         same("the cores", &text(&cores.stdout), &read(root(&format!("tests/run/{name}.out")))).unwrap();
-        // One with its own memory, and one without the products of four numbers.
-        for how in ["soft,say", "soft,apart,say", "soft,plain,say"] {
+        // One with its own memory, one without the products of four numbers, and one
+        // without those of matrices.
+        for how in ["soft,say", "soft,apart,say", "soft,plain,say", "soft,tiles,say"] {
             let out = run(how);
             same(how, &text(&out.stdout), &text(&cores.stdout)).unwrap();
             let said = text(&out.stderr);
@@ -802,7 +803,7 @@ fn runs_on_a_graphics_card() {
 }
 
 /// Programs for a card: how many loops it gets, and how many it gives back.
-const ON_A_CARD: [(&str, u32, u32); 8] = [
+const ON_A_CARD: [(&str, u32, u32); 11] = [
     ("gpu", 34, 2),
     ("fours", 9, 1),
     ("sure", 138, 0),
@@ -811,6 +812,9 @@ const ON_A_CARD: [(&str, u32, u32); 8] = [
     ("lent", 21, 0),
     ("mixed", 237, 0),
     ("pieces", 60, 0),
+    ("products", 30, 0),
+    ("heads", 13, 0),
+    ("fields", 43, 0),
 ];
 
 /// A library uses the card for the arrays of its host, and gives them back.

@@ -4,11 +4,13 @@
 //! column too, `xs[j * n + i]`, when the loop is on `0...n`, or several of them
 //! side by side, `xs[(j * n + i) * m + k]` where `k` is one of `0...m`. All of
 //! them can go after a start that is the same for all the turns, as in
-//! `xs[start + i]`.
+//! `xs[start + i]`. A row can also be used from some place on, as in
+//! `xs[i * n + from + j]`: the program then checks that it stays in the row.
 
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::BinOp;
+use crate::diag::Span;
 use crate::ir::*;
 
 /// What a turn has of an array from outside. Two turns never have the same
@@ -18,9 +20,27 @@ pub struct Place<'a> {
     shape: Shape<'a>,
     /// What comes before the first turn, for all of them.
     start: Sum<'a>,
-    /// That is right when none of these is 0: the rows are `k` times what a turn
-    /// has.
-    pub needs: Vec<&'a TExpr>,
+    /// What the program has to check for that to be right.
+    pub needs: Vec<Need<'a>>,
+}
+
+#[derive(Clone)]
+pub enum Need<'a> {
+    /// It is not 0: the rows are that many times what a turn has.
+    Some(&'a TExpr),
+    /// What a turn uses stays in its row.
+    Inside(Box<Inside<'a>>),
+}
+
+/// The elements of a row from the sum of `from` on: `last` more than the largest
+/// place of the counters has to stay in the `size` of the row.
+#[derive(Clone)]
+pub struct Inside<'a> {
+    pub at: Span,
+    pub from: Vec<Term<'a>>,
+    pub counters: Vec<Counter<'a>>,
+    pub last: i64,
+    pub size: Term<'a>,
 }
 
 impl PartialEq for Place<'_> {
@@ -83,8 +103,8 @@ impl Place<'_> {
 /// A product: a number, times what the program does not write as a number.
 #[derive(Clone)]
 pub struct Term<'a> {
-    times: i64,
-    by: Vec<&'a TExpr>,
+    pub times: i64,
+    pub by: Vec<&'a TExpr>,
 }
 
 impl PartialEq for Term<'_> {
@@ -133,7 +153,7 @@ pub struct Places<'a> {
 }
 
 /// A counter in an index: what it is multiplied by, and what it stays below.
-type Counter<'a> = (Term<'a>, &'a TExpr);
+pub type Counter<'a> = (Term<'a>, &'a TExpr);
 
 impl<'a> Places<'a> {
     /// `body` is what a turn does, and `own` are its variables.
@@ -170,8 +190,23 @@ impl<'a> Places<'a> {
             return Some(Place { shape, start, needs });
         }
         start.number = numbers.iter().try_fold(0i64, |sum, n| sum.checked_add(n.times))?;
-        let shape = self.shape(&rest, count, &mut needs)?;
-        Some(Place { shape, start, needs })
+        if let Some(shape) = self.shape(&rest, count, &mut needs) {
+            return Some(Place { shape, start, needs });
+        }
+        let inside = self.inside(&[&rest[..], &numbers[..]].concat(), start.parts, count, idx.span)?;
+        let shape = Shape::Row(inside.size.clone());
+        Some(Place { shape, start: Sum::default(), needs: vec![Need::Inside(Box::new(inside))] })
+    }
+
+    /// The row of a turn, used after `from` elements of it. Only the program knows if
+    /// that stays in the row.
+    fn inside(&self, sum: &[Term<'a>], from: Vec<Term<'a>>, count: usize, at: Span) -> Option<Inside<'a>> {
+        let (size, mut counters, end) = self.counters(sum, count)?;
+        for (_, count) in &mut counters {
+            *count = self.value(count);
+        }
+        let known = !from.is_empty() && counters.iter().all(|(_, count)| self.stays(count));
+        known.then_some(Inside { at, from, counters, last: end - 1, size })
     }
 
     /// The products of an index, where the last ones may be taken away.
@@ -189,7 +224,7 @@ impl<'a> Places<'a> {
 
     /// What the elements from this sum on are to the turn. A row starts at `i * n`,
     /// and what is added to that has to stay below `n`.
-    fn shape(&self, sum: &[Term<'a>], count: usize, needs: &mut Vec<&'a TExpr>) -> Option<Shape<'a>> {
+    fn shape(&self, sum: &[Term<'a>], count: usize, needs: &mut Vec<Need<'a>>) -> Option<Shape<'a>> {
         needs.clear();
         if count == 1 && matches!(sum, [t] if t.times == 1 && matches!(t.by[..], [e] if self.is_turn(e))) {
             return Some(Shape::Item);
@@ -206,7 +241,14 @@ impl<'a> Places<'a> {
         self.band(sum, count, needs)
     }
 
-    fn row(&self, sum: &[Term<'a>], count: usize, needs: &mut Vec<&'a TExpr>) -> Option<Term<'a>> {
+    fn row(&self, sum: &[Term<'a>], count: usize, needs: &mut Vec<Need<'a>>) -> Option<Term<'a>> {
+        let (row, counters, end) = self.counters(sum, count)?;
+        self.fits(&row, &counters, end, needs).then_some(row)
+    }
+
+    /// What the turn is multiplied by, the counters, and the end of what a number
+    /// adds.
+    fn counters(&self, sum: &[Term<'a>], count: usize) -> Option<(Term<'a>, Vec<Counter<'a>>, i64)> {
         let (mut row, mut counters, mut end) = (None, Vec::new(), count as i64);
         for mut term in sum.iter().cloned() {
             let counts = |e: &&TExpr| self.is_turn(e) || matches!(e.kind, TKind::Var(v) if self.loops.contains_key(&v));
@@ -224,13 +266,12 @@ impl<'a> Places<'a> {
                 _ => end = end.checked_add(term.known().filter(|n| *n >= 0)?)?,
             }
         }
-        let row = row?;
-        self.fits(&row, &counters, end, needs).then_some(row)
+        Some((row?, counters, end))
     }
 
     /// In `(j * n + i) * m + k`, what is left when the index is divided by `n * m`
     /// is a row of the table `i * m + k`.
-    fn band(&self, sum: &[Term<'a>], count: usize, needs: &mut Vec<&'a TExpr>) -> Option<Shape<'a>> {
+    fn band(&self, sum: &[Term<'a>], count: usize, needs: &mut Vec<Need<'a>>) -> Option<Shape<'a>> {
         let wide = self.product(self.wide?)?;
         let turn = |t: &&Term<'a>| t.by.iter().any(|e| self.is_turn(e));
         let mut size = sum.iter().find(turn)?.clone();
@@ -252,14 +293,22 @@ impl<'a> Places<'a> {
 
     /// Are the counters and the numbers up to `end` below `size`? One counter goes
     /// through its parts, and the others stay inside one of them.
-    fn fits(&self, size: &Term<'a>, counters: &[Counter<'a>], end: i64, needs: &mut Vec<&'a TExpr>) -> bool {
+    fn fits(&self, size: &Term<'a>, counters: &[Counter<'a>], end: i64, needs: &mut Vec<Need<'a>>) -> bool {
         if counters.is_empty() {
             // One element of each row, when they have some.
             if end == 1 && size.times > 0 {
-                needs.extend(&size.by);
+                needs.extend(size.by.iter().map(|e| Need::Some(e)));
                 return true;
             }
             return size.known().is_some_and(|size| end <= size);
+        }
+        // With numbers only, the largest place says it.
+        let most = |all: Option<i64>, (part, count): &Counter<'a>| {
+            let turns = self.product(self.value(count))?.known()?;
+            all?.checked_add(part.known().filter(|n| *n >= 0)?.checked_mul(turns.max(1) - 1)?)
+        };
+        if let (Some(size), Some(end)) = (size.known(), counters.iter().fold(Some(end), most)) {
+            return end <= size;
         }
         counters.iter().enumerate().any(|(i, (part, count))| {
             let mut others = counters.to_vec();
@@ -275,7 +324,7 @@ impl<'a> Places<'a> {
 
     /// Are there `count` parts, or more, in `size`? It can be many times them, by a
     /// number that then must not be 0.
-    fn has(&self, size: &Term<'a>, part: &Term<'a>, count: &'a TExpr, needs: &mut Vec<&'a TExpr>) -> bool {
+    fn has(&self, size: &Term<'a>, part: &Term<'a>, count: &'a TExpr, needs: &mut Vec<Need<'a>>) -> bool {
         // `1...n - 1` stays below `n` too.
         let mut count = self.value(count);
         while let TKind::Bin(BinOp::Sub, n, less) = &count.kind
@@ -301,7 +350,7 @@ impl<'a> Places<'a> {
             return true;
         }
         let left = whole().and_then(|all| times(&all));
-        needs.extend(left.iter().flatten());
+        needs.extend(left.iter().flatten().map(|e| Need::Some(e)));
         left.is_some()
     }
 

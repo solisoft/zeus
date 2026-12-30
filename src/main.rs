@@ -12,6 +12,7 @@ mod diag;
 mod editor;
 mod even;
 mod fmt;
+mod grids;
 mod held;
 mod ir;
 mod json;

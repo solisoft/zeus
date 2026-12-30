@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::ast::BinOp;
 use crate::ir::*;
-use crate::places::{Places, same};
+use crate::places::{Need, Places, same};
 use crate::sums;
 
 pub struct Tiles<'a> {
@@ -37,11 +37,19 @@ impl<'a> Tiles<'a> {
     /// the turns of the first loop are then tables, such as the heads of a language
     /// model, each with a product of matrices. A small table would leave most of
     /// the card without work.
+    ///
+    /// Without tiles, the turns of the three loops run at the same time when each one
+    /// has a loop of its own: a card waits long for each element, so it needs many
+    /// turns that wait together.
     pub fn inside(&self, own: &std::ops::Range<usize>, some: &[&TExpr]) -> Option<Tiles<'a>> {
         let some = [some, &[self.to]].concat();
         let small = |t: &Tiles| matches!(t.to.kind, TKind::Int(..32));
-        let t = find(self.var, own, &some, self.body).filter(|t| t.shared.is_some())?;
-        (simple(self.before) && !small(self) && !small(&t)).then_some(t)
+        let t = find(self.var, own, &some, self.body)?;
+        let good = match t.shared {
+            Some(_) => !small(self) && !small(&t),
+            None => self.shared.is_none() && t.body.iter().any(|s| matches!(s, TStmt::ForRange { .. })),
+        };
+        (simple(self.before) && good).then_some(t)
     }
 }
 
@@ -101,6 +109,10 @@ pub fn find<'a>(turn: usize, own: &std::ops::Range<usize>, some: &[&TExpr], line
         _ => {}
     });
     let written: HashSet<usize> = spots.keys().copied().collect();
+    let turns = match (&from.kind, &to.kind) {
+        (TKind::Int(from), TKind::Int(to)) => to.checked_sub(*from).and_then(|n| n.checked_add(*inclusive as i64)),
+        _ => None,
+    };
     walk(body, &mut |n| {
         let whole = |e: &TExpr| matches!(e.kind, TKind::Var(a) if written.contains(&a));
         match n {
@@ -117,7 +129,9 @@ pub fn find<'a>(turn: usize, own: &std::ops::Range<usize>, some: &[&TExpr], line
         }
     });
     good &= !spots.is_empty()
-        && spots.values().all(|all| values.apart(*var, all) || columns(*var, (from, to, *inclusive), some, body, all));
+        && spots
+            .values()
+            .all(|all| values.apart(*var, turns, all) || columns(*var, (from, to, *inclusive), some, body, all));
     if !good {
         return None;
     }
@@ -148,7 +162,7 @@ fn columns<'a>(
     });
     let wide = (!inclusive && matches!(from.kind, TKind::Int(0..))).then_some(to);
     let places = Places::new(var, own, wide, body);
-    let sure = |e: &&TExpr| some.iter().any(|n| same(e, n));
+    let sure = |n: &Need| matches!(n, Need::Some(e) if some.iter().any(|n| same(e, n)));
     let mut each = all.iter().map(|idx| places.of(idx, 1).filter(|p| p.needs.iter().all(sure)));
     let first = each.next().flatten();
     first.is_some_and(|first| each.all(|p| p.as_ref() == Some(&first)))
@@ -239,18 +253,35 @@ impl<'a> Values<'a> {
     }
 
     /// Do two turns of a loop on `var` always have other places than each other?
-    /// They do if all go by the same step, and stay in a window of that size.
-    fn apart(&self, var: usize, places: &[&TExpr]) -> bool {
-        let (mut common, mut low, mut high) = (None, i64::MAX, i64::MIN);
+    /// They do if all go by the same step, and stay in a window of that size. With a
+    /// few `turns`, there can be several such windows, as for the two halves of a row.
+    fn apart(&self, var: usize, turns: Option<i64>, places: &[&TExpr]) -> bool {
+        let mut common = None;
+        let mut windows = Vec::new();
         for e in places {
             let Some((rest, step, from, to)) = self.window(var, e) else { return false };
             if *common.get_or_insert_with(|| (rest.clone(), step)) != (rest, step) {
                 return false;
             }
-            (low, high) = (low.min(from), high.max(to));
+            if !windows.contains(&(from, to)) {
+                windows.push((from, to));
+            }
         }
-        let size = high.checked_sub(low);
-        common.is_some_and(|(_, step)| size.is_some_and(|size| size < step.saturating_abs()))
+        let Some((_, step)) = common else { return false };
+        let ends = |&(from, to): &(i64, i64)| from.abs().max(to.abs()) < 1 << 40;
+        if step.saturating_abs() > 1 << 40 || !windows.iter().all(ends) {
+            return false;
+        }
+        let low = windows.iter().map(|w| w.0).min().unwrap_or(0);
+        let high = windows.iter().map(|w| w.1).max().unwrap_or(0);
+        if high - low < step.abs() {
+            return true;
+        }
+        let Some(turns) = turns.filter(|n| *n <= 64 && windows.len() <= 16) else { return false };
+        (1..turns).all(|n| {
+            let far = n * step;
+            windows.iter().all(|a| windows.iter().all(|b| a.1 + far < b.0 || b.1 < a.0 + far))
+        })
     }
 
     /// A place as what does not change, a step, and the smallest and the largest

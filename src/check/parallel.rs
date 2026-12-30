@@ -9,7 +9,7 @@ use super::Checker;
 use crate::ast::*;
 use crate::diag::{Diag, Span};
 use crate::ir::*;
-use crate::places::{Place, Places};
+use crate::places::{Inside, Need, Place, Places, Term};
 
 /// The body of a loop, once checked.
 pub struct Turns {
@@ -107,10 +107,10 @@ impl Checker<'_> {
         let place = |idx: &'b TExpr, lanes: Option<&Ty>| {
             places.of(idx, lanes.and_then(Ty::lanes).map_or(1, |(_, count)| count))
         };
-        let mut needs: HashMap<usize, Vec<&TExpr>> = HashMap::new();
+        let mut needs: HashMap<usize, Vec<Need>> = HashMap::new();
         let mut mine = |arr: &TExpr, idx: &'b TExpr, lanes: Option<&Ty>| {
             let (v, place) = (outside(arr)?, place(idx, lanes)?);
-            needs.entry(v).or_default().extend(&place.needs);
+            needs.entry(v).or_default().extend(place.needs.iter().cloned());
             (*has.entry(v).or_insert_with(|| place.clone()) == place).then_some(v)
         };
         // An expression of the turn's own element, or of the length, is no risk.
@@ -185,14 +185,25 @@ impl Checker<'_> {
         if failed {
             return guards;
         }
-        let mut needs: Vec<&TExpr> = written.keys().flat_map(|v| needs.remove(v).unwrap_or_default()).collect();
-        needs.sort_by_key(|e| (e.span.start, e.span.end));
-        needs.dedup_by_key(|e| self.src.slice(e.span));
-        for e in needs {
+        let (mut some, mut rows) = (Vec::new(), Vec::new());
+        for need in written.keys().flat_map(|v| needs.remove(v).unwrap_or_default()) {
+            match need {
+                Need::Some(e) => some.push(e),
+                Need::Inside(row) => rows.push(row),
+            }
+        }
+        some.sort_by_key(|e| (e.span.start, e.span.end));
+        some.dedup_by_key(|e| self.src.slice(e.span));
+        for e in some {
             let zero = self.plain(TKind::Int(0), Ty::Int, span);
             let is_zero = TKind::Bin(BinOp::Eq, Box::new(e.clone()), Box::new(zero));
             let msg = format!("`{}` is 0: two turns would write the same element", self.src.slice(e.span));
             guards.push(self.stop_if(is_zero, &msg, span));
+        }
+        rows.sort_by_key(|row| (row.at.start, row.at.end));
+        rows.dedup_by_key(|row| self.src.slice(row.at));
+        for row in rows {
+            guards.push(self.stop_outside(&row, span));
         }
         for (&w, &at) in &written {
             let Ty::Array(t) = self.vars[w].ty.clone() else { continue };
@@ -237,6 +248,45 @@ impl Checker<'_> {
                 }
                 _ => false,
             }
+    }
+
+    /// Stops the program when what a turn uses is not all in its row.
+    fn stop_outside(&self, row: &Inside, span: Span) -> TStmt {
+        let int = |kind| self.plain(kind, Ty::Int, span);
+        let number = |n: i64| int(TKind::Int(n));
+        let bin = |op, a: TExpr, b: TExpr| TKind::Bin(op, Box::new(a), Box::new(b));
+        let product = |t: &Term| {
+            t.by.iter().fold(number(t.times), |all, e| match all.kind {
+                TKind::Int(1) => (*e).clone(),
+                _ => int(bin(BinOp::Mul, all, (*e).clone())),
+            })
+        };
+        let add = |a: TExpr, b: TExpr| match a.kind {
+            TKind::Int(0) => b,
+            _ => int(bin(BinOp::Add, a, b)),
+        };
+        let from = row.from.iter().fold(number(0), |all, t| add(all, product(t)));
+        let mut last = from.clone();
+        for (part, count) in &row.counters {
+            let turns = int(bin(BinOp::Sub, (*count).clone(), number(1)));
+            last = add(last, int(bin(BinOp::Mul, product(part), turns)));
+        }
+        last = add(last, number(row.last));
+        let size = product(&row.size);
+        let bool = |kind| Box::new(self.plain(kind, Ty::Bool, span));
+        let mut outside = TKind::Or(bool(bin(BinOp::Lt, from, number(0))), bool(bin(BinOp::Ge, last, size)));
+        // A loop without turns uses nothing.
+        for (_, count) in &row.counters {
+            let some = bin(BinOp::Gt, (*count).clone(), number(0));
+            outside = TKind::And(bool(some), bool(outside));
+        }
+        let text = |e: &TExpr| self.src.slice(e.span).to_string();
+        let msg = format!(
+            "`{}` goes out of the `{}` elements that each turn has: two turns would write the same element",
+            self.src.slice(row.at),
+            row.size.text(text)
+        );
+        self.stop_if(outside, &msg, span)
     }
 
     fn stop_if(&self, cond: TKind, msg: &str, span: Span) -> TStmt {
