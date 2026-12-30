@@ -24,8 +24,18 @@ struct Weights
   end
 
   # The same on the card, with what `shrink` gives.
-  def multiplied(out: Float32[], near: Int8[], steps: Float32[], start: Int, count: Int)
-    multiply(out, @small, @scales, near, steps, @rows, @columns / 32, start, count)
+  def multiplied(out: Float16[], near: Int8[], steps: Float32[], count: Int)
+    multiply(out, @small, @scales, near, steps, 1, @rows, @columns / 32, count, 0, count)
+  end
+
+  # The same for `groups` tables that have some rows already, and `room` for more.
+  def carried(out: Float16[], near: Int8[], steps: Float32[], groups: Int, room: Int, start: Int, count: Int)
+    multiply(out, @small, @scales, near, steps, groups, @rows / groups, @columns / 32, room, start, count)
+  end
+
+  # And added to `out`.
+  def added(out: Float32[], near: Int8[], steps: Float32[], count: Int)
+    multiply_more(out, @small, @scales, near, steps, @rows, @columns / 32, count)
   end
 
   # What each part of a row gives, for one piece alone.
@@ -128,6 +138,26 @@ struct Desk
   scores: Float32[]
 end
 
+# The same where it works on many pieces: `TOGETHER` of them at most. What one
+# step gives to the next one.
+struct Bench
+  given: Float32[]
+  x: Float32[]
+  scales: Float32[]
+  levels: Float32[]
+  more: Float32[]
+  squares: Float32[]
+  near: Int8[]
+  steps: Float32[]
+  one: Float16[]
+  two: Float16[]
+  taken: Float32[]
+  asked: Float16[]
+  rows: Float16[]
+  bests: Float32[]
+  sums: Float32[]
+end
+
 struct Model
   # The numbers that stand for a piece, the heads that look back, those that share
   # what is answered, and the size of a head.
@@ -144,8 +174,11 @@ struct Model
   last: Float32[]
   out: Weights
   room: Int
+  # The rows of the tables: the card fills up what it reads to whole blocks.
+  lines: Int
   seen: Int
   desk: Desk
+  bench: Bench
 
   # What the model makes of the last one of some more pieces.
   def read(pieces: Int[]) -> Float32[]
@@ -157,7 +190,9 @@ struct Model
       if some.length == 1 and GPU.ready?
         out = @_read_one(some[0])
       elsif GPU.ready?
-        out = @_read_on_card(some)
+        @_read_on_card(some)
+        out = @_last_of(some.length) if from + some.length == pieces.length
+        @seen += some.length
       else
         out = @_read(some)
       end
@@ -193,104 +228,125 @@ struct Model
 
   # The same as `_read`, for one piece, on the graphics card.
   def _read_one(piece: Int) -> Float32[]
-    seen = @seen
+    @pieces.row(@desk.x, 0, piece)
+    for layer in @layers
+      @_step(layer, @seen)
+    end
+    @seen += 1
+    @_leveled
+  end
+
+  # What comes out of the last layer, for the piece that is on the desk.
+  def _leveled -> Float32[]
+    d = @desk
+    squares_of(d.squares, d.x, @width / 32)
+    level_one(d.last, d.x, d.squares, @last, @small, @width / 32)
+    d.last
+  end
+
+  # One layer for one piece, after `seen` others.
+  def _step(layer: Layer, seen: Int)
     past = seen + 1
     heads = @heads
     groups = @groups
     part = @part
     d = @desk
     x = d.x
-    @pieces.row(x, 0, piece)
     blocks = @width / 32
-    for layer in @layers
-      squares_of(d.squares, x, blocks)
-      shrink_one(d.near, d.steps, x, layer.before, blocks)
-      layer.asks.parts(d.sums, d.near, d.steps)
-      layer.answers.parts(d.more, d.near, d.steps)
-      layer.carries.parts(d.most, d.near, d.steps)
-      level_rows(d.asked, d.sums, heads * part, blocks / EACH, d.squares, @small, blocks)
-      level_rows(d.answer, d.more, groups * part, blocks / EACH, d.squares, @small, blocks)
-      level_rows(d.carry, d.most, groups * part, blocks / EACH, d.squares, @small, blocks)
-      turn_one(d.turned, d.asked, layer.asks_level, @small, @across, @along, part / 2, seen, heads)
-      turn_one(d.keep, d.answer, layer.answers_level, @small, @across, @along, part / 2, seen, groups)
-      keep(layer.carried, seen * groups * part, d.carry, groups * part)
-      keep(layer.answered, seen * groups * part, d.keep, groups * part)
-      match_one(d.rows, d.turned, layer.answered, heads / groups, groups, part, past)
-      chances(d.chances, d.rows, past, heads)
-      take_one(d.taken, d.chances, layer.carried, heads / groups, groups, part, past)
-      shrink(d.near, d.steps, d.taken, heads * part / 32)
-      layer.joins.parts(d.sums, d.near, d.steps)
-      add_rows(x, d.sums, @width, heads * part / 32 / EACH)
-
-      squares_of(d.squares, x, blocks)
-      shrink_one(d.near, d.steps, x, layer.middle, blocks)
-      layer.gate.parts(d.more, d.near, d.steps)
-      layer.up.parts(d.sums, d.near, d.steps)
-      gated_rows(d.taken, d.sums, d.more, layer.up.rows, blocks / EACH, d.squares, @small, blocks)
-      shrink(d.near, d.steps, d.taken, layer.up.rows / 32)
-      layer.down.parts(d.sums, d.near, d.steps)
-      add_rows(x, d.sums, @width, layer.up.rows / 32 / EACH)
-    end
-    @seen = past
     squares_of(d.squares, x, blocks)
-    level_one(d.last, x, d.squares, @last, @small, blocks)
-    d.last
+    shrink_one(d.near, d.steps, x, layer.before, blocks)
+    layer.asks.parts(d.sums, d.near, d.steps)
+    layer.answers.parts(d.more, d.near, d.steps)
+    layer.carries.parts(d.most, d.near, d.steps)
+    level_rows(d.asked, d.sums, heads * part, blocks / EACH, d.squares, @small, blocks)
+    level_rows(d.answer, d.more, groups * part, blocks / EACH, d.squares, @small, blocks)
+    level_rows(d.carry, d.most, groups * part, blocks / EACH, d.squares, @small, blocks)
+    turn_one(d.turned, d.asked, layer.asks_level, @small, @across, @along, part / 2, seen, heads)
+    turn_one(d.keep, d.answer, layer.answers_level, @small, @across, @along, part / 2, seen, groups)
+    keep(layer.carried, @lines, seen, d.carry, groups, part)
+    keep(layer.answered, @lines, seen, d.keep, groups, part)
+    match_one(d.rows, d.turned, layer.answered, heads / groups, groups, part, @lines, past)
+    chances_one(d.chances, d.rows, past, heads)
+    take_one(d.taken, d.chances, layer.carried, heads / groups, groups, part, @lines, past)
+    shrink(d.near, d.steps, d.taken, heads * part / 32)
+    layer.joins.parts(d.sums, d.near, d.steps)
+    add_rows(x, d.sums, @width, heads * part / 32 / EACH)
+
+    squares_of(d.squares, x, blocks)
+    shrink_one(d.near, d.steps, x, layer.middle, blocks)
+    layer.gate.parts(d.more, d.near, d.steps)
+    layer.up.parts(d.sums, d.near, d.steps)
+    gated_rows(d.taken, d.sums, d.more, layer.up.rows, blocks / EACH, d.squares, @small, blocks)
+    shrink(d.near, d.steps, d.taken, layer.up.rows / 32)
+    layer.down.parts(d.sums, d.near, d.steps)
+    add_rows(x, d.sums, @width, layer.up.rows / 32 / EACH)
   end
 
-  # The same as `_read`, on the graphics card.
-  def _read_on_card(pieces: Int[]) -> Float32[]
+  # The same as `_read`, on the graphics card. What comes out of the last layer but
+  # one stays there: `_last_of` only needs one piece of it.
+  def _read_on_card(pieces: Int[])
     count = pieces.length
-    past = @seen + count
-    let x: Float32[] = Array.new(count * @width, 0)
-    for t in 0...count
-      @pieces.row(x, t * @width, pieces[t])
-    end
-    # What the steps give to each other, with room for the largest one.
+    seen = @seen
+    # The card multiplies matrices of 16 by 16: a table has some more at its ends.
+    across = [(count + BLOCK - 1) / BLOCK * BLOCK, 64].max
     heads = @heads
     groups = @groups
     shared = heads / groups
     part = @part
-    most = [@layers[0].up.rows, heads * part].max * count
-    let made: Float32[] = Array.new(x.length, 0)
-    let scales: Float32[] = Array.new(count, 0)
-    let near: Int8[] = Array.new(most, 0)
-    let steps: Float32[] = Array.new(most / 32, 0)
-    let one: Float32[] = Array.new(most, 0)
-    let two: Float32[] = Array.new(most, 0)
-    let rows: Float32[] = Array.new(count * heads * past, 0)
-    let parts: Float32[] = Array.new(rows.length, 0)
-    blocks = @width / 32
-    for layer in @layers
-      scales_of(scales, x, @width, @small, count)
-      shrink_level(near, steps, x, scales, layer.before, blocks, count)
-      layer.asks.multiplied(one, near, steps, 0, count)
-      turn(two, one, layer.asks_level, @small, @across, @along, part / 2, @seen, 0, heads, count)
-      layer.answers.multiplied(one, near, steps, 0, count)
-      turn(made, one, layer.answers_level, @small, @across, @along, part / 2, @seen, 0, groups, count)
-      keep(layer.answered, @seen * groups * part, made, count * groups * part)
-      layer.carries.multiplied(one, near, steps, 0, count)
-      keep(layer.carried, @seen * groups * part, one, count * groups * part)
-      for h in 0...shared
-        match_all(rows, two, layer.answered, h, shared, groups, part, @seen, past, count)
-      end
-      chances(parts, rows, past, heads * count)
-      for h in 0...shared
-        take_all(one, parts, layer.carried, h, shared, groups, part, past, count)
-      end
-      shrink(near, steps, one, count * heads * part / 32)
-      layer.joins.multiplied(made, near, steps, 0, count)
-      add(x, made, x.length)
-
-      scales_of(scales, x, @width, @small, count)
-      shrink_level(near, steps, x, scales, layer.middle, blocks, count)
-      layer.gate.multiplied(one, near, steps, 0, count)
-      layer.up.multiplied(two, near, steps, 0, count)
-      shrink_gated(near, steps, two, one, count * layer.up.rows / 32)
-      layer.down.multiplied(made, near, steps, 0, count)
-      add(x, made, x.length)
+    t = @bench
+    x = t.x
+    for n in 0...count
+      @pieces.row(t.given, n * @width, pieces[n])
     end
-    @seen = past
-    _level(x.slice(x.length - @width), @last, @small)
+    copy(x, t.given, across * @width)
+    blocks = @width / 32
+    for l in 0...@layers.length
+      layer = @layers[l]
+      shrink_level(t.near, t.steps, t.squares, x, layer.before, blocks, across)
+      level_steps(t.steps, t.squares, @small, blocks, across)
+      ends = l == @layers.length - 1
+      layer.answers.multiplied(t.one, t.near, t.steps, across)
+      layer.asks.multiplied(t.two, t.near, t.steps, across) unless ends
+      layer.carries.carried(layer.carried, t.near, t.steps, groups, @lines, seen, across)
+      squares_of_heads(t.squares, t.one, across * groups)
+      squares_of_heads(t.sums, t.two, across * heads) unless ends
+      levels_of_heads(t.levels, t.squares, @small, across * groups)
+      levels_of_heads(t.more, t.sums, @small, across * heads) unless ends
+      turn_answers(layer.answered, t.one, t.levels, layer.answers_level, @across, @along, seen, groups, @lines, across)
+      turn_asked(t.asked, t.two, t.more, layer.asks_level, @across, @along, seen, heads, across) unless ends
+      break if ends
+
+      for h in 0...shared
+        from = 0
+        while from < across
+          some = [CHUNK, across - from].min
+          wide = (seen + [from + some, count].min + BLOCK - 1) / BLOCK * BLOCK
+          match_all(t.rows, t.asked, layer.answered, h, shared, groups, part, @lines, seen, wide, across, from, some)
+          best_of(t.sums, t.rows, groups * wide / BLOCK, some)
+          best_of_all(t.bests, t.sums, wide / BLOCK, groups, some)
+          likely(t.rows, t.sums, t.bests, groups * wide / BLOCK, some)
+          scales_of_all(t.scales, t.sums, wide / BLOCK, groups, some)
+          take_all(t.taken, t.rows, t.scales, layer.carried, h, shared, groups, part, @lines, wide, from, some)
+          from += some
+        end
+      end
+      shrink(t.near, t.steps, t.taken, across * heads * part / 32)
+      layer.joins.added(x, t.near, t.steps, across)
+
+      shrink_level(t.near, t.steps, t.squares, x, layer.middle, blocks, across)
+      level_steps(t.steps, t.squares, @small, blocks, across)
+      layer.gate.multiplied(t.one, t.near, t.steps, across)
+      layer.up.multiplied(t.two, t.near, t.steps, across)
+      shrink_gated(t.near, t.steps, t.two, t.one, across * layer.up.rows / 32)
+      layer.down.added(x, t.near, t.steps, across)
+    end
+  end
+
+  # What the model makes of the last one of some pieces, once they are read.
+  def _last_of(count: Int) -> Float32[]
+    row_of(@desk.x, @bench.x, count - 1, @width)
+    @_step(@layers[@layers.length - 1], @seen + count - 1)
+    @_leveled
   end
 
   def _read(pieces: Int[]) -> Float32[]
@@ -318,10 +374,15 @@ struct Model
     _level_and_turn(answer, layer.answers_level, @small, @across, @along, seen, count)
     answered = layer.answered
     carried = layer.carried
-    size = @groups * part
-    for i in 0...count * size
-      answered[seen * size + i] = answer[i].to_f16
-      carried[seen * size + i] = carry[i].to_f16
+    groups = @groups
+    room = @lines
+    for t in 0...count
+      for g in 0...groups
+        for i in 0...part
+          answered[(g * room + seen + t) * part + i] = answer[(t * groups + g) * part + i].to_f16
+          carried[(g * room + seen + t) * part + i] = carry[(t * groups + g) * part + i].to_f16
+        end
+      end
     end
 
     heads = @heads
@@ -330,12 +391,12 @@ struct Model
     parallel for n in 0...count * heads
       # One head of one piece, which sees those up to itself.
       past = seen + n / heads + 1
-      at = n % heads / shared * part
+      at = n % heads / shared * room
       let row: Float32[] = Array.new(past, 0)
       let one: Float32[] = Array.new(part, 0)
       for u in 0...past
         for i in 0...part
-          one[i] = answered[u * size + at + i]
+          one[i] = answered[(at + u) * part + i]
         end
         row[u] = asked.slice(n * part, n * part + part).dot(one).to_f32
       end
@@ -344,7 +405,7 @@ struct Model
       for u in 0...past
         by = row[u]
         for i in 0...part
-          mine[i] += by * carried[u * size + at + i]
+          mine[i] += by * carried[(at + u) * part + i]
         end
       end
       for i in 0...part
@@ -458,18 +519,24 @@ def _weights(file: Gguf, name: String) -> Weights
   Weights.new(rows: t.sizes[1], columns: t.sizes[0], small: small, scales: scales)
 end
 
-# The model of a file, for a text of `room` pieces at most.
-def model_of(file: Gguf, room: Int) -> Model
+const CHUNK = 128
+
+# The model of a file, for a text of `most` pieces.
+def model_of(file: Gguf, most: Int) -> Model
+  room = (most + BLOCK - 1) / BLOCK * BLOCK
   kind = file.texts["general.architecture"]
   throw "the model is a `#{kind}`, and this program knows `qwen3`" if kind != "qwen3"
 
   part = file.int("qwen3.attention.key_length")
+  throw "the heads of the model have #{part} numbers, and this program knows #{HEAD}" if part != HEAD
+
   groups = file.int("qwen3.attention.head_count_kv")
   base = file.number("qwen3.rope.freq_base")
   half = part / 2
-  let across: Float32[] = Array.new(room * half, 0)
-  let along: Float32[] = Array.new(room * half, 0)
-  parallel for place in 0...room
+  lines = room + 3 * BLOCK
+  let across: Float32[] = Array.new(lines * half, 0)
+  let along: Float32[] = Array.new(lines * half, 0)
+  parallel for place in 0...lines
     for i in 0...half
       angle = place / base.pow(2.0 * i / part)
       across[place * half + i] = Math.cos(angle).to_f32
@@ -492,8 +559,8 @@ def model_of(file: Gguf, room: Int) -> Model
         gate: _weights(file, at + "ffn_gate.weight"),
         up: _weights(file, at + "ffn_up.weight"),
         down: _weights(file, at + "ffn_down.weight"),
-        answered: Array.new(room * groups * part, 0),
-        carried: Array.new(room * groups * part, 0)
+        answered: Array.new(lines * groups * part, 0),
+        carried: Array.new(lines * groups * part, 0)
     )
     )
   end
@@ -525,6 +592,23 @@ def model_of(file: Gguf, room: Int) -> Model
     chances: Array.new(heads * room, 0),
     scores: Array.new(out.rows, 0)
   )
+  bench = Bench.new(
+    given: Array.new(TOGETHER * width, 0),
+    x: Array.new(TOGETHER * width, 0),
+    scales: Array.new(TOGETHER * heads, 0),
+    levels: Array.new(TOGETHER * heads, 0),
+    more: Array.new(TOGETHER * heads, 0),
+    squares: Array.new(TOGETHER * [width / 32, heads * HEAD / 16].max, 0),
+    near: Array.new(TOGETHER * wide, 0),
+    steps: Array.new(TOGETHER * wide / 32, 0),
+    one: Array.new(TOGETHER * wide, 0),
+    two: Array.new(TOGETHER * wide, 0),
+    taken: Array.new(TOGETHER * heads * part, 0),
+    asked: Array.new(TOGETHER * heads * part, 0),
+    rows: Array.new(TOGETHER * heads * room, 0),
+    bests: Array.new(TOGETHER * heads * room / BLOCK, 0),
+    sums: Array.new(TOGETHER * heads * room / BLOCK, 0)
+  )
   model = Model.new(
     width: width,
     heads: heads,
@@ -538,8 +622,10 @@ def model_of(file: Gguf, room: Int) -> Model
     last: file.floats("output_norm.weight"),
     out: out,
     room: room,
+    lines: lines,
     seen: 0,
-    desk: desk
+    desk: desk,
+    bench: bench
   )
   model.start if GPU.ready?
   model

@@ -88,7 +88,7 @@ The capital of France is **Paris**.
 read 19 pieces, 403 a second; wrote 9, 83 a second
 ```
 
-A piece is a word, or a part of one. The program is 1,500 lines of Zeus, and an executable of 0.6 MB, and takes 1.2 GB of memory. With a graphics card the model runs there, and on the cores without one.
+A piece is a word, or a part of one. The program is 1,700 lines of Zeus, and an executable of 1.2 MB, and takes 1.2 GB of memory. With a graphics card the model runs there, and on the cores without one.
 
 | File | |
 |---|---|
@@ -100,7 +100,7 @@ A piece is a word, or a part of one. The program is 1,500 lines of Zeus, and an 
 | `write.zs` | answers a question |
 | `vector.zs` | a text as a vector, with a model made for that, such as Qwen3-Embedding |
 
-[Performance](/docs/performance#a-language-model) compares it with Ollama, which is faster. Take Ollama to run many models. This one is there to be read, and changed, and to go in a program of yours without anything beside it.
+[Performance](/docs/performance#a-language-model) compares it with Ollama: this one reads a text faster, and writes a little slower. Take Ollama to run many models. This one is there to be read, and changed, and to go in a program of yours without anything beside it.
 
 ### In a web page
 

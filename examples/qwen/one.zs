@@ -142,23 +142,26 @@ def turn_one(
   end
 end
 
-# What the next pieces need, in 16 bits: they read all of it, each time.
-def keep(kept: Float16[], first: Int, x: Float32[], count: Int)
-  gpu for i in 0...count
-    kept[first + i] = x[i].to_f16
+# What the next pieces need, in 16 bits: they read all of it, each time. Each group
+# has a table with `room` for that many pieces.
+def keep(kept: Float16[], room: Int, seen: Int, x: Float32[], groups: Int, part: Int)
+  gpu for g in 0...groups
+    for i in 0...part
+      kept[(g * room + seen) * part + i] = x[g * part + i].to_f16
+    end
   end
 end
 
 # How well what each head asks goes with the answer of each piece so far. The
 # heads are by groups of `shared`, which have the same answers.
-def match_one(rows: Float32[], asked: Float32[], answered: Float16[], shared: Int, groups: Int, part: Int, past: Int)
+def match_one(rows: Float32[], asked: Float32[], answered: Float16[], shared: Int, groups: Int, part: Int, room: Int, past: Int)
   scale = 1 / part.to_f32.sqrt
   gpu for g in 0...groups
     for u in 0...past
       for h in 0...shared
         let sum: Float32 = 0
         for i in 0...part
-          sum += asked[(g * shared + h) * part + i] * answered[(u * groups + g) * part + i]
+          sum += asked[(g * shared + h) * part + i] * answered[(g * room + u) * part + i]
         end
         rows[(g * shared + h) * past + u] = sum * scale
       end
@@ -166,14 +169,32 @@ def match_one(rows: Float32[], asked: Float32[], answered: Float16[], shared: In
   end
 end
 
+# From scores to parts that add up to 1, for each head.
+def chances_one(out: Float32[], rows: Float32[], past: Int, heads: Int)
+  gpu for h in 0...heads
+    let best: Float32 = -1000000
+    for u in 0...past
+      best = [best, rows[h * past + u]].max
+    end
+    let sum: Float32 = 0
+    for u in 0...past
+      sum += Math.exp(rows[h * past + u] - best)
+    end
+    by = 1 / sum
+    for u in 0...past
+      out[h * past + u] = Math.exp(rows[h * past + u] - best) * by
+    end
+  end
+end
+
 # What the heads take from the pieces so far.
-def take_one(taken: Float32[], rows: Float32[], carried: Float16[], shared: Int, groups: Int, part: Int, past: Int)
+def take_one(taken: Float32[], rows: Float32[], carried: Float16[], shared: Int, groups: Int, part: Int, room: Int, past: Int)
   gpu for g in 0...groups
     for i in 0...part
       for h in 0...shared
         let sum: Float32 = 0
         for u in 0...past
-          sum += rows[(g * shared + h) * past + u] * carried[(u * groups + g) * part + i]
+          sum += rows[(g * shared + h) * past + u] * carried[(g * room + u) * part + i]
         end
         taken[(g * shared + h) * part + i] = sum
       end

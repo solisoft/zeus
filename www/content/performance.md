@@ -127,11 +127,22 @@ A small transformer in Zeus writes [as fast as the same one in C](/docs/model#co
 
 | | Zeus, 8 cores | Zeus, card | Ollama, card |
 |---|---:|---:|---:|
-| Writes, pieces a second | 62 | 86 | 99 |
-| Reads a text of 575 pieces, pieces a second | 123 | 1,700 | 3,400 |
+| Writes, pieces a second | 56 | 88 | 99 |
+| Reads a text of about 600 pieces, pieces a second | 124 | 3,532 | 2,790 |
 | Opens the model | 0.35 s | 0.5 s | 0.6 s |
 
-Ollama is faster at both. To write a piece, the card reads all the 634 MB of the model, and its memory sets the pace: these reads take 9 of the 11.6 ms in Zeus. To read a text, it takes up to 256 pieces at a time and computes more than it reads: Ollama does that twice as fast.
+Zeus reads faster and Ollama writes faster. To write a piece, the card reads all the 634 MB of the model, and its memory sets the pace: these reads take 9 of the 11.4 ms in Zeus. To read a text, it takes up to 256 pieces at a time and computes more than it reads. For texts of other sizes, in pieces a second:
+
+| Pieces | Zeus | Ollama | Zeus, one text after the other | Ollama, the same |
+|---:|---:|---:|---:|---:|
+| 27 | 752 | 877 | 979 | 869 |
+| 52 | 1,491 | 1,329 | 1,926 | 1,747 |
+| 136 | 2,319 | 1,723 | 3,829 | 2,623 |
+| 611 | 3,532 | 2,790 | 5,009 | 3,612 |
+| 1,419 | 3,791 | 3,031 | 4,310 | 3,293 |
+| 3,501 | 2,895 | 2,656 | 3,063 | 2,684 |
+
+In the first two columns the card rests 1.2 s before each text, as between two questions, and it needs 0.15 s to reach its full speed again. These are the medians of 7 turns, where the two programs take the same texts one after the other. Below 45 pieces or so, a question of one line, Ollama is as fast or a few milliseconds ahead. The two do not always write the same first piece: when two are almost as likely, the last digits decide.
 
 ```bash
 zeus build examples/qwen/write.zs --native -o write
