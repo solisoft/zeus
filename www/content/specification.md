@@ -110,11 +110,13 @@ block       = choice
 choice      = "if" expression NEWLINE lines
               { "elsif" expression NEWLINE lines } [ "else" NEWLINE lines ] "end"
             | "unless" expression NEWLINE lines [ "else" NEWLINE lines ] "end"
-            | "case" [ expression ] NEWLINE when { when } [ "else" way ] "end"
+            | "case" expression NEWLINE when { when } [ "else" way ] "end"
+            | "case" NEWLINE where { where } [ "else" way ] "end"
             | "match" expression NEWLINE { arm ( "," [ NEWLINE ] | NEWLINE ) } [ arm ] "end"
             | "try" NEWLINE lines ( catch [ finally ] | finally ) "end"
-when        = "when" test { "," [ NEWLINE ] test }
-              ( "then" statement NEWLINE | NEWLINE lines )
+when        = "when" test { "," [ NEWLINE ] test } does
+where       = "when" expression { "," [ NEWLINE ] expression } does
+does        = "then" statement NEWLINE | NEWLINE lines
 way         = statement NEWLINE | NEWLINE lines
 test        = expression [ ( ".." | "..." ) expression ]
 arm         = pattern { "|" [ NEWLINE ] pattern } [ "if" expression ] "=>" [ NEWLINE ]
@@ -158,6 +160,7 @@ What the rules do not say:
 
 - `{` starts a block right after the `)` of a call, and when `|` follows it. Anywhere else it starts a hash.
 - When a statement starts with `if`, `unless`, `case`, `match` or `try`, it ends with its `end`. To go on, as in `(match n … end) + 1`, write parentheses.
+- Right after `return`, `if` and `unless` start a condition, as in `return if done`. To return what an `if` gives, write parentheses around it.
 - `<` after a name that starts with a capital opens types if they close right before a `.`. If not, it compares.
 - `>>` closes two lists of types at once.
 - The key of a hash is not a name alone before a `:`, since it could be read as a text. Write `{"a": 1}`, or `{a => 1}`.

@@ -69,6 +69,11 @@ INT, FLOAT, BOOL, INTS = "Int", "Float", "Bool", "Int[]"
 IN_C = {INT: "Int", FLOAT: "double", BOOL: "int", INTS: "Ints *"}
 
 
+def each(i, x):
+    """The loop of `map` and the others in C: what a block adds to the array is not visited."""
+    return f"for (Int {i} = 0, {i}n = {x}->len; {i} < {i}n && {i} < {x}->len; {i}++)"
+
+
 class Program:
     def __init__(self, r):
         self.r = r
@@ -141,10 +146,10 @@ class Program:
         t = self.temp(INT, "0")
         i = self.new("i")
         if self.r.random() < 0.4:
-            self.c.append(f"for (Int {i} = 0; {i} < {x}->len; {i}++) {t} = add({t}, {x}->at[{i}]);")
+            self.c.append(f"{each(i, x)} {t} = add({t}, {x}->at[{i}]);")
             return f"{a}.sum", t
         s, e = self.new("s"), self.new("e")
-        self.c.append(f"for (Int {i} = 0; {i} < {x}->len; {i}++) {{ Int {s} = {t}, {e} = {x}->at[{i}];")
+        self.c.append(f"{each(i, x)} {{ Int {s} = {t}, {e} = {x}->at[{i}];")
         body, y = self.value(INT, [*vs, (s, INT, False), (e, INT, False)], deep + 2)
         self.c.append(f"{t} = {y}; }}")
         return f"{a}.reduce(fn({s}, {e}) {body}, 0)", t
@@ -205,7 +210,7 @@ class Program:
             return call
         a, x = self.value(INTS, vs, deep + 1)
         t, i, e = self.temp(INTS, "none()"), self.new("i"), self.new("e")
-        self.c.append(f"for (Int {i} = 0; {i} < {x}->len; {i}++) {{ Int {e} = {x}->at[{i}];")
+        self.c.append(f"{each(i, x)} {{ Int {e} = {x}->at[{i}];")
         if r.random() < 0.5:
             body, y = self.value(INT, [*vs, (e, INT, False)], deep + 1)
             self.c.append(f"push({t}, {y}); }}")

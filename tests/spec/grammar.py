@@ -199,6 +199,8 @@ def check_names(tree, rules):
 
 # A statement that starts with one of these words is only that.
 CHOICES = ("if", "unless", "case", "match", "try")
+# A `return` without a value, and its condition.
+CONDITIONS = (["return", "if"], ["return", "unless"])
 # Names that mean something in some places only.
 SPECIAL = ("fn", "then", "begin", "keep", "parallel", "gpu", "Fn")
 
@@ -253,6 +255,8 @@ class Reader:
         if kind == "or":
             return set().union(*(self.ends(t, i) for t in tree[1:]))
         if kind == "then":
+            if tree[1] == ("word", "return") and [w[0] for w in self.all[i : i + 2]] in CONDITIONS:
+                return {i + 1}
             here = {i}
             for t in tree[1:]:
                 here = set().union(*(self.ends(t, j) for j in here)) if here else here
@@ -336,6 +340,8 @@ class Maker:
             self.make(self.rules[tree[1]], room - 1)
             if tree[1] == "simple" and self.out[start] in CHOICES:
                 self.out[start:] = ["next"]
+            if tree[1] == "simple" and self.out[start : start + 2] in CONDITIONS:
+                self.out[start:] = ["return"]
         elif kind == "or":
             ways = [t for t in tree[1:] if self.least(t) <= max(room, min(map(self.least, tree[1:])))]
             self.make(r.choice(ways), room)
