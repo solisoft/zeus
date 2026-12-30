@@ -71,6 +71,91 @@ def compact(r, k, ask, line):
     ask(f"({F}.sum - ({sum(f)!r})).abs < 0.5", "true")
 
 
+TOP = 2**63
+
+
+class TooLarge(Exception):
+    pass
+
+
+def fits(x):
+    if not -TOP <= x < TOP:
+        raise TooLarge
+    return x
+
+
+def at(xs, i):
+    if i >= len(xs):
+        raise IndexError(i)
+    return xs[i]
+
+
+def total(r, k, line):
+    """A loop that adds up small numbers, and what it gives: its totals, or why it
+    stops. It is a function, so that the compiler knows nothing of its numbers."""
+    kinds = [r.choice(list(KINDS)[:4]) for _ in range(2)]
+    n = r.choice([1, 5, 32, 100, 1000, 140_000])
+    tables = []
+    for name, kind in zip("ab", kinds):
+        low, high, to = KINDS[kind]
+        most = r.choice([low, high, r.randint(low, high)])
+        xs = [most] * n
+        line(f"let {name}{k}: {kind}[] = Array.new({n}, {most})")
+        for _ in range(3):
+            i, x = r.randrange(n), r.randint(low, high)
+            xs[i] = x
+            line(f"{name}{k}[{i}] = ({x}).{to}")
+        tables.append(xs)
+    a, b = tables
+    number = r.randint(-300, 300)
+    # The text of an expression, and what it is at a turn.
+    ways = [
+        ("a[from + i] * b[i]", lambda f, i: fits(at(a, f + i) * at(b, i))),
+        ("a[i]", lambda f, i: at(a, i)),
+        ("b[from + i].abs", lambda f, i: abs(at(b, f + i))),
+        (f"(a[i] - ({number})) * b[i]", lambda f, i: fits((at(a, i) - number) * at(b, i))),
+        ("(b[i] - a[i]) * (b[i] - a[i])", lambda f, i: fits((at(b, i) - at(a, i)) ** 2)),
+        (f"a[i] * {abs(number)} + b[i]", lambda f, i: fits(fits(at(a, i) * abs(number)) + at(b, i))),
+        ("from", lambda f, i: f),
+    ]
+    adds = [(r.choice("+-"), *r.choice(ways)) for _ in range(r.randint(1, 3))]
+    end = r.choice(["...", ".."])
+    line(f"def total{k}(a: {kinds[0]}[], b: {kinds[1]}[], from: Int, to: Int, start: Int) -> String")
+    for t in range(len(adds)):
+        line(f"  t{t} = start")
+    line(f"  for i in 0{end}to")
+    for t, (sign, text, _) in enumerate(adds):
+        if r.random() < 0.3:
+            line(f"    x{t} = {text}")
+            text = f"x{t}"
+        elif " " in text and sign == "-":
+            text = f"({text})"
+        line(f"    t{t} {sign}= {text}")
+    line("  end")
+    line("  " + ' + " " + '.join(f"t{t}.to_s" for t in range(len(adds))))
+    line("end")
+    out = []
+    for _ in range(3):
+        start = r.choice([0, 0, r.randint(-99, 99), TOP - 1, -TOP, TOP - r.randrange(1, 2**40), r.randrange(2**40) - TOP])
+        first = r.choice([0, 0, 0, r.randrange(3)])
+        to = r.choice([n - first, n, r.randint(0, n)]) - (end == "..")
+        line("try")
+        line(f"  print(total{k}(a{k}, b{k}, {first}, {to}, {start if start > -TOP else f'{1 - TOP} - 1'}))")
+        line('catch e\n  print(e.split(" at ")[0].split(" (")[0])\nend')
+        totals = [start] * len(adds)
+        try:
+            for i in range(to + (end == "..")):
+                for t, (sign, _, f) in enumerate(adds):
+                    x = f(first, i)
+                    totals[t] = fits(totals[t] + x if sign == "+" else totals[t] - x)
+            out.append(" ".join(map(str, totals)))
+        except TooLarge:
+            out.append("integer overflow: the result does not fit in an Int")
+        except IndexError as wrong:
+            out.append(f"index {wrong} is out of bounds")
+    return out
+
+
 def single(x):
     """`x` as a Float32."""
     if x != x or math.isinf(x):
@@ -181,6 +266,14 @@ def agree(kind, text, x):
 
 def one(r, work: Work):
     lines = []
+    if r.random() < 0.4:
+        want = []
+        for k in range(4):
+            want += total(r, k, lines.append)
+        options = [o for o in OPTIONS if "--wrap" not in o]
+        got = work.run(work.build(work.write("program.zs", "\n".join(lines) + "\n"), *r.choice(options)))
+        same("Zeus and Python", got.stdout + got.stderr, "\n".join(want) + "\n")
+        return
     if r.random() < 0.5:
         want = []
 

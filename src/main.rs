@@ -21,6 +21,7 @@ mod parser;
 mod places;
 mod source;
 mod spirv;
+mod sums;
 mod tests;
 mod tiles;
 mod uses;

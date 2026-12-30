@@ -13,6 +13,7 @@ use crate::ir::*;
 use crate::maths;
 use crate::natives::{self, Kind, Native};
 use crate::source::Sources;
+use crate::sums::{self, Total};
 
 pub struct Options {
     /// Integer overflow stops the program, as in Soli. Without it, it wraps.
@@ -468,6 +469,8 @@ struct Gen<'a> {
     loops: Vec<Loop>,
     /// The indexes and the numbers that a loop checked before its first turn.
     sure: HashSet<*const TExpr>,
+    /// The totals that a loop adds up apart: where, and on 32 bits or 64.
+    apart: HashMap<usize, (String, &'static str)>,
     ret: Ty,
     /// In the body of a `try`.
     exit: Option<Exit>,
@@ -505,6 +508,7 @@ impl<'a> Gen<'a> {
             arenas: Vec::new(),
             loops: Vec::new(),
             sure: HashSet::new(),
+            apart: HashMap::new(),
             ret: Ty::Void,
             exit: None,
             blocks: String::new(),
@@ -1584,6 +1588,7 @@ impl<'a> Gen<'a> {
 
     fn statement(&mut self, s: &TStmt) {
         match s {
+            TStmt::Set { var, value, .. } if self.apart.contains_key(var) => self.add_apart(*var, value),
             TStmt::Set { var, path, value } => {
                 let v = self.expr(value);
                 self.show(*var, value.span);
@@ -1681,11 +1686,19 @@ impl<'a> Gen<'a> {
                         }
                         sure.insert(*idx);
                     }
+                    let totals = sums::find(body, &sure);
+                    for t in &totals {
+                        ok = self.has_room(t, (&a, &last), &ok);
+                    }
                     let (quick, checked) = (self.label("quick"), self.label("checked"));
                     self.branch(&ok, &quick, &checked);
                     self.open(&quick);
                     let outer = std::mem::replace(&mut self.sure, sure);
-                    self.count(&slot, &last, &known, body, &stop);
+                    if totals.is_empty() {
+                        self.count(&slot, &last, &known, body, &stop);
+                    } else {
+                        self.totals(&totals, &slot, (&a, &last), &known, body, &stop);
+                    }
                     self.sure = outer;
                     self.open(&checked);
                 }
@@ -1856,6 +1869,87 @@ impl<'a> Gen<'a> {
         let end = self.tmp(&format!("icmp eq i64 {i}, {last}"));
         self.line(&format!("store i64 {n}, ptr {slot}"));
         self.branch(&end, stop, &turn);
+    }
+
+    /// Is there room for a total of small numbers, whatever they are? It then has
+    /// no addition to check.
+    fn has_room(&mut self, t: &Total, (first, last): (&str, &str), ok: &str) -> String {
+        let slot = self.vars[t.var].clone();
+        let before = self.tmp(&format!("load i64, ptr {slot}"));
+        let up = self.tmp(&format!("add i64 {before}, {}", sums::LARGEST));
+        let small = self.tmp(&format!("icmp ult i64 {up}, {}", i64::MIN)); // 2^63
+        let turns = self.tmp(&format!("sub i64 {last}, {first}"));
+        let few = self.tmp(&format!("icmp ult i64 {turns}, {}", sums::LARGEST / t.most));
+        let both = self.tmp(&format!("and i1 {small}, {few}"));
+        self.tmp(&format!("and i1 {ok}, {both}"))
+    }
+
+    /// The turns of a loop that only computes `totals`. They are added on 32 bits
+    /// when what a turn adds is small, in parts of as many turns as fit there.
+    fn totals(
+        &mut self,
+        totals: &[Total],
+        slot: &str,
+        (first, last): (&str, &str),
+        known: &[String],
+        body: &[TStmt],
+        stop: &str,
+    ) {
+        let most = totals.iter().map(|t| t.most).max().unwrap_or(1);
+        let turns = i32::MAX as u64 / most;
+        // A part of a few turns would cost more than it brings.
+        let ty = if turns >= 1024 { "i32" } else { "i64" };
+        let all = first.parse::<i64>().ok().zip(last.parse::<i64>().ok()).map(|(a, b)| b.abs_diff(a));
+        let at_once = ty == "i64" || all.is_some_and(|n| n < turns);
+        let (part, end) = (self.label("part"), self.label("added"));
+        self.jump(&part);
+        self.open(&part);
+        for t in totals {
+            let sum = self.slot(ty);
+            self.line(&format!("store {ty} 0, ptr {sum}"));
+            self.apart.insert(t.var, (sum, ty));
+        }
+        let mut to = last.to_string();
+        if !at_once {
+            let from = self.tmp(&format!("load i64, ptr {slot}"));
+            let left = self.tmp(&format!("sub i64 {last}, {from}"));
+            let few = self.tmp(&format!("icmp ult i64 {left}, {turns}"));
+            let next = self.tmp(&format!("add i64 {from}, {}", turns - 1));
+            to = self.tmp(&format!("select i1 {few}, i64 {last}, i64 {next}"));
+        }
+        self.count(slot, &to, known, body, &end);
+        self.open(&end);
+        for t in totals {
+            let (sum, _) = self.apart.remove(&t.var).unwrap_or_default();
+            let mut more = self.tmp(&format!("load {ty}, ptr {sum}"));
+            if ty == "i32" {
+                more = self.tmp(&format!("sext i32 {more} to i64"));
+            }
+            let total = self.vars[t.var].clone();
+            let before = self.tmp(&format!("load i64, ptr {total}"));
+            let after = self.tmp(&format!("add nsw i64 {before}, {more}"));
+            self.line(&format!("store i64 {after}, ptr {total}"));
+        }
+        if at_once {
+            self.jump(stop);
+        } else {
+            let done = self.tmp(&format!("icmp eq i64 {to}, {last}"));
+            self.branch(&done, stop, &part);
+        }
+    }
+
+    /// `total += x`, where it is added up apart.
+    fn add_apart(&mut self, var: usize, value: &TExpr) {
+        let TKind::Bin(op, l, r) = &value.kind else { return };
+        let added = if matches!(l.kind, TKind::Var(v) if v == var) { r } else { l };
+        let mut x = self.expr(added);
+        let (sum, ty) = self.apart[&var].clone();
+        if ty == "i32" {
+            x = self.tmp(&format!("trunc i64 {x} to i32"));
+        }
+        let before = self.tmp(&format!("load {ty}, ptr {sum}"));
+        let after = self.tmp(&format!("{} nsw {ty} {before}, {x}", plain(*op)));
+        self.line(&format!("store {ty} {after}, ptr {sum}"));
     }
 
     /// The elements that a loop reads or writes, if it can check them before the
@@ -2475,6 +2569,11 @@ impl<'a> Gen<'a> {
     fn bin(&mut self, op: BinOp, l: &TExpr, r: &TExpr, span: Span) -> String {
         let a = self.expr(l);
         let b = self.expr(r);
+        if let (BinOp::Add | BinOp::Sub | BinOp::Mul, Some(x), Some(y)) = (op, sums::most(l), sums::most(r))
+            && (if op == BinOp::Mul { x.checked_mul(y) } else { x.checked_add(y) }).is_some_and(|n| n < sums::LARGEST)
+        {
+            return self.tmp(&format!("{} nsw i64 {a}, {b}", plain(op)));
+        }
         if l.ty == Ty::Str && matches!(op, BinOp::Eq | BinOp::Ne) {
             return self.same_text(&a, &b, op == BinOp::Eq);
         }
