@@ -154,8 +154,15 @@ def places(r):
         return text + inside
 
     write = index()
+    end = "turns"
+    if r.random() < 0.3:
+        # A column of a table with rows of `end` places.
+        end = r.choice(["w", "h", "w * h", "6"])
+        count = r.choice([end, end, end, "w", "h", "5"])
+        write = r.choice([f"j * {count} + i", f"i + {count} * j", f"j * 2 * {count} + i", f"j * {count} + i + 1", f"j * {count} + i * 2"])
+        turns = eval(end, {}, named)
     read = r.choice([write, write, index()])
-    lines = ["def work(xs: Int[], w: Int, h: Int, turns: Int)", "  parallel for i in 0...turns"]
+    lines = ["def work(xs: Int[], w: Int, h: Int, turns: Int)", f"  parallel for i in 0...{end}"]
     for depth, (name, count) in enumerate(loops):
         lines.append("  " * (depth + 2) + f"for {name} in 0...{count}")
     lines.append("  " * (len(loops) + 2) + f"xs[{write}] = xs[{read}] + 1")

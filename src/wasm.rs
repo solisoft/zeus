@@ -666,7 +666,8 @@ pub fn module(m: &Module, src: &Sources, name: &str, linked: &Linked) -> Result<
             ("SAVE", 4),
             ("BRING", 8),
             ("BLANK", 16),
-            ("PLACES", 64),
+            ("PLACES", 1024),
+            ("USES", 64),
         ] {
             o = o.replace(name, &n.to_string());
         }

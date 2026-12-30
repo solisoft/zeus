@@ -257,6 +257,8 @@ static FILE: &[Doc] = &[
     Doc("copy(path: String, to: String)", "Copies a file."),
 ];
 static SYSTEM: &[Doc] = &[Doc("argv -> String[]", "The arguments of the program.")];
+static GPU: &[Doc] =
+    &[Doc("ready? -> Bool", "Is there a graphics card for the next `gpu for`? If not, the cores will do it.")];
 static NEW_ARRAY: &[Doc] = &[Doc("new(count: Int, value: T) -> T[]", "An array with `count` times the same value.")];
 static NEW_LANES: &[Doc] = &[Doc("new(x)", "The same number in every lane, or one number for each lane.")];
 static PACKED: &[Doc] =
@@ -286,6 +288,7 @@ pub static OWNERS: &[Doc] = &[
     Doc("Math", "The functions of mathematics."),
     Doc("File", "Reads and writes files."),
     Doc("System", "What is around the program."),
+    Doc("GPU", "The graphics card, for `gpu for`."),
 ];
 
 /// What can be written after `name.`, where `name` is one of these types.
@@ -294,6 +297,7 @@ pub fn of_name(name: &str) -> &'static [Doc] {
         "Math" => MATH,
         "File" => FILE,
         "System" => SYSTEM,
+        "GPU" => GPU,
         "Array" => NEW_ARRAY,
         "Float32x8" | "Floatx4" => NEW_LANES,
         _ if crate::check::packed(name).is_some() => PACKED,

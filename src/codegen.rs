@@ -3069,6 +3069,7 @@ impl<'a> Gen<'a> {
                 }
                 small
             }
+            B::Native(n) if n.name == natives::GPU[0].2.name && self.cards.is_empty() => "0".into(),
             B::Native(n) => self.native(n, args, &v, &at, &e.ty),
         }
     }

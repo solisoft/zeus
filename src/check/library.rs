@@ -584,9 +584,13 @@ impl Checker<'_> {
         }
     }
 
-    /// `File.read(path)`, `System.argv`.
+    /// `File.read(path)`, `System.argv`, `GPU.ready?`.
     pub fn system(&mut self, of: &str, (name, at): (&str, Span), args: &[Arg], span: Span) -> TExpr {
-        let table = if of == "File" { natives::FILE } else { natives::SYSTEM };
+        let table = match of {
+            "File" => natives::FILE,
+            "GPU" => natives::GPU,
+            _ => natives::SYSTEM,
+        };
         let Some(m) = table.iter().find(|m| m.0.contains(&name)) else {
             args.iter().for_each(|a| drop(self.expr(&a.value, None)));
             let all: Vec<&'static str> = table.iter().map(|m| m.0[0]).collect();

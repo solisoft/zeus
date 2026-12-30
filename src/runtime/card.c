@@ -4,7 +4,7 @@
 // An array stays on the card after a loop: the next one finds it there. The
 // compiler says when the cores are about to touch one (`zs_card_touch`), and
 // only then does it come back.
-enum { PLACES = 64, KERNELS = 256 };
+enum { PLACES = 1024, USES = 64, KERNELS = 256 };
 enum { SEND = 1, WRITE = 2, SAVE = 4, BRING = 8, BLANK = 16 }; // what to do with an array
 
 // An array on the card.
@@ -14,6 +14,7 @@ typedef struct {
   int32_t unread;    // it came back with the loop, and nothing has read it yet
   int32_t kernel, nth;
   uint32_t used;
+  uintptr_t room;    // the size of the last array that was there
 } ZThere;
 
 static struct {
@@ -22,10 +23,11 @@ static struct {
   uint32_t *numbers; // what the code of the card calls `u`
   int32_t count;     // of `uses`
   int32_t ran, given_back;
-  int32_t uses[PLACES][2]; // a place, and what to do with it
+  int32_t uses[USES][2]; // a place, and what to do with it
   ZThere places[PLACES];
 } z_card;
 static uint32_t z_time;
+static int32_t z_there; // the places that had an array, now or before
 // The arrays that the cores read after a loop each time: they come with it.
 static uint32_t z_soon[KERNELS];
 
@@ -37,6 +39,8 @@ static struct { uint8_t wrong, waits; } z_tries[KERNELS];
 // card until `free_card`.
 static int32_t take_card(int32_t kernel);
 static void free_card(void);
+// Is it there? The first time, this waits for it as the first loop does.
+static int32_t has_card(void);
 // Does what `z_card` says, and answers whether all went well. The arrays are as
 // before when it does not.
 static int32_t ask(int32_t kernel);
@@ -45,41 +49,47 @@ static int32_t shares(const ZThere *p, uintptr_t at, uintptr_t size) {
   return p->at && p->at < at + size && at < p->at + p->size;
 }
 static void forget(ZThere *p) {
-  *p = (ZThere){0};
+  *p = (ZThere){.room = p->room};
   z_held--;
 }
 
 // This memory is free again: nothing in it has to come back.
 static void let_go(const void *from, size_t size) {
-  for (ZThere *p = z_card.places; p < z_card.places + PLACES; p++)
+  for (ZThere *p = z_card.places; p < z_card.places + z_there; p++)
     if (shares(p, (uintptr_t)from, size)) forget(p);
 }
 
 // Brings back what only the card has of this memory.
 static void bring(uintptr_t at, uintptr_t size) {
-  z_card.count = 0;
-  for (int32_t i = 0; i < PLACES; i++) {
-    ZThere *p = &z_card.places[i];
-    if (!shares(p, at, size)) continue;
-    p->unread = 0;
-    if (!p->ahead) continue;
-    p->ahead = 0;
-    if (p->kernel < KERNELS && p->nth < 32) z_soon[p->kernel] |= 1u << p->nth;
-    int32_t *use = z_card.uses[z_card.count++];
-    use[0] = i, use[1] = BRING;
+  for (int more = 1; more;) {
+    more = z_card.count = 0;
+    for (int32_t i = 0; i < z_there; i++) {
+      ZThere *p = &z_card.places[i];
+      if (!shares(p, at, size)) continue;
+      p->unread = 0;
+      if (!p->ahead) continue;
+      if (z_card.count == USES) {
+        more = 1;
+        break;
+      }
+      p->ahead = 0;
+      if (p->kernel < KERNELS && p->nth < 32) z_soon[p->kernel] |= 1u << p->nth;
+      int32_t *use = z_card.uses[z_card.count++];
+      use[0] = i, use[1] = BRING;
+    }
+    if (!z_card.count) return;
+    // The cores often look at several arrays: the small ones come with it.
+    uintptr_t left = 1 << 20;
+    for (int32_t i = 0; i < z_there && z_card.count < USES; i++) {
+      ZThere *p = &z_card.places[i];
+      if (!p->ahead || p->size > left) continue;
+      left -= p->size;
+      p->ahead = 0;
+      int32_t *use = z_card.uses[z_card.count++];
+      use[0] = i, use[1] = BRING;
+    }
+    if (!ask(-1)) zs_fail(0, "the graphics card stopped, and what it computed is lost");
   }
-  if (!z_card.count) return;
-  // The cores often look at several arrays: the small ones come with it.
-  uintptr_t left = 1 << 20;
-  for (int32_t i = 0; i < PLACES; i++) {
-    ZThere *p = &z_card.places[i];
-    if (!p->ahead || p->size > left) continue;
-    left -= p->size;
-    p->ahead = 0;
-    int32_t *use = z_card.uses[z_card.count++];
-    use[0] = i, use[1] = BRING;
-  }
-  if (!ask(-1)) zs_fail(0, "the graphics card stopped, and what it computed is lost");
 }
 
 // The cores are about to read or write an array.
@@ -99,26 +109,35 @@ void zs_card_back(void) {
 }
 
 static ZThere *place_for(uintptr_t at, uintptr_t size) {
-  ZThere *best = NULL;
-  for (ZThere *p = z_card.places; p < z_card.places + PLACES; p++) {
+  // One that had an array of this size still has its memory there. If none did,
+  // it is a new one while few are free, then any that is free, then the one that
+  // no loop has used for the longest time.
+  ZThere *same = NULL, *none = NULL, *old = NULL;
+  int32_t nothing = 0;
+  for (ZThere *p = z_card.places; p < z_card.places + z_there; p++) {
     if (p->at == at && p->size == size) return p;
-    // A free one, or the one that no loop has used for the longest time.
-    if (p->used != z_time && (!best || (best->at && (!p->at || p->used < best->used)))) best = p;
+    if (!p->at && p->room == size) same = p;
+    if (!p->at) none = p, nothing++;
+    if (p->at && p->used != z_time && (!old || p->used < old->used)) old = p;
   }
+  ZThere *best = same ? same : none ? none : old;
+  if (!same && nothing < 32 && z_there < PLACES) best = &z_card.places[z_there++];
   if (best->at) {
     bring(best->at, best->size);
     forget(best);
   }
-  *best = (ZThere){.at = at, .size = size};
+  *best = (ZThere){.at = at, .size = size, .room = size};
   z_held++;
   return best;
 }
+
+_Bool zs_card_ready(void) { return !z_inside && has_card(); }
 
 // Did the card run the loop? If not, nothing has changed, and the cores do it.
 // Each array has its address, its size in bytes, and 1 if the loop writes it, or
 // 3 if it writes all of it and does not read it.
 int32_t zs_card(int32_t kernel, uint32_t *numbers, int64_t (*arrays)[3], int32_t count) {
-  if (z_inside || count > PLACES / 2 || kernel >= KERNELS || !take_card(kernel)) return 0;
+  if (z_inside || count > USES / 2 || kernel >= KERNELS || !take_card(kernel)) return 0;
   if (z_tries[kernel].waits) return z_tries[kernel].waits--, 0;
   // Two names for the same numbers would be two copies there.
   for (int32_t i = 0; i < count; i++)
@@ -126,13 +145,13 @@ int32_t zs_card(int32_t kernel, uint32_t *numbers, int64_t (*arrays)[3], int32_t
       if (i != j && arrays[i][2] && arrays[i][0] < arrays[j][0] + arrays[j][1] && arrays[j][0] < arrays[i][0] + arrays[i][1])
         return 0;
   z_time++;
-  int32_t uses[PLACES][2];
+  int32_t uses[USES][2];
   for (int32_t i = 0; i < count; i++) {
     uintptr_t at = (uintptr_t)arrays[i][0], size = (uintptr_t)arrays[i][1];
     int32_t writes = arrays[i][2] != 0, all = arrays[i][2] == 3;
     if (!size) at = (uintptr_t)i + 1; // it has no address of its own
     // A part of an array that is there, or an array with one of its parts.
-    for (ZThere *p = z_card.places; p < z_card.places + PLACES; p++) {
+    for (ZThere *p = z_card.places; p < z_card.places + z_there; p++) {
       if (!shares(p, at, size) || (p->at == at && p->size == size)) continue;
       if (p->ahead) bring(p->at, p->size);
       if (writes) forget(p);

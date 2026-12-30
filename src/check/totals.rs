@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use super::Checker;
-use super::parallel::Turns;
+use super::parallel::{Turns, below};
 use crate::ast::*;
 use crate::diag::{Diag, Span};
 use crate::ir::*;
@@ -126,6 +126,7 @@ impl Checker<'_> {
     ) {
         let int = |c: &Self, n: i64| c.plain(TKind::Int(n), Ty::Int, span);
         let mut lines = Vec::new();
+        let wide = below(&from, &to, inclusive);
         let (from, to) = (self.hold(from, &mut lines), self.hold(to, &mut lines));
         let closed = self.plain(TKind::Bool(inclusive), Ty::Bool, span);
         let ends = vec![from, to, closed];
@@ -179,6 +180,7 @@ impl Checker<'_> {
             from,
             to: count,
             inclusive: false,
+            wide,
             guards,
             turns,
             span,

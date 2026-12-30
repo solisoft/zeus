@@ -73,10 +73,7 @@ let heat: Float32 = 0
 heat = float(System.argv[3]).to_f32 if System.argv.length > 3
 ids = asked(words, System.argv[1])
 start = clock()
-let last: Float32[] = []
-for id in ids
-  last = model.read(id)
-end
+last = model.read(ids)
 read = clock()
 ends = [words.piece("<|im_end|>"), words.piece("<|endoftext|>")]
 written = 0
@@ -86,7 +83,7 @@ for i in 0...count
 
   File.append("/dev/stdout", words.pieces[next_one])
   written += 1
-  last = model.read(next_one)
+  last = model.read([next_one])
 end
 print("")
 print("read #{ids.length} pieces, #{(ids.length / (read - start)).round} a second; wrote #{written}, #{(written / (clock() - read)).round} a second")

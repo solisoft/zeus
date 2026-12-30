@@ -20,6 +20,11 @@ parallel for i in 0...n
     xs[i * n + j] = 1  #! E0214
   end
 end
+parallel for i in 0...n
+  for j in 0...n
+    xs[j * n + i] = xs[i * n + j]  #! E0214
+  end
+end
 k = 3
 parallel for i in 0...n
   for j in 0...k

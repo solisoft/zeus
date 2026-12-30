@@ -404,6 +404,8 @@ struct Body<'a> {
     /// largest number.
     total: bool,
     firsts: Vec<usize>,
+    /// What stands for some variables, in the checks before a loop.
+    once: HashMap<String, String>,
 }
 
 impl<'a> Body<'a> {
@@ -420,6 +422,7 @@ impl<'a> Body<'a> {
             loops: 0,
             total: false,
             firsts: Vec::new(),
+            once: HashMap::new(),
         }
     }
     fn line(&mut self, s: &str) {
@@ -444,6 +447,9 @@ impl<'a> Body<'a> {
             if on.1 {
                 let _ = write!(name, "_c{}", t.at.1);
             }
+        }
+        if let Some(x) = self.once.get(&name) {
+            return x.clone();
         }
         self.used.insert(name.clone(), v);
         name
@@ -585,19 +591,13 @@ impl<'a> Shader<'a> {
 
     /// The elements that each turn of a loop uses, at an index that goes by
     /// equal steps: the array, the index and what stands for the place.
-    fn each_turn(&self, var: usize, body: &'a [TStmt]) -> Vec<(&'a TExpr, &'a TExpr, *const TExpr)> {
-        let mut set = HashSet::new();
-        walk(body, &mut |n| {
-            if let Node::Sets(v, _) = n {
-                set.insert(v);
-            }
-        });
+    fn each_turn(&self, steps: &Steps, body: &'a [TStmt]) -> Vec<(&'a TExpr, &'a TExpr, *const TExpr)> {
         let mut out = Vec::new();
         always(body, &mut |arr, idx, place| {
             let last = matches!(idx.kind, TKind::Int(n) if n < 0);
-            if matches!(arr.kind, TKind::Var(_))
+            if matches!(&arr.kind, TKind::Var(v) if !steps.set.contains_key(v))
                 && !last
-                && step(idx, var, &set).is_some()
+                && steps.moves(idx).is_some()
                 && !self.inside.contains(&place)
             {
                 out.push((arr, idx, place));
@@ -608,19 +608,13 @@ impl<'a> Shader<'a> {
 
     /// The whole numbers of a loop that go by equal steps, such as `i * n + k`,
     /// or that do not change. Each is the largest one of its kind.
-    fn even(&self, var: usize, body: &'a [TStmt]) -> Vec<&'a TExpr> {
-        let mut set = HashSet::new();
-        walk(body, &mut |n| {
-            if let Node::Sets(v, _) = n {
-                set.insert(v);
-            }
-        });
+    fn even(&self, steps: &Steps, body: &'a [TStmt]) -> Vec<&'a TExpr> {
         let mut out: Vec<&'a TExpr> = Vec::new();
         let mut inside: HashSet<*const TExpr> = HashSet::new();
         // What is around comes before what is inside.
         walk(body, &mut |n| {
             let Node::Expr(e) = n else { return };
-            let (TKind::Bin(_, l, r), Some(_)) = (&e.kind, step(e, var, &set)) else { return };
+            let (TKind::Bin(_, l, r), Some(_)) = (&e.kind, steps.moves(e)) else { return };
             for x in [l, r] {
                 inside.insert(&raw const **x);
             }
@@ -632,7 +626,8 @@ impl<'a> Shader<'a> {
         out
     }
     fn steady(&self, var: usize, body: &'a [TStmt]) -> bool {
-        !self.even(var, body).is_empty() || !self.each_turn(var, body).is_empty()
+        let steps = Steps::new(var, body);
+        !self.even(&steps, body).is_empty() || !self.each_turn(&steps, body).is_empty()
     }
 
     /// They fit in 32 bits all along if they do at both ends of the loop. Gives
@@ -644,8 +639,9 @@ impl<'a> Shader<'a> {
         turns: (&str, &str, bool),
         body: &'a [TStmt],
     ) -> Vec<*const TExpr> {
-        let all = self.even(var, body);
-        let places = self.each_turn(var, body);
+        let steps = Steps::new(var, body);
+        let all = self.even(&steps, body);
+        let places = self.each_turn(&steps, body);
         if all.is_empty() && places.is_empty() {
             return Vec::new();
         }
@@ -656,6 +652,15 @@ impl<'a> Shader<'a> {
         for end in [first.to_string(), last] {
             let v = b.var(var);
             b.line(&format!("{v} = {end};"));
+            for (v, value) in &steps.once {
+                for lane in b.lanes_of(*v) {
+                    b.stand(lane);
+                    let x = self.expr(b, value);
+                    let x = b.keep(&x);
+                    let name = b.var(*v);
+                    b.once.insert(name, x);
+                }
+            }
             let mut seen = HashSet::new();
             for e in &all {
                 for lane in b.lanes(e) {
@@ -677,6 +682,7 @@ impl<'a> Shader<'a> {
                 }
             }
         }
+        b.once.clear();
         b.depth -= 1;
         b.line("}");
         let mut new: Vec<*const TExpr> = Vec::new();
@@ -1363,25 +1369,62 @@ fn from_outside(b: &Body, e: &TExpr) -> Option<(usize, Vec<usize>)> {
     }
 }
 
-/// Does it go by equal steps when a variable counts? Not when it changes in
-/// another way, as with a variable of `set`.
-fn step(e: &TExpr, var: usize, set: &HashSet<usize>) -> Option<bool> {
-    if e.ty != Ty::Int {
-        return None;
-    }
-    match &e.kind {
-        TKind::Int(n) => i32::try_from(*n).ok().map(|_| false),
-        TKind::Var(v) if *v == var => Some(true),
-        TKind::Var(v) => (!set.contains(v)).then_some(false),
-        TKind::Builtin(Builtin::ArrayLen, _) => Some(false),
-        TKind::Field(x, _) => matches!(x.kind, TKind::Var(v) if !set.contains(&v)).then_some(false),
-        TKind::Bin(op @ (BinOp::Add | BinOp::Sub | BinOp::Mul), l, r) => {
-            match (step(l, var, set)?, step(r, var, set)?) {
-                (true, true) if *op == BinOp::Mul => None,
-                (l, r) => Some(l || r),
+/// The whole numbers of a loop that go by equal steps when its variable counts.
+struct Steps<'a> {
+    var: usize,
+    /// How many times the loop sets each variable.
+    set: HashMap<usize, usize>,
+    /// What a turn computes once, before it uses it: does it move?
+    known: HashMap<usize, bool>,
+    once: Vec<(usize, &'a TExpr)>,
+}
+
+impl<'a> Steps<'a> {
+    fn new(var: usize, body: &'a [TStmt]) -> Steps<'a> {
+        let mut steps = Steps { var, set: HashMap::new(), known: HashMap::new(), once: Vec::new() };
+        walk(body, &mut |n| {
+            if let Node::Sets(v, _) = n {
+                *steps.set.entry(v).or_default() += 1;
+            }
+        });
+        let mut read = HashSet::new();
+        for line in body {
+            walk(std::slice::from_ref(line), &mut |n| {
+                if let Node::Expr(TExpr { kind: TKind::Var(v), .. }) = n {
+                    read.insert(*v);
+                }
+            });
+            if let TStmt::Set { var, path, value } = line
+                && path.is_empty()
+                && steps.set[var] == 1
+                && !read.contains(var)
+                && let Some(moves) = steps.moves(value)
+            {
+                steps.known.insert(*var, moves);
+                steps.once.push((*var, value));
             }
         }
-        _ => None,
+        steps
+    }
+
+    /// Not when it changes in another way: with a variable that the loop sets.
+    fn moves(&self, e: &TExpr) -> Option<bool> {
+        if e.ty != Ty::Int {
+            return None;
+        }
+        let same = |v: &usize| !self.set.contains_key(v);
+        match &e.kind {
+            TKind::Int(n) => i32::try_from(*n).ok().map(|_| false),
+            TKind::Var(v) if *v == self.var => same(v).then_some(true),
+            TKind::Var(v) => self.known.get(v).copied().or(same(v).then_some(false)),
+            TKind::Builtin(Builtin::ArrayLen, of) => matches!(&of[0].kind, TKind::Var(v) if same(v)).then_some(false),
+            TKind::Field(x, _) => matches!(&x.kind, TKind::Var(v) if same(v)).then_some(false),
+            TKind::Bin(op @ (BinOp::Add | BinOp::Sub | BinOp::Mul), l, r) => match (self.moves(l)?, self.moves(r)?) {
+                (true, true) if *op == BinOp::Mul => None,
+                (l, r) => Some(l || r),
+            },
+            _ => None,
+        }
     }
 }
 

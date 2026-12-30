@@ -1,6 +1,11 @@
-# The model itself, on the cores: a transformer of the Qwen3 family. It takes one
-# piece of text at a time, and keeps what the next ones need of it.
+# The model itself: a transformer of the Qwen3 family. It takes one or several
+# pieces of text at a time, and keeps what the next ones need of them.
 import "gguf.zs"
+
+# From how many pieces at a time the graphics card does the large products.
+const MANY = 16
+# How many pieces go through the model at a time.
+const TOGETHER = 256
 
 # A table of weights in 8 bits, with a scale for each 32 of them.
 struct Weights
@@ -9,29 +14,55 @@ struct Weights
   small: Int8[]
   scales: Float32[]
 
-  # `out` = this table times `x`.
-  def times(out: Float32[], x: Float32[])
-    columns = @columns
-    small = @small
-    scales = @scales
-    blocks = columns / 32
-    assert(x.length == columns and out.length == @rows)
-    let near: Int8[] = Array.new(columns, 0)
-    let steps: Float32[] = Array.new(blocks, 0)
-    _shrink(x, near, steps)
-    parallel for row in 0...out.length
-      out[row] = _dot(small, scales, row * blocks, near, steps)
+  # This table times each row of `x`: a row of `x` for each piece, and one of what
+  # comes out.
+  def times(x: Float32[]) -> Float32[]
+    count = x.length / @columns
+    let out: Float32[] = Array.new(count * @rows, 0)
+    if count >= MANY and GPU.ready?
+      _on_card(out, @small, @scales, x, @rows, @columns / 32, count)
+    else
+      _on_cores(out, @small, @scales, x, @rows, @columns / 32, count)
     end
+    out
   end
 
   # One row, as it was before it was made small.
-  def row(n: Int) -> Float32[]
-    let out: Float32[] = Array.new(@columns, 0)
+  def row(out: Float32[], to: Int, n: Int)
     for i in 0...@columns
       at = n * @columns + i
-      out[i] = @small[at] * @scales[at / 32]
+      out[to + i] = @small[at] * @scales[at / 32]
     end
-    out
+  end
+end
+
+def _on_card(out: Float32[], small: Int8[], scales: Float32[], x: Float32[], rows: Int, blocks: Int, count: Int)
+  gpu for t in 0...count
+    for row in 0...rows
+      let sum: Float32 = 0
+      for b in 0...blocks
+        at = (row * blocks + b) * 32
+        from = (t * blocks + b) * 32
+        let part: Float32 = 0
+        for i in 0...32
+          part += small[at + i] * x[from + i]
+        end
+        sum += part * scales[row * blocks + b]
+      end
+      out[t * rows + row] = sum
+    end
+  end
+end
+
+# The cores are at their best with whole numbers.
+def _on_cores(out: Float32[], small: Int8[], scales: Float32[], x: Float32[], rows: Int, blocks: Int, count: Int)
+  let near: Int8[] = Array.new(x.length, 0)
+  let steps: Float32[] = Array.new(x.length / 32, 0)
+  _shrink(x, near, steps)
+  parallel for row in 0...rows
+    for t in 0...count
+      out[t * rows + row] = _dot(small, scales, row * blocks, near, steps, t * blocks, blocks)
+    end
   end
 end
 
@@ -52,15 +83,16 @@ def _shrink(x: Float32[], near: Int8[], steps: Float32[])
   end
 end
 
-def _dot(small: Int8[], scales: Float32[], from: Int, near: Int8[], steps: Float32[]) -> Float32
+def _dot(small: Int8[], scales: Float32[], from: Int, near: Int8[], steps: Float32[], start: Int, blocks: Int) -> Float32
   let sum: Float32 = 0
-  for b in 0...steps.length
+  for b in 0...blocks
     at = (from + b) * 32
+    to = (start + b) * 32
     part = 0
     for i in 0...32
-      part += small[at + i] * near[b * 32 + i]
+      part += small[at + i] * near[to + i]
     end
-    sum += part.to_f32 * scales[from + b] * steps[b]
+    sum += part.to_f32 * scales[from + b] * steps[start + b]
   end
   sum
 end
@@ -99,96 +131,95 @@ struct Model
   room: Int
   seen: Int
 
-  # What the model makes of one more piece.
-  def read(piece: Int) -> Float32[]
-    assert(@seen < @room, "the text is longer than #{@room} pieces")
-    x = @pieces.row(piece)
-    for layer in @layers
-      _add(x, @_look(layer, _level(x, layer.before, @small)))
-      _add(x, @_think(layer, _level(x, layer.middle, @small)))
+  # What the model makes of the last one of some more pieces.
+  def read(pieces: Int[]) -> Float32[]
+    assert(pieces.length > 0 and @seen + pieces.length <= @room, "the text is longer than #{@room} pieces")
+    let out: Float32[] = []
+    from = 0
+    while from < pieces.length
+      out = @_read(pieces.slice(from, [from + TOGETHER, pieces.length].min))
+      from += TOGETHER
     end
-    @seen += 1
-    _level(x, @last, @small)
+    out
   end
 
   # What a whole text means, as a vector of length 1.
   def vector(ids: Int[]) -> Float32[]
     @seen = 0
-    let last: Float32[] = []
-    for id in ids
-      last = @read(id)
-    end
+    last = @read(ids)
     by = 1 / last.dot(last).to_f32.sqrt
     last.map { |x| x * by }
   end
 
   # How likely each piece is to come next.
   def scores(x: Float32[]) -> Float32[]
-    let out: Float32[] = Array.new(@out.rows, 0)
-    @out.times(out, x)
-    out
+    @out.times(x)
   end
 
-  # What the piece takes from those before it, and from itself.
+  def _read(pieces: Int[]) -> Float32[]
+    let x: Float32[] = Array.new(pieces.length * @width, 0)
+    for t in 0...pieces.length
+      @pieces.row(x, t * @width, pieces[t])
+    end
+    for layer in @layers
+      _add(x, @_look(layer, _level(x, layer.before, @small)))
+      _add(x, @_think(layer, _level(x, layer.middle, @small)))
+    end
+    @seen += pieces.length
+    _level(x.slice(x.length - @width), @last, @small)
+  end
+
+  # What each piece takes from those before it, and from itself.
   def _look(layer: Layer, x: Float32[]) -> Float32[]
     part = @part
-    let asked: Float32[] = Array.new(@heads * part, 0)
-    let answer: Float32[] = Array.new(@groups * part, 0)
-    let carry: Float32[] = Array.new(@groups * part, 0)
-    layer.asks.times(asked, x)
-    layer.answers.times(answer, x)
-    layer.carries.times(carry, x)
-    for h in 0...@heads
-      _level_and_turn(asked, h * part, layer.asks_level, @small, @turns, @seen)
-    end
-    for g in 0...@groups
-      _level_and_turn(answer, g * part, layer.answers_level, @small, @turns, @seen)
-    end
+    count = x.length / @width
+    seen = @seen
+    asked = layer.asks.times(x)
+    answer = layer.answers.times(x)
+    carry = layer.carries.times(x)
+    _level_and_turn(asked, layer.asks_level, @small, @turns, seen, count)
+    _level_and_turn(answer, layer.answers_level, @small, @turns, seen, count)
     answered = layer.answered
     carried = layer.carried
     size = @groups * part
-    for i in 0...size
-      answered[@seen * size + i] = answer[i]
-      carried[@seen * size + i] = carry[i]
+    for i in 0...count * size
+      answered[seen * size + i] = answer[i]
+      carried[seen * size + i] = carry[i]
     end
 
-    let taken: Float32[] = Array.new(@heads * part, 0)
-    count = @seen + 1
-    shared = @heads / @groups
-    parallel for h in 0...@heads
-      at = h / shared * part
-      let row: Float32[] = Array.new(count, 0)
-      for u in 0...count
-        row[u] = _match(asked, h * part, answered, u * size + at, part)
+    heads = @heads
+    shared = heads / @groups
+    let taken: Float32[] = Array.new(count * heads * part, 0)
+    parallel for n in 0...count * heads
+      # One head of one piece, which sees those up to itself.
+      past = seen + n / heads + 1
+      at = n % heads / shared * part
+      let row: Float32[] = Array.new(past, 0)
+      for u in 0...past
+        row[u] = _match(asked, n * part, answered, u * size + at, part)
       end
       _chances(row, 1 / part.to_f32.sqrt)
       let mine: Float32[] = Array.new(part, 0)
-      for u in 0...count
+      for u in 0...past
         by = row[u]
         for i in 0...part
           mine[i] += by * carried[u * size + at + i]
         end
       end
       for i in 0...part
-        taken[h * part + i] = mine[i]
+        taken[n * part + i] = mine[i]
       end
     end
-    let out: Float32[] = Array.new(@width, 0)
-    layer.joins.times(out, taken)
-    out
+    layer.joins.times(taken)
   end
 
   def _think(layer: Layer, x: Float32[]) -> Float32[]
-    let gate: Float32[] = Array.new(layer.gate.rows, 0)
-    let up: Float32[] = Array.new(layer.gate.rows, 0)
-    layer.gate.times(gate, x)
-    layer.up.times(up, x)
-    for i in 0...up.length
+    gate = layer.gate.times(x)
+    up = layer.up.times(x)
+    parallel for i in 0...up.length
       up[i] *= gate[i] / (1 + Math.exp(-gate[i]))
     end
-    let out: Float32[] = Array.new(@width, 0)
-    layer.down.times(out, up)
-    out
+    layer.down.times(up)
   end
 end
 
@@ -198,36 +229,52 @@ def _add(x: Float32[], y: Float32[])
   end
 end
 
-# The row with a mean square of 1, then as much of each number as `by` says.
+# Each row with a mean square of 1, then as much of each number as `by` says.
 def _level(x: Float32[], by: Float32[], small: Float32) -> Float32[]
-  scale = 1 / (x.dot(x).to_f32 / x.length + small).sqrt
+  width = by.length
   let out: Float32[] = Array.new(x.length, 0)
-  for i in 0...x.length
-    out[i] = x[i] * scale * by[i]
+  parallel for t in 0...x.length / width
+    let sum: Float32 = 0
+    for i in 0...width
+      sum += x[t * width + i] * x[t * width + i]
+    end
+    scale = 1 / (sum / width + small).sqrt
+    for i in 0...width
+      out[t * width + i] = x[t * width + i] * scale * by[i]
+    end
   end
   out
 end
 
-# One head, made level, then turned by the place of its piece.
-def _level_and_turn(x: Float32[], at: Int, by: Float32[], small: Float32, turns: Float32[], place: Int)
+# Each head, made level, then turned by the place of its piece.
+def _level_and_turn(x: Float32[], by: Float32[], small: Float32, turns: Float32[], seen: Int, count: Int)
   part = by.length
-  let sum: Float32 = 0
-  for i in 0...part
-    sum += x[at + i] * x[at + i]
-  end
-  scale = 1 / (sum / part + small).sqrt
-  for i in 0...part
-    x[at + i] *= scale * by[i]
-  end
+  heads = x.length / part / count
   half = part / 2
-  for i in 0...half
-    angle = turns[i] * place
-    c = Math.cos(angle)
-    s = Math.sin(angle)
-    a = x[at + i]
-    b = x[at + half + i]
-    x[at + i] = a * c - b * s
-    x[at + half + i] = a * s + b * c
+  parallel for n in 0...count * heads
+    at = n * part
+    place = seen + n / heads
+    let sum: Float32 = 0
+    for i in 0...part
+      sum += x[at + i] * x[at + i]
+    end
+    scale = 1 / (sum / part + small).sqrt
+    let head: Float32[] = Array.new(part, 0)
+    for i in 0...part
+      head[i] = x[at + i] * scale * by[i]
+    end
+    for i in 0...half
+      angle = turns[i] * place
+      c = Math.cos(angle)
+      s = Math.sin(angle)
+      a = head[i]
+      b = head[half + i]
+      head[i] = a * c - b * s
+      head[half + i] = a * s + b * c
+    end
+    for i in 0...part
+      x[at + i] = head[i]
+    end
   end
 end
 

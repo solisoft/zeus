@@ -20,6 +20,11 @@ pub struct Turns {
     pub own: Range<usize>,
 }
 
+/// The end of a loop that has only turns of `0...to`.
+pub fn below(from: &TExpr, to: &TExpr, inclusive: bool) -> Option<TExpr> {
+    (!inclusive && matches!(from.kind, TKind::Int(0..))).then(|| to.clone())
+}
+
 impl Checker<'_> {
     pub fn parallel(
         &mut self,
@@ -35,13 +40,14 @@ impl Checker<'_> {
             self.err(Diag::new("E0206", at, msg).help("use `for` alone, or `next` to end this turn"));
         }
         let totals = self.totals(body);
+        let wide = below(&from, &to, inclusive);
         if !totals.is_empty() {
-            let turns = |c: &mut Self, first| c.turns(name, body, first, span);
+            let turns = |c: &mut Self, first| c.turns(name, body, first, wide.as_ref(), span);
             return self.adding_up(by, totals, (from, to, inclusive), span, turns, out);
         }
         let first = self.vars.len();
         let ends = [0, 1].map(|_| self.new_var("", Ty::Int, Region::NONE, SetBy::Loop));
-        let Turns { var, body, guards, own } = self.turns(name, body, first, span);
+        let Turns { var, body, guards, own } = self.turns(name, body, first, wide.as_ref(), span);
         let [from_part, to_part] = ends.map(|v| self.read(v, span));
         let body = vec![TStmt::ForRange { var, from: from_part, to: to_part, inclusive: true, body }];
         let turns = Block { params: ends.to_vec(), own, body, ret: Ty::Void };
@@ -52,6 +58,7 @@ impl Checker<'_> {
             from,
             to,
             inclusive,
+            wide,
             guards,
             turns,
             span,
@@ -59,7 +66,14 @@ impl Checker<'_> {
     }
 
     /// Checks the body. The variables from `first` on are those of the loop.
-    fn turns(&mut self, (name, at): (&str, Span), body: &[Stmt], first: usize, span: Span) -> Turns {
+    fn turns(
+        &mut self,
+        (name, at): (&str, Span),
+        body: &[Stmt],
+        first: usize,
+        wide: Option<&TExpr>,
+        span: Span,
+    ) -> Turns {
         self.scopes.push(HashMap::new());
         let var = self.bind(name, at, Ty::Int, Region::NONE, SetBy::Loop);
         self.level += 1;
@@ -69,18 +83,25 @@ impl Checker<'_> {
         self.level -= 1;
         self.scopes.pop();
         let own = first..self.vars.len();
-        let guards = self.apart(&body, var, &own, span);
+        let guards = self.apart(&body, var, &own, wide, span);
         Turns { var, body, guards, own }
     }
 
     /// Checks what the turns share. Two variables can hold the same array, which
     /// only the running program knows: the answer is what it has to check.
-    fn apart<'b>(&mut self, body: &'b [TStmt], turn: usize, own: &Range<usize>, span: Span) -> Vec<TStmt> {
+    fn apart<'b>(
+        &mut self,
+        body: &'b [TStmt],
+        turn: usize,
+        own: &Range<usize>,
+        wide: Option<&'b TExpr>,
+        span: Span,
+    ) -> Vec<TStmt> {
         let outside = |e: &TExpr| match e.kind {
             TKind::Var(v) if !own.contains(&v) => Some(v),
             _ => None,
         };
-        let places = Places::new(turn, own, body);
+        let places = Places::new(turn, own, wide, body);
         // Whether a turn has one element of an array or a row.
         let mut has: HashMap<usize, Place> = HashMap::new();
         let place = |idx: &'b TExpr, lanes: Option<&Ty>| {
@@ -155,6 +176,7 @@ impl Checker<'_> {
             let idx = match &has[v] {
                 Place::Item => i.clone(),
                 Place::Row(n) => format!("{i} * {} + j", n.text(|e| self.src.slice(e.span).to_string())),
+                Place::Column(n) => format!("j * {} + {i}", n.text(|e| self.src.slice(e.span).to_string())),
             };
             let msg = format!("the turns write `{name}` at the same time, so a turn can only use `{name}[{idx}]`");
             errors.push(Diag::new("E0214", *at, msg).help("read one array and write another"));

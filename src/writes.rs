@@ -119,7 +119,7 @@ fn race(m: &Module, f: &Func, p: &Parallel, known: &[Vec<Use>], out: &mut Vec<Di
     // The variables from outside are to the loop what its parameters are to a
     // function.
     let alias = (0..f.vars.len()).map(|v| if p.turns.own.contains(&v) { Roots::new() } else { [v].into() }).collect();
-    let places = Places::new(p.var, &p.turns.own, &p.turns.body);
+    let places = Places::new(p.var, &p.turns.own, p.wide.as_ref(), &p.turns.body);
     let mut w = Walk { m, known, alias, hit: vec![None; f.vars.len()], back: Roots::new(), turn: Some((p, places)) };
     w.settle(&p.turns.body);
     let turn = &f.vars[p.var].name;
@@ -142,10 +142,13 @@ fn race(m: &Module, f: &Func, p: &Parallel, known: &[Vec<Use>], out: &mut Vec<Di
                 format!("two elements of `{name}` can be the same array, so a turn cannot change what is in one"),
                 "use one flat array, with one turn for each element".into(),
             ),
-            (How::Store, Some(own)) => (
-                format!("a turn of a parallel loop can only write its own element, {own}"),
-                format!("or its own row, `{name}[{turn} * n + j]` with `j` in `0...n`, where `n` is the same for all"),
-            ),
+            (How::Store, Some(own)) => (format!("a turn of a parallel loop can only write its own element, {own}"), {
+                let (n, j) = (if turn == "n" { "size" } else { "n" }, if turn == "j" { "k" } else { "j" });
+                format!(
+                    "or its own row, `{name}[{turn} * {n} + {j}]` with `{j}` in `0...{n}`, where `{n}` is the \
+                         same for all, or its own column, `{name}[{j} * {n} + {turn}]`, when the loop is on `0...{n}`"
+                )
+            }),
             (_, Some(own)) => (
                 format!("this may change `{name}`, which the other turns use at the same time"),
                 format!("a turn can only write its own element, {own}"),

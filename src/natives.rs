@@ -157,6 +157,9 @@ pub static FILE: &[Method] = &[
 pub static WRITE_BYTES: Native = native("file_write_bytes", &[Str, Array], Nothing).fails().changes();
 pub static APPEND_BYTES: Native = native("file_append_bytes", &[Str, Array], Nothing).fails().changes();
 pub static SYSTEM: &[Method] = &[Method(&["argv"], 0, native("argv", &[], Array).makes().reads())];
+/// The graphics card. A program without a loop for it has none.
+pub static GPU: &[Method] =
+    &[Method(&["ready?"], 0, Native { system: System::Varies, ..native("card_ready", &[], Bool) })];
 /// What is called as a function.
 pub static CALLS: &[Method] = &[
     Method(&["input"], 0, native("input", &[Str], Perhaps).makes().changes()),
@@ -211,7 +214,7 @@ pub fn all() -> impl Iterator<Item = &'static Native> {
         &APPEND_BYTES,
         &QUOTE,
     ];
-    let methods = [TEXT, FILE, SYSTEM, CALLS].into_iter().flatten().map(|m| &m.2);
+    let methods = [TEXT, FILE, SYSTEM, GPU, CALLS].into_iter().flatten().map(|m| &m.2);
     // `File.lines` is `File.read`, then `lines`.
     methods.filter(|n| !std::ptr::eq(*n, &FILE[1].2)).chain(others)
 }

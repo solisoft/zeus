@@ -186,7 +186,7 @@ function $start() {
     };
     listen("message", answer(1));
     listen("error", answer(0));
-    const room = $wasm.room(6256), stack = room + 1048576;
+    const room = $wasm.room(37232), stack = room + 1048576;
     const about = { module: $made.module, memory: $memory, room, stack, own: stack - 160 };
     worker.postMessage(about);
   });
@@ -249,10 +249,10 @@ async function open({ memory, asked, loops }) {
   };
 
   async function run() {
-    const all = new Int32Array(memory.buffer, asked, 6 + 64 * 9);
+    const all = new Int32Array(memory.buffer, asked, 6 + 64 * 2 + 1024 * 8);
     const [, kernel, at, count] = all, places = 6 + 64 * 2;
     // An array that is no longer in use leaves its buffer to another one of its size.
-    const unused = held.filter((b, i) => b && !all[places + i * 7]);
+    const unused = held.filter((b, i) => b && !all[places + i * 8]);
     if (unused.reduce((sum, b) => sum + b.size, 0) > 1 << 28) {
       for (const b of unused) held[held.indexOf(b)] = b.destroy();
     }
@@ -261,7 +261,7 @@ async function open({ memory, asked, loops }) {
     const todo = card.createCommandEncoder(), undo = [], coming = [];
     let total = 4;
     const uses = Array.from({ length: count }, (_, i) => {
-      const [place, how] = all.subarray(6 + i * 2), [at, size] = all.subarray(places + place * 7);
+      const [place, how] = all.subarray(6 + i * 2), [at, size] = all.subarray(places + place * 8);
       const use = { at: at >>> 0, size: size >>> 0, long: (size + 3) & ~3 }; // a copy is a number of words
       use.buffer = held[place];
       if (how & 1) {

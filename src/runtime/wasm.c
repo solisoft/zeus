@@ -153,6 +153,7 @@ enum { IDLE, ASKED, DONE, WRONG };
 void *zs_asked(void) { return &z_card; }
 static int32_t take_card(int32_t kernel) { return (void)kernel, js_card(); }
 static void free_card(void) {}
+static int32_t has_card(void) { return js_card(); }
 static int32_t ask(int32_t kernel) {
   z_card.kernel = kernel;
   atomic_store(&z_card.state, ASKED);

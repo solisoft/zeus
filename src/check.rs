@@ -2229,11 +2229,11 @@ impl Checker<'_> {
             let t = if ty == "Floatx4" { Ty::Floatx4 } else { Ty::Float32x8 };
             return self.new_lanes(t, (method, method_span), args, span);
         }
-        if known.is_none() && matches!(ty, "File" | "System") {
+        if known.is_none() && matches!(ty, "File" | "System" | "GPU") {
             return self.system(ty, (method, method_span), args, span);
         }
         if known.is_none() && ty != "Array" {
-            self.no_type(ty, &["Array", "File", "Float32x8", "Floatx4", "Math", "System"], ty_span);
+            self.no_type(ty, &["Array", "File", "Float32x8", "Floatx4", "GPU", "Math", "System"], ty_span);
             return self.bad(span);
         }
         if let Some(s) = known {

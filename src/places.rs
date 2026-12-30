@@ -1,6 +1,7 @@
 //! Which elements of an array belong to one turn of a parallel loop: `xs[i]`, or
 //! a row, `xs[i * n + j]` where `j` is one of `0...n`. No other turn has them.
-//! A row can have rows itself, as in `xs[(i * n + j) * m + k]`.
+//! A row can have rows itself, as in `xs[(i * n + j) * m + k]`. A turn can have a
+//! column too, `xs[j * n + i]`, when the loop is on `0...n`.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -14,6 +15,8 @@ pub enum Place<'a> {
     Item,
     /// A row of this many elements.
     Row(Term<'a>),
+    /// A column of a table with rows of this many elements.
+    Column(Term<'a>),
 }
 
 /// A product: a number, times what the program does not write as a number.
@@ -52,6 +55,8 @@ impl<'a> Term<'a> {
 pub struct Places<'a> {
     turn: usize,
     own: Range<usize>,
+    /// The turns are those of `0...wide`, or some of them.
+    wide: Option<&'a TExpr>,
     /// How many statements set each variable.
     sets: HashMap<usize, usize>,
     /// The value of the variables that one statement sets.
@@ -65,9 +70,9 @@ type Counter<'a> = (Term<'a>, &'a TExpr);
 
 impl<'a> Places<'a> {
     /// `body` is what a turn does, and `own` are its variables.
-    pub fn new(turn: usize, own: &Range<usize>, body: &'a [TStmt]) -> Places<'a> {
-        let mut p =
-            Places { turn, own: own.clone(), sets: HashMap::new(), values: HashMap::new(), loops: HashMap::new() };
+    pub fn new(turn: usize, own: &Range<usize>, wide: Option<&'a TExpr>, body: &'a [TStmt]) -> Places<'a> {
+        let (sets, values, loops) = (HashMap::new(), HashMap::new(), HashMap::new());
+        let mut p = Places { turn, own: own.clone(), wide, sets, values, loops };
         let mut loops = Vec::new();
         walk(body, &mut |n| match n {
             Node::Sets(v, _) => *p.sets.entry(v).or_default() += 1,
@@ -85,6 +90,11 @@ impl<'a> Places<'a> {
     pub fn of(&self, idx: &'a TExpr, count: usize) -> Option<Place<'a>> {
         if count == 1 && self.is_turn(self.value(idx)) {
             return Some(Place::Item);
+        }
+        if count == 1
+            && let Some(wide) = self.column(idx)
+        {
+            return Some(Place::Column(wide));
         }
         let (mut row, mut counters, mut end) = (None, Vec::new(), count as i64);
         for mut term in self.sum(idx)? {
@@ -105,6 +115,22 @@ impl<'a> Places<'a> {
         }
         let row = row?;
         self.fits(&row, &counters, end).then_some(Place::Row(row))
+    }
+
+    /// In `j * n + i`, the turn is the only part that is not a number of rows: it
+    /// is what is left when the index is divided by `n`.
+    fn column(&self, idx: &'a TExpr) -> Option<Term<'a>> {
+        let wide = self.product(self.wide?)?;
+        let mut parts = self.sum(idx)?;
+        let turn = parts.iter().position(|t| t.times == 1 && matches!(t.by[..], [e] if self.is_turn(e)))?;
+        parts.swap_remove(turn);
+        let whole = |part: &Term<'a>| {
+            let mut left = part.by.clone();
+            let has =
+                wide.by.iter().all(|e| left.iter().position(|b| same(e, b)).map(|i| left.swap_remove(i)).is_some());
+            has && wide.times != 0 && part.times % wide.times == 0
+        };
+        (!parts.is_empty() && parts.iter().all(whole)).then_some(wide)
     }
 
     /// Are the counters and the numbers up to `end` below `size`? One counter goes

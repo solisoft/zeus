@@ -258,6 +258,8 @@ pub struct Parallel {
     pub from: TExpr,
     pub to: TExpr,
     pub inclusive: bool,
+    /// The turns are those of `0...wide`, or some of them.
+    pub wide: Option<TExpr>,
     /// Stop the program when two arrays that have to differ are the same one.
     pub guards: Vec<TStmt>,
     /// Runs the turns from its first parameter to its second one.

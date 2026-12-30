@@ -205,7 +205,7 @@ static struct {
   VkCommandBuffer todo;
   // What the loops read and answer, the arrays, a copy of those that they may
   // spoil, and what goes there and comes back.
-  ZRoom numbers, flag, held[PLACES], spare[PLACES], go, come;
+  ZRoom numbers, flag, held[PLACES], spare[USES], go, come;
   int32_t lost; // it does not answer any more
 } z_vk;
 
@@ -345,10 +345,10 @@ static int open_card(void) {
   if (most > z_vk.about.limits.set_storages) most = z_vk.about.limits.set_storages;
   for (int32_t i = 0; i < z_kernel_count; i++) {
     uint32_t count = (uint32_t)z_kernels[i].arrays;
-    if (count < most && count <= PLACES / 2 && count > z_vk.arrays) z_vk.arrays = count;
+    if (count < most && count <= USES / 2 && count > z_vk.arrays) z_vk.arrays = count;
   }
   uint32_t count = z_vk.arrays + 2;
-  VkDescriptorSetLayoutBinding bindings[PLACES / 2 + 2];
+  VkDescriptorSetLayoutBinding bindings[USES / 2 + 2];
   for (uint32_t i = 0; i < count; i++)
     bindings[i] = (VkDescriptorSetLayoutBinding){i, i ? A_STORAGE : A_UNIFORM, 1, IN_COMPUTE, NULL};
   VkHandle sets, pool, commands;
@@ -403,7 +403,8 @@ static void end_card(void) {
   // The process may go on, and load the library again. A loop that still runs in
   // another thread keeps the card.
   if (z_vk.device && !atomic_exchange(&z_taken, 1)) {
-    for (int32_t i = 0; i < PLACES; i++) drop(&z_vk.held[i]), drop(&z_vk.spare[i]);
+    for (int32_t i = 0; i < PLACES; i++) drop(&z_vk.held[i]);
+    for (int32_t i = 0; i < USES; i++) drop(&z_vk.spare[i]);
     drop(&z_vk.numbers), drop(&z_vk.flag), drop(&z_vk.go), drop(&z_vk.come);
     vkDestroyDevice(z_vk.device, NULL);
     vkDestroyInstance(z_vk.instance, NULL);
@@ -466,21 +467,30 @@ void zs_card_start(const ZKernel *all, int32_t count) {
   unlock(&z_hiring);
 }
 
+// The first loops wait for the card a moment, then the cores begin.
+static int is_late(void) {
+  static _Atomic int64_t until;
+  int64_t now = nanoseconds(), none = 0;
+  if (!atomic_load(&until)) atomic_compare_exchange_strong(&until, &none, now + (z_waits ? INT64_MAX / 2 : 1000000000));
+  if (now > atomic_load(&until)) return 1;
+  nap();
+  return 0;
+}
+static int32_t has_card(void) {
+  while (atomic_load(&z_open) == OPENING)
+    if (is_late()) return 0;
+  return atomic_load(&z_open) == OPEN_CARD && !z_vk.lost;
+}
 static int32_t take_card(int32_t kernel) {
   int open = atomic_load(&z_open);
   if (!open || open == NO_CARD || kernel >= z_kernel_count || z_vk.lost) return 0;
   if (!z_mine && atomic_exchange(&z_taken, 1)) return 0;
   z_mine = 1;
-  // The first loops wait for the card a moment, then the cores begin.
-  static int64_t until;
   ZMade *made = &z_made[kernel];
   if (atomic_load(&made->made) == WAITS) {
-    if (!until) until = nanoseconds() + (z_waits ? INT64_MAX / 2 : 1000000000);
     atomic_store(&z_wanted, kernel);
-    while (atomic_load(&made->made) == WAITS && atomic_load(&z_open) != NO_CARD) {
-      if (nanoseconds() > until) return 0;
-      nap();
-    }
+    while (atomic_load(&made->made) == WAITS && atomic_load(&z_open) != NO_CARD)
+      if (is_late()) return 0;
   }
   return atomic_load(&made->made) == GOOD;
 }
@@ -606,8 +616,8 @@ static int32_t ask(int32_t kernel) {
   ZRoom *there;
   // The arrays that no loop uses any more leave their memory when it is a lot.
   uint64_t unused = 0;
-  for (int32_t i = 0; i < PLACES; i++) unused += z_card.places[i].at ? 0 : z_vk.held[i].size;
-  for (int32_t i = 0; i < PLACES && unused > 256 << 20; i++)
+  for (int32_t i = 0; i < z_there; i++) unused += z_card.places[i].at ? 0 : z_vk.held[i].size;
+  for (int32_t i = 0; i < z_there && unused > 256 << 20; i++)
     if (!z_card.places[i].at) drop(&z_vk.held[i]);
   for (int32_t i = 0; i < z_card.count; i++) {
     int32_t how = z_card.uses[i][1];
@@ -621,8 +631,8 @@ static int32_t ask(int32_t kernel) {
   if ((goes && !buffer_here(&z_vk.go, goes)) || (comes && !buffer_here(&z_vk.come, comes)) || !begin()) return 0;
 
   // What the loop needs, and what it may spoil.
-  VkDescriptorBufferInfo seen[PLACES / 2 + 2] = {{z_vk.numbers.buffer, 0, z_vk.numbers.size}, {z_vk.flag.buffer, 0, 4}};
-  VkWriteDescriptorSet sets[PLACES / 2 + 2];
+  VkDescriptorBufferInfo seen[USES / 2 + 2] = {{z_vk.numbers.buffer, 0, z_vk.numbers.size}, {z_vk.flag.buffer, 0, 4}};
+  VkWriteDescriptorSet sets[USES / 2 + 2];
   goes = 0;
   for (int32_t i = 0; i < z_card.count; i++) {
     int32_t how = z_card.uses[i][1];
