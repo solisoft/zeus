@@ -508,7 +508,7 @@ A turn of a `parallel for` is an arena.
 `gpu for` follows the same rules, and a turn is limited to what [a graphics card](/docs/language#the-graphics-card) can do. A card may run the turns, or the cores. Then:
 
 - An operation on `Float32` may differ from the one of the cores in its last digits. A card may take a number smaller than 1.2e-38 for zero, and give any number where the cores give an infinity or no number.
-- What the card cannot compute, the cores compute from the start of the loop: a number of more than 32 bits, a loop with a wrong index, a division by zero, a `throw` or an `assert` that fails.
+- What the card cannot compute, the cores compute from the start of the loop: a number of more than 32 bits, a loop with a wrong index, a division by zero, a `throw` or an `assert` that fails, a `while` of more than 20 million turns.
 
 ## Libraries
 

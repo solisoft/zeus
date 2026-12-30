@@ -69,11 +69,13 @@ Finding what a turn may write is the work of the analysis that already tells Pyt
 
 ## How loops for the graphics card are compiled
 
-A [`gpu for`](/docs/language#the-graphics-card) is compiled twice. Once as a `parallel for`, for the cores. And once from the same tree, in `src/card.rs`, to WGSL, the language of the cards in a browser. The functions that a turn calls go along, one copy for each array that they receive.
+A [`gpu for`](/docs/language#the-graphics-card) is compiled twice. Once as a `parallel for`, for the cores. And once from the same tree, in `src/card.rs`, to WGSL, the language of the cards in a browser. The functions that a turn calls go along, one copy for each array that they receive. For a program, `src/spirv.rs` reads this WGSL and writes SPIR-V, the instructions that Vulkan takes, so there is one translation to keep right and nothing to install.
 
-WGSL has no errors: a number that is too large turns around, and an index out of bounds reads something else. So the code that Zeus writes checks both, and raises a flag. After the loop, the runtime reads the flag. When it is up, it forgets what the card did, and the cores run the loop from its start with whole `Int`s. They give the right number, or the error with its place. These checks cost little where they are made once, at the two ends of a loop, as [for the cores](#how-an-index-is-checked).
+A card has no errors: a number that is too large turns around, and an index out of bounds reads something else. So the code that Zeus writes checks both, and raises a flag. After the loop, the runtime reads the flag. When it is up, it forgets what the card did, and the cores run the loop from its start with whole `Int`s. They give the right number, or the error with its place. These checks cost little where they are made once, at the two ends of a loop, as [for the cores](#how-an-index-is-checked).
 
 A table in `src/runtime/card.c` knows which arrays are on the card, and which side has the latest numbers. The compiler finds the functions whose arrays come to such a loop, and adds a question before the lines that use these arrays: nothing happens when the card has nothing new. A program without `gpu for` has none of this.
+
+`src/runtime/vulkan.c` finds the library of Vulkan when the program runs, so the same executable works on a computer without one. A thread opens the card while the program starts. A system takes a card that does not answer for a broken one, and resets it with the screen: so a long loop goes there in parts of 40 ms at most. Where the card shares the memory of the processor, the arrays are where both can read them. Elsewhere they are copied to the memory of the card, and `ZEUS_CARD=apart` does so anywhere, for the tests.
 
 WebGPU gives its answers between two tasks of a page, and a function that waits for one never ends its own. So a worker talks to the card, and the page watches a number in the memory that they share. A browser looks at the card every 2 ms, unless somebody asks it something: the worker asks for nothing again and again, and the answer comes in 0.2 ms.
 
@@ -177,6 +179,7 @@ Tests written by hand only find what their author thinks of. `tests/random` writ
 | `generic` | structs for any type | a struct written for each type |
 | `cores` | parallel loops | one core, and the exact places that each turn touches |
 | `card` | loops for the graphics card, and what the cores do between them | the cores |
+| `page` | the same programs, on the card of a browser | the cores |
 | `arenas` | arenas in loops, blocks and calls | the program that gives nothing back, both with AddressSanitizer |
 | `damaged` | files with a piece missing or added | nothing: the compiler must answer |
 

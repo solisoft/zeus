@@ -1,5 +1,5 @@
-# Two loops for the graphics card, on two tables that stay there. Built for this
-# computer, the cores run them.
+# Two loops for the graphics card, on two tables that stay there. With
+# ZEUS_CARD=off the cores run them.
 def product(a: Float32[], b: Float32[], out: Float32[], n: Int)
   gpu for i in 0...n
     for j in 0...n

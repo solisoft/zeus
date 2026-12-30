@@ -232,7 +232,7 @@ console.log(typeof card, waves(1000, 0)[0]);
 boolean 0
 ```
 
-`zeus.on_card` says what became of the loops: `{ ran: 12, given_back: 1 }`. The card gives a loop back when a number needs more than 32 bits, when a turn fails, or when it is too small for the arrays. If a loop comes back each time, `parallel for` suits it better.
+`zeus.on_card` says what became of the loops: `{ ran: 12, given_back: 1 }`. The card gives a loop back when a number needs more than 32 bits, when a turn fails, or when it is too small for the arrays. A loop that comes back each time is sent there less and less: `parallel for` suits it better.
 
 An array that JavaScript gives to a function goes to the card and returns at each call. To do several steps, make one call that has the loop on the steps: [the arrays stay there](/docs/language#the-graphics-card) between them.
 

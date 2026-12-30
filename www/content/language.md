@@ -1173,9 +1173,9 @@ print(mandelbrot(4, 3))
 [1, 3, 4, 4, 1, 18, 256, 256, 1, 18, 256, 256]
 ```
 
-It follows the rules of `parallel for`: a turn writes its own element or its row, and can add to a [total](#totals). The answer is the same too, except the last digits of a `Float32`.
+It follows the rules of `parallel for`: a turn writes its own element or its row, and can add to a [total](#totals). The answer is the same too, except the last digits of a `Float32`, and what a card makes of an infinity or a `nan`.
 
-The card is there [in a browser](/docs/browser#the-graphics-card). Everywhere else, and in a browser without one, `gpu for` runs on all the cores, as `parallel for` does. So a program is written once, and tested without a card.
+A program or a library reaches the card through Vulkan on Linux and Windows, where the driver of the card brings it, and [a page](/docs/browser#the-graphics-card) through WebGPU. Without a card, and in a program on macOS, `gpu for` runs on all the cores, as `parallel for` does. So a program is written once, and tested without a card.
 
 A card is made for simple turns, all alike. In one, the compiler accepts:
 
@@ -1186,7 +1186,7 @@ A card is made for simple turns, all alike. In one, the compiler accepts:
 
 [E0217](/docs/errors#e0217) shows what to write instead of the rest.
 
-An `Int` has 32 bits on the card. When a number needs more, when an index is wrong or when a turn fails, the card gives the loop back, and the cores run it from its start. You get the right number, or the error with its place. It only costs time, so a loop with large numbers is better with `parallel for`.
+An `Int` has 32 bits on the card. When a number needs more, when an index is wrong, when a turn fails or when a `while` turns more than 20 million times, the card gives the loop back, and the cores run it from its start. You get the right number, or the error with its place. It only costs time, so a loop with large numbers is better with `parallel for`.
 
 An array goes to the card with the first loop that uses it, and stays there. The next `gpu for` finds it, and it comes back when the cores look at it. So keep the steps of a computation in `gpu for`, one after the other, and read the result at the end:
 
@@ -1239,7 +1239,24 @@ print(product([1, 2, 3, 4], [5, 6, 7, 8], 2))
 [19, 22, 43, 50]
 ```
 
-To start a loop there and wait for it takes about 0.2 ms, and the first trip of an array more. A loop that the cores do in less stays faster with `parallel for`.
+To start a loop there and wait for it takes about 0.05 ms in a program and 0.2 in a browser, and the first trip of an array more. A loop that the cores do in less stays faster with `parallel for`.
+
+A program opens the card while it starts, which takes about 15 ms here. Its first loop waits for that, one second at most. After it, the cores do the loops until the card is ready. The variable `ZEUS_CARD` of the environment changes this, with one or several of these words:
+
+- `say` tells at the end which card it was, and what became of the loops
+- `off` leaves every loop to the cores
+- `wait` waits for the card as long as it takes
+- `soft` waits too, and accepts a card that the processor plays, as Mesa has one: it is slow, and good for tests
+
+```bash
+ZEUS_CARD=say ./mandelbrot
+```
+
+```text
+graphics card: AMD Radeon 780M Graphics (RADV PHOENIX), loops: 1, given back to the cores: 0
+```
+
+In a library, an array of Soli, Python or C goes to the card and returns at each call: put the loop on the steps inside the function. One thread has the card at a time, and the calls of the others use the cores.
 
 ## Tests
 
@@ -1347,4 +1364,4 @@ A program that uses only what the two languages share prints the same thing in b
 
 ## Not in the language yet
 
-Threads that live longer than a loop, and [the graphics card](#the-graphics-card) outside of a browser: there, `gpu for` runs on the cores. There are no classes: a struct has [methods](#methods), but no parent. The compiler runs on Linux, macOS and [Windows](/docs/getting-started#on-windows).
+Threads that live longer than a loop, and [the graphics card](#the-graphics-card) in a program on macOS: there, `gpu for` runs on the cores. There are no classes: a struct has [methods](#methods), but no parent. The compiler runs on Linux, macOS and [Windows](/docs/getting-started#on-windows).
