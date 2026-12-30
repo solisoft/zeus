@@ -1,8 +1,9 @@
 # The model itself: a transformer of the Qwen3 family. It takes one or several
 # pieces of text at a time, and keeps what the next ones need of them.
+import "card.zs"
 import "gguf.zs"
 
-# From how many pieces at a time the graphics card does the large products.
+# From how many pieces at a time the graphics card reads them.
 const MANY = 16
 # How many pieces go through the model at a time.
 const TOGETHER = 256
@@ -19,12 +20,13 @@ struct Weights
   def times(x: Float32[]) -> Float32[]
     count = x.length / @columns
     let out: Float32[] = Array.new(count * @rows, 0)
-    if count >= MANY and GPU.ready?
-      _on_card(out, @small, @scales, x, @rows, @columns / 32, count)
-    else
-      _on_cores(out, @small, @scales, x, @rows, @columns / 32, count)
-    end
+    _on_cores(out, @small, @scales, x, @rows, @columns / 32, count)
     out
+  end
+
+  # The same on the card, with what `shrink` gives.
+  def multiplied(out: Float32[], near: Int8[], steps: Float32[], start: Int, count: Int)
+    multiply(out, @small, @scales, near, steps, @rows, @columns / 32, start, count)
   end
 
   # One row, as it was before it was made small.
@@ -32,24 +34,6 @@ struct Weights
     for i in 0...@columns
       at = n * @columns + i
       out[to + i] = @small[at] * @scales[at / 32]
-    end
-  end
-end
-
-def _on_card(out: Float32[], small: Int8[], scales: Float32[], x: Float32[], rows: Int, blocks: Int, count: Int)
-  gpu for t in 0...count
-    for row in 0...rows
-      let sum: Float32 = 0
-      for b in 0...blocks
-        at = (row * blocks + b) * 32
-        from = (t * blocks + b) * 32
-        let part: Float32 = 0
-        for i in 0...32
-          part += small[at + i] * x[from + i]
-        end
-        sum += part * scales[row * blocks + b]
-      end
-      out[t * rows + row] = sum
     end
   end
 end
@@ -122,8 +106,9 @@ struct Model
   groups: Int
   part: Int
   small: Float32
-  # How fast each pair of a head turns with the place.
-  turns: Float32[]
+  # The cosine and the sine of how much each pair of a head turns, for each place.
+  across: Float32[]
+  along: Float32[]
   pieces: Weights
   layers: Layer[]
   last: Float32[]
@@ -137,7 +122,12 @@ struct Model
     let out: Float32[] = []
     from = 0
     while from < pieces.length
-      out = @_read(pieces.slice(from, [from + TOGETHER, pieces.length].min))
+      some = pieces.slice(from, [from + TOGETHER, pieces.length].min)
+      if some.length >= MANY and GPU.ready?
+        out = @_read_on_card(some)
+      else
+        out = @_read(some)
+      end
       from += TOGETHER
     end
     out
@@ -154,6 +144,59 @@ struct Model
   # How likely each piece is to come next.
   def scores(x: Float32[]) -> Float32[]
     @out.times(x)
+  end
+
+  # The same as `_read`, on the graphics card.
+  def _read_on_card(pieces: Int[]) -> Float32[]
+    count = pieces.length
+    past = @seen + count
+    let x: Float32[] = Array.new(count * @width, 0)
+    for t in 0...count
+      @pieces.row(x, t * @width, pieces[t])
+    end
+    # What the steps give to each other, with room for the largest one.
+    heads = @heads
+    groups = @groups
+    part = @part
+    most = [@layers[0].up.rows, heads * part].max * count
+    let made: Float32[] = Array.new(x.length, 0)
+    let scales: Float32[] = Array.new(count, 0)
+    let near: Int8[] = Array.new(most, 0)
+    let steps: Float32[] = Array.new(most / 32, 0)
+    let one: Float32[] = Array.new(most, 0)
+    let two: Float32[] = Array.new(most, 0)
+    let rows: Float32[] = Array.new(count * heads * past, 0)
+    let parts: Float32[] = Array.new(rows.length, 0)
+    blocks = @width / 32
+    for layer in @layers
+      scales_of(scales, x, @width, @small, count)
+      shrink_level(near, steps, x, scales, layer.before, blocks, count)
+      layer.asks.multiplied(one, near, steps, 0, count)
+      turn(two, one, layer.asks_level, @small, @across, @along, part / 2, @seen, 0, heads, count)
+      layer.answers.multiplied(one, near, steps, 0, count)
+      turn(layer.answered, one, layer.answers_level, @small, @across, @along, part / 2, @seen, @seen, groups, count)
+      layer.carries.multiplied(layer.carried, near, steps, @seen, count)
+      for h in 0...heads
+        match_all(rows, two, layer.answered, h, heads, h * groups / heads, groups, part, past, count)
+      end
+      chances(parts, rows, past, @seen, heads, count)
+      for h in 0...heads
+        take_all(one, parts, layer.carried, h, heads, h * groups / heads, groups, part, past, count)
+      end
+      shrink(near, steps, one, count * heads * part / 32)
+      layer.joins.multiplied(made, near, steps, 0, count)
+      add(x, made, x.length)
+
+      scales_of(scales, x, @width, @small, count)
+      shrink_level(near, steps, x, scales, layer.middle, blocks, count)
+      layer.gate.multiplied(one, near, steps, 0, count)
+      layer.up.multiplied(two, near, steps, 0, count)
+      shrink_gated(near, steps, two, one, count * layer.up.rows / 32)
+      layer.down.multiplied(made, near, steps, 0, count)
+      add(x, made, x.length)
+    end
+    @seen = past
+    _level(x.slice(x.length - @width), @last, @small)
   end
 
   def _read(pieces: Int[]) -> Float32[]
@@ -177,8 +220,8 @@ struct Model
     asked = layer.asks.times(x)
     answer = layer.answers.times(x)
     carry = layer.carries.times(x)
-    _level_and_turn(asked, layer.asks_level, @small, @turns, seen, count)
-    _level_and_turn(answer, layer.answers_level, @small, @turns, seen, count)
+    _level_and_turn(asked, layer.asks_level, @small, @across, @along, seen, count)
+    _level_and_turn(answer, layer.answers_level, @small, @across, @along, seen, count)
     answered = layer.answered
     carried = layer.carried
     size = @groups * part
@@ -247,7 +290,15 @@ def _level(x: Float32[], by: Float32[], small: Float32) -> Float32[]
 end
 
 # Each head, made level, then turned by the place of its piece.
-def _level_and_turn(x: Float32[], by: Float32[], small: Float32, turns: Float32[], seen: Int, count: Int)
+def _level_and_turn(
+  x: Float32[],
+  by: Float32[],
+  small: Float32,
+  across: Float32[],
+  along: Float32[],
+  seen: Int,
+  count: Int
+)
   part = by.length
   heads = x.length / part / count
   half = part / 2
@@ -264,9 +315,8 @@ def _level_and_turn(x: Float32[], by: Float32[], small: Float32, turns: Float32[
       head[i] = x[at + i] * scale * by[i]
     end
     for i in 0...half
-      angle = turns[i] * place
-      c = Math.cos(angle)
-      s = Math.sin(angle)
+      c = across[place * half + i]
+      s = along[place * half + i]
       a = head[i]
       b = head[half + i]
       head[i] = a * c - b * s
@@ -323,9 +373,15 @@ def model_of(file: Gguf, room: Int) -> Model
   part = file.int("qwen3.attention.key_length")
   groups = file.int("qwen3.attention.head_count_kv")
   base = file.number("qwen3.rope.freq_base")
-  let turns: Float32[] = []
-  for i in 0...part / 2
-    turns.push((1.0 / base.pow(2.0 * i / part)).to_f32)
+  half = part / 2
+  let across: Float32[] = Array.new(room * half, 0)
+  let along: Float32[] = Array.new(room * half, 0)
+  parallel for place in 0...room
+    for i in 0...half
+      angle = place / base.pow(2.0 * i / part)
+      across[place * half + i] = Math.cos(angle).to_f32
+      along[place * half + i] = Math.sin(angle).to_f32
+    end
   end
   let layers: Layer[] = []
   for l in 0...file.int("qwen3.block_count")
@@ -358,7 +414,8 @@ def model_of(file: Gguf, room: Int) -> Model
     groups: groups,
     part: part,
     small: file.number("qwen3.attention.layer_norm_rms_epsilon").to_f32,
-    turns: turns,
+    across: across,
+    along: along,
     pieces: pieces,
     layers: layers,
     last: file.floats("output_norm.weight"),
