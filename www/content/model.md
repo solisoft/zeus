@@ -126,3 +126,37 @@ end
 ```
 
 The model answers one visitor at a time, and the others wait for their turn. The conversation is only in the page, which sends it again with each question. The model reads just what is new.
+
+## Training utilities
+
+[`examples/train`](https://github.com/solisoft/zeus/tree/main/examples/train) provides a small, dependency-free training library in pure Zeus for building and training custom models without writing backward passes by hand:
+
+| File | |
+|---|---|
+| `tensor.zs` | dynamic reverse-mode autograd `Tape` on `Float32` tensors (`add`, `add_bias`, `sub`, `mul`, `scale`, `matmul`, `relu`, `silu`, `tanh_op`, `rmsnorm`, `embedding`, `sum_all`, `mean_all`, `mse_loss`, `cross_entropy_rows`) |
+| `optim.zs` | `SGD`, `AdamW`, `RMSprop`, `clip_grad_norm`, and `cosine_lr` warmup/decay schedule |
+| `data.zs` | `DataLoader` (paired dense mini-batches with deterministic shuffle) and `TextLoader` (shifted token sequences for language models) |
+| `train.zs` | end-to-end XOR example using `Tape`, `AdamW`, `cosine_lr`, `clip_grad_norm`, and `DataLoader` |
+| `test_train.zs` | tests including finite-difference gradient checks for every operation |
+
+```bash
+zeus test examples/train/test_train.zs
+zeus run examples/train/train.zs
+```
+
+Between batches, call `tape.reset_to(mark)` to drop intermediate nodes while keeping the model's parameters. `matmul` uses [`parallel for`](/docs/language#several-cores) in both the forward and backward passes.
+
+### Clustered training (Parameter Server)
+
+Because Zeus exposes `export def` functions as a C shared library (`zeus build --lib`), a small POSIX TCP driver can synchronize gradients across multiple processes or machines without Python, CUDA, or MPI:
+
+| File | |
+|---|---|
+| `cluster_worker.zs` | Zeus library keeping model weights and AdamW state across calls; builds a fresh `Tape` per step so intermediates are freed when the call returns |
+| `cluster_server.c` | minimal synchronous TCP parameter server that averages gradients across workers and broadcasts the result |
+| `cluster_worker.c` | worker driver that shards the dataset by rank, computes gradients in Zeus, exchanges them over TCP, and applies the shared update |
+| `run_cluster.sh` | builds the library and C binaries, then runs 1 server and 2 workers locally on `127.0.0.1` |
+
+```bash
+./examples/train/run_cluster.sh
+```
