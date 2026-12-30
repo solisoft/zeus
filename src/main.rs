@@ -9,6 +9,7 @@ mod context;
 mod debug;
 mod diag;
 mod editor;
+mod even;
 mod fmt;
 mod held;
 mod ir;

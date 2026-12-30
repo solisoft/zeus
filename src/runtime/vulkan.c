@@ -192,11 +192,18 @@ typedef struct {
   int32_t tile;   // the side of the tiles of a loop on rows and columns, or 0
   int32_t arrays; // how many it receives
 } ZKernel;
+enum { QUEUE = 32 }; // how many loops wait there for their turn
 enum { GROUP = 64, SIDE = 8 }; // how many turns run together, and the same in rows and columns
 
 typedef struct { VkHandle buffer, memory; char *seen; uint64_t size; int32_t cached; } ZRoom;
 // What became of the code of a loop, and how many nanoseconds a group takes.
-typedef struct { _Atomic int made; VkHandle pipeline; double pace; } ZMade;
+enum { SCALARS = 24 };
+typedef struct {
+  _Atomic int made;
+  VkHandle pipeline;
+  double pace;             // nanoseconds for one group, or 0
+  uint32_t with[SCALARS]; // the numbers of the program when that was measured
+} ZMade;
 enum { WAITS, GOOD, BAD };
 
 static struct {
@@ -206,8 +213,13 @@ static struct {
   VkPhysicalDeviceProperties about;
   VkPhysicalDeviceMemoryProperties memory;
   uint32_t arrays; // how many the code of a loop can have
-  VkHandle layout, set, done;
-  VkCommandBuffer todo;
+  VkHandle layout, done;
+  // The lists that the card has or will have, and the one that is being written.
+  VkHandle set, sets[QUEUE];
+  VkCommandBuffer todo, lists[QUEUE];
+  int32_t queued; // how many it has not said to have done
+  double takes;   // about how many nanoseconds they need
+  uint64_t wide;  // what the numbers of one take, in `numbers`
   // What the loops read and answer, the arrays, a copy of those that they may
   // spoil, and what goes there and comes back.
   ZRoom numbers, flag, held[PLACES], spare[USES], go, come;
@@ -226,11 +238,13 @@ static _Atomic int z_taken;      // a thread has the card
 static _Thread_local int z_mine; // and it is this one
 static ZThread z_opener;
 static int z_opens; // it was started
-static int z_waits, z_software, z_apart, z_plain, z_says; // what ZEUS_CARD asks for
+static int z_waits, z_software, z_apart, z_plain, z_each, z_says; // what ZEUS_CARD asks for
 
 // ---- its memory ------------------------------------------------------------
 
+static int wait_all(void);
 static void drop(ZRoom *r) {
+  if (r->buffer) wait_all();
   if (r->buffer) vkDestroyBuffer(z_vk.device, r->buffer, NULL);
   if (r->memory) vkFreeMemory(z_vk.device, r->memory, NULL);
   *r = (ZRoom){0};
@@ -383,24 +397,27 @@ static int open_card(void) {
   VkDescriptorSetLayoutCreateInfo set = {DESCRIPTOR_SET_LAYOUT_CREATE_INFO, NULL, 0, count, bindings};
   if (vkCreateDescriptorSetLayout(z_vk.device, &set, NULL, &sets)) return 0;
   VkPipelineLayoutCreateInfo layout = {PIPELINE_LAYOUT_CREATE_INFO, .count = 1, .sets = &sets};
-  VkDescriptorPoolSize sizes[] = {{A_UNIFORM, 1}, {A_STORAGE, count - 1}};
-  VkDescriptorPoolCreateInfo pools = {DESCRIPTOR_POOL_CREATE_INFO, NULL, 0, 1, 2, sizes};
+  VkDescriptorPoolSize sizes[] = {{A_UNIFORM, QUEUE}, {A_STORAGE, QUEUE * (count - 1)}};
+  VkDescriptorPoolCreateInfo pools = {DESCRIPTOR_POOL_CREATE_INFO, NULL, 0, QUEUE, 2, sizes};
   if (vkCreatePipelineLayout(z_vk.device, &layout, NULL, &z_vk.layout) ||
       vkCreateDescriptorPool(z_vk.device, &pools, NULL, &pool))
     return 0;
-  VkDescriptorSetAllocateInfo one = {DESCRIPTOR_SET_ALLOCATE_INFO, NULL, pool, 1, &sets};
+  VkHandle same[QUEUE];
+  for (int32_t i = 0; i < QUEUE; i++) same[i] = sets;
+  VkDescriptorSetAllocateInfo each = {DESCRIPTOR_SET_ALLOCATE_INFO, NULL, pool, QUEUE, same};
   VkCommandPoolCreateInfo lists = {COMMAND_POOL_CREATE_INFO, NULL, AGAIN, family};
-  if (vkAllocateDescriptorSets(z_vk.device, &one, &z_vk.set) ||
+  if (vkAllocateDescriptorSets(z_vk.device, &each, z_vk.sets) ||
       vkCreateCommandPool(z_vk.device, &lists, NULL, &commands))
     return 0;
-  VkCommandBufferAllocateInfo list = {COMMAND_BUFFER_ALLOCATE_INFO, NULL, commands, 0, 1};
+  VkCommandBufferAllocateInfo list = {COMMAND_BUFFER_ALLOCATE_INFO, NULL, commands, 0, QUEUE};
   VkFenceCreateInfo fence = {FENCE_CREATE_INFO, NULL, 0};
   int32_t words = 4;
   for (int32_t i = 0; i < z_kernel_count; i++)
     if (z_kernels[i].words > words) words = z_kernels[i].words;
-  return !vkAllocateCommandBuffers(z_vk.device, &list, &z_vk.todo) &&
+  z_vk.wide = ((uint64_t)words * 4 + 255) & ~(uint64_t)255; // where any card lets one start
+  return !vkAllocateCommandBuffers(z_vk.device, &list, z_vk.lists) &&
          !vkCreateFence(z_vk.device, &fence, NULL, &z_vk.done) && buffer_here(&z_vk.flag, 4) &&
-         buffer_here(&z_vk.numbers, (uint64_t)words * 4);
+         buffer_here(&z_vk.numbers, z_vk.wide * QUEUE);
 }
 
 // Gives the code of a loop to the card, which makes its own of it.
@@ -483,6 +500,7 @@ void zs_card_start(const ZKernel *all, int32_t count) {
   z_software = strstr(asked, "soft") != NULL;
   z_apart = strstr(asked, "apart") != NULL;
   z_plain = strstr(asked, "plain") != NULL;
+  z_each = strstr(asked, "each") != NULL; // it waits for each loop
   z_waits = z_software || strstr(asked, "wait");
   z_kernels = all, z_kernel_count = count < KERNELS ? count : KERNELS;
   z_at_end = end_card;
@@ -553,6 +571,7 @@ static void then(void) {
 }
 static int begin(void) {
   VkCommandBufferBeginInfo info = {COMMAND_BUFFER_BEGIN_INFO, NULL, ONCE, NULL};
+  z_vk.todo = z_vk.lists[z_vk.queued], z_vk.set = z_vk.sets[z_vk.queued];
   if (vkBeginCommandBuffer(z_vk.todo, &info)) return 0;
   then();
   return 1;
@@ -561,33 +580,46 @@ static void move(const ZRoom *from, uint64_t at, const ZRoom *to, uint64_t there
   VkBufferCopy one = {at, there, size};
   vkCmdCopyBuffer(z_vk.todo, from->buffer, to->buffer, 1, &one);
 }
-// Does what is in the list, and waits for the end of it.
-static int finish(void) {
-  then();
+// Gives lists to the card. `done` says when it has done them, and all those
+// before.
+static int submit(uint32_t count, VkHandle done) {
   VkSubmitInfo info = {SUBMIT_INFO, .count = 1, .commands = &z_vk.todo};
-  if (vkEndCommandBuffer(z_vk.todo) || vkQueueSubmit(z_vk.queue, 1, &info, z_vk.done)) return z_vk.lost = 1, 0;
+  if (vkQueueSubmit(z_vk.queue, count, &info, done)) return z_vk.lost = 1, 0;
+  return 1;
+}
+static int wait_done(void) {
   // It takes a while to wake up: a short loop is over before.
   int64_t end = nanoseconds() + 200000;
   int state;
   while ((state = vkGetFenceStatus(z_vk.device, z_vk.done)) == 1 && nanoseconds() < end) breathe();
   if (state == 1) state = vkWaitForFences(z_vk.device, 1, &z_vk.done, 1, UINT64_MAX);
   if (state || vkResetFences(z_vk.device, 1, &z_vk.done)) return z_vk.lost = 1, 0;
+  z_vk.queued = 0, z_vk.takes = 0;
   return 1;
+}
+static int wait_all(void) { return !z_vk.queued || z_vk.lost || (submit(0, z_vk.done) && wait_done()); }
+static int end_list(void) {
+  then();
+  if (vkEndCommandBuffer(z_vk.todo)) return z_vk.lost = 1, 0;
+  return 1;
+}
+// Does what is in the list, and waits for the end of it.
+static int finish(void) { return end_list() && submit(1, z_vk.done) && wait_done(); }
+// Does it after those that are there, and does not wait.
+static int go_on(double takes) {
+  if (!end_list() || !submit(1, 0)) return 0;
+  z_vk.takes += takes;
+  return ++z_vk.queued < QUEUE || wait_all();
 }
 
 static uint32_t over(uint32_t a, uint32_t b) { return a / b + (a % b != 0); }
 
-// The turns in groups, and the groups in parts of less than a twentieth of a
-// second: the screen may need the card, and the system stops what is longer
-// than a few seconds. `last` goes with the last part.
-static int turns(int32_t kernel, void (*last)(void)) {
+enum { LONG = 40000000 }; // the most that a part of a loop takes, in nanoseconds
+
+// The groups of a loop, in two numbers: no card takes more than 65535 in one.
+static int groups_of(int32_t kernel, uint32_t size[2]) {
   const ZKernel *k = &z_kernels[kernel];
-  ZMade *made = &z_made[kernel];
-  uint32_t *u = (uint32_t *)z_vk.numbers.seen, *flag = (uint32_t *)z_vk.flag.seen;
-  const int64_t LONG = 40000000;
-  memcpy(u, z_card.numbers, (size_t)k->words * 4);
-  *flag = 0;
-  uint32_t size[2];
+  uint32_t *u = z_card.numbers;
   if (k->tile) {
     size[0] = over(u[4], SIDE * (uint32_t)k->tile), size[1] = over(u[1], SIDE * (uint32_t)k->tile);
   } else {
@@ -595,7 +627,39 @@ static int turns(int32_t kernel, void (*last)(void)) {
     size[0] = groups < 65535 ? groups : 65535, size[1] = over(groups, 65535);
     u[2] = size[0] * GROUP;
   }
-  if (size[0] > 65535 || size[1] > 65535) return 0; // more than what every card takes
+  return size[0] <= 65535 && size[1] <= 65535;
+}
+
+// Does the time of a group say something of this loop? It has loops inside, and
+// their ends are among its numbers: none may be twice what it was. Those come
+// after the turns, and before the length of each array.
+static int is_known(int32_t kernel) {
+  const ZKernel *k = &z_kernels[kernel];
+  ZMade *made = &z_made[kernel];
+  const uint32_t *now = z_card.numbers + 5;
+  int32_t count = k->words - 5 - k->arrays;
+  if (count > SCALARS) return 0;
+  int good = made->pace > 0;
+  for (int32_t i = 0; i < count; i++) good &= (int32_t)now[i] <= 0 || now[i] / 2 <= made->with[i];
+  if (good) return 1;
+  for (int32_t i = 0; i < count; i++) made->with[i] = (int32_t)now[i] <= 0 ? 0 : now[i];
+  made->pace = 0;
+  return 0;
+}
+
+static void run(int32_t kernel, const uint32_t at[2], const uint32_t size[2]) {
+  vkCmdBindPipeline(z_vk.todo, 1, z_made[kernel].pipeline);
+  vkCmdBindDescriptorSets(z_vk.todo, 1, z_vk.layout, 0, 1, &z_vk.set, 0, NULL);
+  vkCmdDispatchBase(z_vk.todo, at[0], at[1], 0, size[0], size[1], 1);
+}
+
+// The turns in groups, and the groups in parts of less than a twentieth of a
+// second: the screen may need the card, and the system stops what is longer
+// than a few seconds. `last` goes with the last part.
+static int turns(int32_t kernel, const uint32_t size[2], void (*last)(void)) {
+  ZMade *made = &z_made[kernel];
+  uint32_t *flag = (uint32_t *)z_vk.flag.seen;
+  *flag = 0;
   int along = size[1] > 1; // which of the two is cut
   uint32_t all = size[along], across = size[!along];
   if (!all || !across) return last(), finish(); // the arrays still go there
@@ -606,9 +670,7 @@ static int turns(int32_t kernel, void (*last)(void)) {
     uint32_t at[2] = {0, 0}, part[2] = {size[0], size[1]};
     at[along] = from, part[along] = count;
     if (from && !begin()) return 0;
-    vkCmdBindPipeline(z_vk.todo, 1, made->pipeline);
-    vkCmdBindDescriptorSets(z_vk.todo, 1, z_vk.layout, 0, 1, &z_vk.set, 0, NULL);
-    vkCmdDispatchBase(z_vk.todo, at[0], at[1], 0, part[0], part[1], 1);
+    run(kernel, at, part);
     from += count;
     if (from == all) last();
     int64_t start = nanoseconds();
@@ -643,6 +705,12 @@ static void take_back(void) {
 static int32_t ask(int32_t kernel) {
   if (z_vk.lost || atomic_load(&z_open) != OPEN_CARD) return 0;
   uint64_t goes = 0, comes = 0, size;
+  // Does the program go on without waiting for the loop? It has to be one whose
+  // time is known, and which takes little of it.
+  uint32_t groups[2];
+  if (kernel >= 0 && !groups_of(kernel, groups)) return 0;
+  double takes = kernel >= 0 && is_known(kernel) ? z_made[kernel].pace * groups[0] * groups[1] : 0;
+  int leaves = kernel >= 0 && z_card.sure && !z_each && takes > 0 && takes < LONG && z_vk.takes + takes < 2 * LONG;
   ZRoom *there;
   // The arrays that no loop uses any more leave their memory when it is a lot.
   uint64_t unused = 0;
@@ -655,13 +723,21 @@ static int32_t ask(int32_t kernel) {
     if (size > z_vk.about.limits.storage_range) return 0;
     if (how & SEND && !buffer_there(there, size)) return 0;
     if (how & SAVE && !buffer_there(&z_vk.spare[i], size)) return 0;
-    if (how & SEND && !(how & BLANK) && !there->seen) goes += size;
+    if (how & SEND && !(how & BLANK)) {
+      if (!there->seen) goes += size;
+      // A loop may still use what was there before.
+      if (!wait_all()) return 0;
+    }
     if (how & BRING && !there->cached) comes += size;
+    if (how & BRING) leaves = 0;
   }
+  // What is there from before would count in the time of this one.
+  if (!leaves && !wait_all()) return 0;
   if ((goes && !buffer_here(&z_vk.go, goes)) || (comes && !buffer_here(&z_vk.come, comes)) || !begin()) return 0;
 
   // What the loop needs, and what it may spoil.
-  VkDescriptorBufferInfo seen[USES / 2 + 2] = {{z_vk.numbers.buffer, 0, z_vk.numbers.size}, {z_vk.flag.buffer, 0, 4}};
+  VkDescriptorBufferInfo seen[USES / 2 + 2] = {
+      {z_vk.numbers.buffer, z_vk.wide * (uint64_t)z_vk.queued, z_vk.wide}, {z_vk.flag.buffer, 0, 4}};
   VkWriteDescriptorSet sets[USES / 2 + 2];
   goes = 0;
   for (int32_t i = 0; i < z_card.count; i++) {
@@ -686,7 +762,9 @@ static int32_t ask(int32_t kernel) {
       sets[i].kind = i ? A_STORAGE : A_UNIFORM, sets[i].buffers = &seen[i];
     }
     vkUpdateDescriptorSets(z_vk.device, count, sets, 0, NULL);
-    good = turns(kernel, take_back);
+    const uint32_t none[2] = {0, 0};
+    memcpy(z_vk.numbers.seen + z_vk.wide * (uint64_t)z_vk.queued, z_card.numbers, (size_t)z_kernels[kernel].words * 4);
+    good = leaves ? (run(kernel, none, groups), go_on(takes)) : turns(kernel, groups, take_back);
   }
   if (z_vk.lost) return 0;
   int undo = 0;

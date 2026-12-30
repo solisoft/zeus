@@ -101,14 +101,16 @@ impl Checker<'_> {
             TKind::Var(v) if !own.contains(&v) => Some(v),
             _ => None,
         };
-        let places = Places::new(turn, own, wide, body);
+        let places = Places::new(turn, own.clone().collect(), wide, body);
         // Whether a turn has one element of an array or a row.
         let mut has: HashMap<usize, Place> = HashMap::new();
         let place = |idx: &'b TExpr, lanes: Option<&Ty>| {
             places.of(idx, lanes.and_then(Ty::lanes).map_or(1, |(_, count)| count))
         };
+        let mut needs: HashMap<usize, Vec<&TExpr>> = HashMap::new();
         let mut mine = |arr: &TExpr, idx: &'b TExpr, lanes: Option<&Ty>| {
             let (v, place) = (outside(arr)?, place(idx, lanes)?);
+            needs.entry(v).or_default().extend(&place.needs);
             (*has.entry(v).or_insert_with(|| place.clone()) == place).then_some(v)
         };
         // An expression of the turn's own element, or of the length, is no risk.
@@ -183,6 +185,15 @@ impl Checker<'_> {
         if failed {
             return guards;
         }
+        let mut needs: Vec<&TExpr> = written.keys().flat_map(|v| needs.remove(v).unwrap_or_default()).collect();
+        needs.sort_by_key(|e| (e.span.start, e.span.end));
+        needs.dedup_by_key(|e| self.src.slice(e.span));
+        for e in needs {
+            let zero = self.plain(TKind::Int(0), Ty::Int, span);
+            let is_zero = TKind::Bin(BinOp::Eq, Box::new(e.clone()), Box::new(zero));
+            let msg = format!("`{}` is 0: two turns would write the same element", self.src.slice(e.span));
+            guards.push(self.stop_if(is_zero, &msg, span));
+        }
         for (&w, &at) in &written {
             let Ty::Array(t) = self.vars[w].ty.clone() else { continue };
             if self.may_hold(&t, &self.vars[w].ty, &mut Vec::new()) {
@@ -228,16 +239,21 @@ impl Checker<'_> {
             }
     }
 
+    fn stop_if(&self, cond: TKind, msg: &str, span: Span) -> TStmt {
+        let text = self.plain(TKind::Str(msg.to_string()), Ty::Str, span);
+        let stop = self.plain(TKind::Builtin(Builtin::Panic, vec![text]), Ty::Void, span);
+        let cond = self.plain(cond, Ty::Bool, span);
+        TStmt::If { cond, then: vec![TStmt::Expr(stop)], els: Vec::new() }
+    }
+
     /// Writes what stops the program if `e` is `w`, or holds it. `false` when a
     /// struct holds others like itself, and there is no end to the search.
     fn search(&mut self, e: TExpr, w: &TExpr, msg: &str, path: &mut Vec<usize>, out: &mut Vec<TStmt>) -> bool {
         let span = w.span;
         if e.ty == w.ty {
             let same = TKind::Builtin(Builtin::SameArray, vec![e, w.clone()]);
-            let text = self.plain(TKind::Str(msg.to_string()), Ty::Str, span);
-            let stop = self.plain(TKind::Builtin(Builtin::Panic, vec![text]), Ty::Void, span);
-            let cond = self.plain(same, Ty::Bool, span);
-            out.push(TStmt::If { cond, then: vec![TStmt::Expr(stop)], els: Vec::new() });
+            let stop = self.stop_if(same, msg, span);
+            out.push(stop);
             return true;
         }
         if !self.may_hold(&e.ty, &w.ty, &mut Vec::new()) {

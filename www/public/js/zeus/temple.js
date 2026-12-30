@@ -35,7 +35,7 @@ const zeus = {
   },
   /** How many loops the card ran, and how many it gave back to the cores: a number too large, an error. */
   get on_card() {
-    const [ran, given_back] = new Int32Array($memory.buffer, $wasm.asked() + 16, 2);
+    const [ran, given_back] = new Int32Array($memory.buffer, $wasm.asked() + 20, 2);
     return { ran, given_back };
   },
 };
@@ -186,7 +186,7 @@ function $start() {
     };
     listen("message", answer(1));
     listen("error", answer(0));
-    const room = $wasm.room(37232), stack = room + 1048576;
+    const room = $wasm.room(37248), stack = room + 1048576;
     const about = { module: $made.module, memory: $memory, room, stack, own: stack - 160 };
     worker.postMessage(about);
   });
@@ -223,11 +223,17 @@ async function open({ memory, asked, loops }) {
   const flag = card.createBuffer({ size: 4, usage: STORAGE | COPY_SRC | COPY_DST });
   // The buffer of each place, copies to take back, and what the program reads.
   const held = [], spare = [], back = [];
+  // The program does not wait for a loop that cannot fail, once the time of a turn
+  // is known: how many the card has to do, how long it takes, and the errors that
+  // nobody has looked at yet.
+  const known = [];
+  let queued = 0, busy = 0, late = [], lost = false, made = false;
   const room = (list, i, size, usage) => {
     size = Math.max(16, size);
     if (list[i]?.size !== size || list[i].usage !== usage) {
       list[i]?.destroy();
       list[i] = card.createBuffer({ size, usage });
+      made = true;
     }
     return list[i];
   };
@@ -251,19 +257,21 @@ async function open({ memory, asked, loops }) {
   };
 
   async function run() {
-    const all = new Int32Array(memory.buffer, asked, 6 + 64 * 2 + 1024 * 8);
-    const [, kernel, at, count] = all, places = 6 + 64 * 2;
+    const all = new Int32Array(memory.buffer, asked, 7 + 64 * 2 + 1024 * 8);
+    const [, kernel, at, count] = all, places = 7 + 64 * 2;
     // An array that is no longer in use leaves its buffer to another one of its size.
     const unused = held.filter((b, i) => b && !all[places + i * 8]);
     if (unused.reduce((sum, b) => sum + b.size, 0) > 1 << 28) {
       for (const b of unused) held[held.indexOf(b)] = b.destroy();
     }
+    if (lost) return false;
+    made = false;
     card.pushErrorScope("validation");
     card.pushErrorScope("out-of-memory");
     const todo = card.createCommandEncoder(), undo = [], coming = [];
-    let total = 4;
+    let total = 4, turns = 0, takes = Infinity, numbers;
     const uses = Array.from({ length: count }, (_, i) => {
-      const [place, how] = all.subarray(6 + i * 2), [at, size] = all.subarray(places + place * 8);
+      const [place, how] = all.subarray(7 + i * 2), [at, size] = all.subarray(places + place * 8);
       const use = { at: at >>> 0, size: size >>> 0, long: (size + 3) & ~3 }; // a copy is a number of words
       use.buffer = held[place];
       if (how & 1) {
@@ -294,6 +302,12 @@ async function open({ memory, asked, loops }) {
         down = Math.ceil(groups / across);
         u[2] = across * 64;
       }
+      // The loops inside a turn have their ends in these numbers: its time says
+      // something as long as none is twice what it was.
+      turns = u[1] * (tile ? u[4] : 1);
+      numbers = Int32Array.from(u.subarray(5, u.length - count));
+      const time = known[kernel];
+      if (loops[kernel].sure && time && numbers.every((n, i) => n <= Math.max(0, time.numbers[i] * 2))) takes = time.turn * turns;
       card.queue.writeBuffer(about, 0, u);
       card.queue.writeBuffer(flag, 0, new Uint32Array(1));
       const entries = [about, flag, ...uses.map((a) => a.buffer)].map((buffer, binding) => ({ binding, resource: { buffer } }));
@@ -303,15 +317,31 @@ async function open({ memory, asked, loops }) {
       pass.dispatchWorkgroups(across, down);
       pass.end();
     }
+    const errors = () => [card.popErrorScope(), card.popErrorScope()];
+    if (takes < 40 && busy + takes < 80 && !made && !coming.length && queued < 32) {
+      card.queue.submit([todo.finish()]);
+      late.push(...errors());
+      queued++;
+      busy += takes;
+      return true;
+    }
+    // What is there from before would count in the time of this one.
+    if (queued) await soon(card.queue.onSubmittedWorkDone());
+    const start = performance.now();
     if (back[0]?.size < total) back.pop().destroy();
     const come = back[0] ?? room(back, 0, total, MAP_READ | COPY_DST);
     todo.copyBufferToBuffer(flag, 0, come, 0, 4);
     for (const a of coming) todo.copyBufferToBuffer(a.buffer, 0, come, a.from, a.long);
     card.queue.submit([todo.finish()]);
-    const wrong = [card.popErrorScope(), card.popErrorScope()];
+    const wrong = errors();
     await soon(come.mapAsync(GPUMapMode.READ, 0, total));
-    const there = come.getMappedRange(0, total), ran = !(await Promise.all(wrong)).some(Boolean);
+    lost = (await Promise.all(late)).some(Boolean);
+    late = [];
+    queued = busy = 0;
+    const took = performance.now() - start;
+    const there = come.getMappedRange(0, total), ran = !lost && !(await Promise.all(wrong)).some(Boolean);
     const good = ran && (kernel < 0 || new Uint32Array(there, 0, 1)[0] === 0);
+    if (good && turns) known[kernel] = { turn: took / turns, numbers };
     if (good) for (const a of coming) bytes(a.at, a.size).set(new Uint8Array(there, a.from, a.size));
     come.unmap();
     if (ran && !good && undo.length) {
@@ -338,7 +368,7 @@ async function open({ memory, asked, loops }) {
 self.postMessage("listening");
 `;
 const $loops = [
-  { words: 25, tile: 1, writes: [true], code: `
+  { words: 25, tile: 1, sure: false, writes: [true], code: `
 struct U {
   start: i32,
   turns: u32,
@@ -385,6 +415,7 @@ fn shr(a: i32, b: i32) -> i32 { return a >> min(u32(b & 63), 31u); }
 fn size(a: i32) -> i32 { if (a == i32(-2147483648)) { fail(); } return abs(a); }
 fn within(a: i32, low: i32, high: i32) -> i32 { if (a < low || a > high) { fail(); } return a; }
 fn whole(x: f32) -> i32 { if (!(abs(x) < 2147483500.0)) { fail(); return 0; } return i32(x); }
+fn near(x: f32) -> i32 { return i32(x + select(-0.49999997, 0.49999997, x >= 0.0)); }
 fn nearest(x: f32) -> i32 { return whole(x + select(-0.49999997, 0.49999997, x >= 0.0)); }
 fn power(x: f32, y: f32) -> f32 { if (x < 0.0) { fail(); return 0.0; } return pow(x, y); }
 struct S0 { f0: f32, f1: f32, f2: f32, }
@@ -1303,7 +1334,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   if (bad) { atomicStore(&flag, 1u); }
 }
 ` },
-  { words: 27, tile: 1, writes: [false, true], code: `
+  { words: 27, tile: 1, sure: false, writes: [false, true], code: `
 struct U {
   start: i32,
   turns: u32,
@@ -1355,6 +1386,7 @@ fn shr(a: i32, b: i32) -> i32 { return a >> min(u32(b & 63), 31u); }
 fn size(a: i32) -> i32 { if (a == i32(-2147483648)) { fail(); } return abs(a); }
 fn within(a: i32, low: i32, high: i32) -> i32 { if (a < low || a > high) { fail(); } return a; }
 fn whole(x: f32) -> i32 { if (!(abs(x) < 2147483500.0)) { fail(); return 0; } return i32(x); }
+fn near(x: f32) -> i32 { return i32(x + select(-0.49999997, 0.49999997, x >= 0.0)); }
 fn nearest(x: f32) -> i32 { return whole(x + select(-0.49999997, 0.49999997, x >= 0.0)); }
 fn power(x: f32, y: f32) -> f32 { if (x < 0.0) { fail(); return 0.0; } return pow(x, y); }
 struct S0 { f0: f32, f1: f32, f2: f32, }

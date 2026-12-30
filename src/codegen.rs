@@ -80,7 +80,7 @@ declare i1 @zs_overlap(ptr, ptr, i64) nounwind memory(read)
 declare i32 @zs_try(ptr, ptr, ptr, ptr, i32) nounwind
 declare void @zs_fail_again(ptr) cold noreturn nounwind
 declare void @zs_parallel(ptr, ptr, i64, i64, i32) nounwind
-declare i32 @zs_card(i32, ptr, ptr, i32) nounwind
+declare i32 @zs_card(i32, ptr, ptr, i32, i32) nounwind
 declare void @zs_card_touch(ptr, i64, i32) nounwind
 declare void @zs_card_back() nounwind
 declare void @zs_card_start(ptr, i32) nounwind
@@ -432,6 +432,14 @@ fn loop_on(var: usize, lines: &mut [TStmt]) -> Option<&mut Vec<TStmt>> {
 
 /// `ZKernel` in the runtime.
 const CARD: &str = "{ ptr, ptr, i32, i32, i32, i32, i32 }";
+
+/// What a variable is, for the checks before a loop: a number, or what a turn
+/// computes once.
+#[derive(Clone)]
+enum Stands<'a> {
+    For(String),
+    Once(&'a TExpr),
+}
 
 struct Loop {
     next: String,
@@ -973,7 +981,12 @@ impl<'a> Gen<'a> {
                 (a.writes as i32).to_string()
             });
         }
-        let all = fits.into_iter().reduce(|a, b| self.tmp(&format!("and i1 {a}, {b}"))).unwrap_or_default();
+        let sure = k.check.is_some() as i32;
+        if let Some(check) = &k.check {
+            let last = self.tmp(&format!("sub i64 {end}, 1"));
+            fits.push(self.good(check, (from, &last), &HashMap::new()));
+        }
+        let all = self.all(fits);
         let (ask, cores) = (self.label("card"), self.label("cores"));
         self.branch(&all, &ask, &cores);
         self.open(&ask);
@@ -988,11 +1001,73 @@ impl<'a> Gen<'a> {
         };
         let (numbers, arrays) = (list(self, "i32", &numbers), list(self, "i64", &arrays));
         let count = k.given().count();
-        let ran = self.tmp(&format!("call i32 @zs_card(i32 {kernel}, ptr {numbers}, ptr {arrays}, i32 {count})"));
+        let ran =
+            self.tmp(&format!("call i32 @zs_card(i32 {kernel}, ptr {numbers}, ptr {arrays}, i32 {count}, i32 {sure})"));
         let ran = self.tmp(&format!("icmp ne i32 {ran}, 0"));
         self.branch(&ran, after, &cores);
         self.open(&cores);
         self.touch(&Touch::These(k.given().map(|a| (a.var, a.writes)).collect()));
+    }
+
+    fn all(&mut self, these: Vec<String>) -> String {
+        these.into_iter().reduce(|a, b| self.tmp(&format!("and i1 {a}, {b}"))).unwrap_or("true".into())
+    }
+
+    /// Is all right at both ends of a loop that has a turn, and at both ends of
+    /// those inside each time?
+    fn good(&mut self, c: &card::Check, (first, last): (&str, &str), around: &HashMap<usize, Stands>) -> String {
+        let mut good = Vec::new();
+        for end in [first, last] {
+            let mut known: HashMap<usize, Stands> = around.clone();
+            known.insert(c.var, Stands::For(end.to_string()));
+            known.extend(c.once.iter().map(|(v, e)| (*v, Stands::Once(e))));
+            for e in &c.all {
+                self.at_end(e, &known, &mut good);
+            }
+            for (v, idx) in &c.places {
+                let i = self.at_end(idx, &known, &mut good);
+                let array = self.tmp(&format!("load ptr, ptr {}", self.vars[*v]));
+                let len = self.header(&array, 1);
+                good.push(self.tmp(&format!("icmp ult i64 {i}, {len}")));
+            }
+            for i in &c.inner {
+                let mut inside = Vec::new();
+                let (from, to) = (self.at_end(&i.from, &known, &mut good), self.at_end(&i.to, &known, &mut good));
+                let last = self.tmp(&format!("add i64 {to}, {}", i.inclusive as i32 - 1));
+                let none = self.tmp(&format!("icmp sgt i64 {from}, {last}"));
+                let more = self.tmp(&format!("sub i64 {last}, {from}"));
+                inside.push(self.tmp(&format!("icmp slt i64 {more}, {}", i.most)));
+                inside.push(self.tmp(&format!("icmp slt i64 {last}, {}", i32::MAX)));
+                inside.push(self.good(&i.check, (&from, &last), &known));
+                let inside = self.all(inside);
+                good.push(self.tmp(&format!("or i1 {none}, {inside}")));
+            }
+        }
+        self.all(good)
+    }
+
+    /// A whole number at one end of a loop. `good` gets whether it fits in 32 bits.
+    fn at_end(&mut self, e: &TExpr, known: &HashMap<usize, Stands>, good: &mut Vec<String>) -> String {
+        match &e.kind {
+            TKind::Var(v) => match known.get(v) {
+                Some(Stands::For(x)) => x.clone(),
+                Some(Stands::Once(e)) => self.at_end(e, known, good),
+                None => self.expr(e),
+            },
+            TKind::Bin(op, l, r) => {
+                let (l, r) = (self.at_end(l, known, good), self.at_end(r, known, good));
+                let how = match op {
+                    BinOp::Add => "add",
+                    BinOp::Sub => "sub",
+                    _ => "mul",
+                };
+                let x = self.tmp(&format!("{how} i64 {l}, {r}"));
+                let moved = self.tmp(&format!("add i64 {x}, {}", 1i64 << 31));
+                good.push(self.tmp(&format!("icmp ult i64 {moved}, {}", 1i64 << 32)));
+                x
+            }
+            _ => self.expr(e),
+        }
     }
 
     /// The cores are about to touch these arrays: the graphics card gives them back.

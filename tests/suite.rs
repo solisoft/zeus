@@ -788,7 +788,7 @@ fn runs_on_a_graphics_card() {
 }
 
 /// Programs for a card: how many loops it gets, and how many it gives back.
-const ON_A_CARD: [(&str, u32, u32); 2] = [("gpu", 34, 3), ("fours", 9, 2)];
+const ON_A_CARD: [(&str, u32, u32); 3] = [("gpu", 34, 2), ("fours", 9, 1), ("sure", 138, 0)];
 
 /// A library uses the card for the arrays of its host, and gives them back.
 #[test]

@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::ast::BinOp;
 use crate::ir::*;
+use crate::places::{Places, same};
 use crate::sums;
 
 pub struct Tiles<'a> {
@@ -107,8 +108,8 @@ pub fn find<'a>(
             _ => {}
         }
     });
-    good &=
-        !spots.is_empty() && spots.values().all(|all| values.apart(*var, all) || values.column(turn, *var, wide, all));
+    good &= !spots.is_empty()
+        && spots.values().all(|all| values.apart(*var, all) || columns(*var, (from, to, *inclusive), wide, body, all));
     if !good {
         return None;
     }
@@ -120,6 +121,30 @@ pub fn find<'a>(
     });
     let shared = shared.filter(|s| shares(s.first, &s.on));
     Some(Tiles { before, var: *var, from, to, inclusive: *inclusive, body, shared })
+}
+
+/// In the turn of one row, does each column have places of its own, as each turn
+/// of a parallel loop does? The rows have theirs already.
+fn columns<'a>(
+    var: usize,
+    (from, to, inclusive): (&'a TExpr, &'a TExpr, bool),
+    rows: Option<&TExpr>,
+    body: &'a [TStmt],
+    all: &[&'a TExpr],
+) -> bool {
+    let mut own = HashSet::from([var]);
+    walk(body, &mut |n| {
+        if let Node::Sets(v, _) = n {
+            own.insert(v);
+        }
+    });
+    let wide = (!inclusive && matches!(from.kind, TKind::Int(0..))).then_some(to);
+    let places = Places::new(var, own, wide, body);
+    // There is a row, so their number is not 0.
+    let sure = |e: &&TExpr| rows.is_some_and(|rows| same(e, rows));
+    let mut each = all.iter().map(|idx| places.of(idx, 1).filter(|p| p.needs.iter().all(sure)));
+    let first = each.next().flatten();
+    first.is_some_and(|first| each.all(|p| p.as_ref() == Some(&first)))
 }
 
 /// Can these lines leave the loop around them?
@@ -219,19 +244,6 @@ impl<'a> Values<'a> {
         }
         let size = high.checked_sub(low);
         common.is_some_and(|(_, step)| size.is_some_and(|size| size < step.saturating_abs()))
-    }
-
-    /// Is it `ys[j * wide + i]`, where the loop on `i` is on `0...wide`? The one on
-    /// `j` then goes from one row to the next.
-    fn column(&self, turn: usize, var: usize, wide: Option<&TExpr>, places: &[&TExpr]) -> bool {
-        let Some(wide) = wide.and_then(|e| self.sum(e)) else { return false };
-        let mut place = Sum::from([(vec![Atom::Var(turn)], 1)]);
-        for (by, n) in &wide {
-            let mut by = [&by[..], &[Atom::Var(var)]].concat();
-            by.sort();
-            place.insert(by, *n);
-        }
-        places.iter().all(|e| self.sum(e).as_ref() == Some(&place))
     }
 
     /// A place as what does not change, a step, and the smallest and the largest

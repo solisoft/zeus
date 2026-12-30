@@ -119,7 +119,7 @@ fn race(m: &Module, f: &Func, p: &Parallel, known: &[Vec<Use>], out: &mut Vec<Di
     // The variables from outside are to the loop what its parameters are to a
     // function.
     let alias = (0..f.vars.len()).map(|v| if p.turns.own.contains(&v) { Roots::new() } else { [v].into() }).collect();
-    let places = Places::new(p.var, &p.turns.own, p.wide.as_ref(), &p.turns.body);
+    let places = Places::new(p.var, p.turns.own.clone().collect(), p.wide.as_ref(), &p.turns.body);
     let mut w = Walk { m, known, alias, hit: vec![None; f.vars.len()], back: Roots::new(), turn: Some((p, places)) };
     w.settle(&p.turns.body);
     let turn = &f.vars[p.var].name;

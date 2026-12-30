@@ -131,8 +131,11 @@ def places(r):
     """Turns that write near each other. Returns the program, and the places
     that each turn writes and reads."""
     turns = r.randint(2, 5)
-    named = {"w": r.randint(1, 6), "h": r.randint(1, 4), "s": r.randint(0, 9)}
+    named = {"w": r.randint(1, 6), "h": r.randint(1, 4), "s": r.choice([0, 0, 1, 2, 5, 9])}
     loops = [("j", r.choice(["w", "h", str(r.randint(1, 6))]))]
+    # Some leave the ends of a row alone.
+    first = r.choice(["0", "0", "0", "1", "s"])
+    last = r.choice(["", "", "", " - 1", " + 1"])
     if r.random() < 0.4:
         loops.append(("k", r.choice(["w", "h", str(r.randint(1, 4))])))
 
@@ -149,6 +152,11 @@ def places(r):
             text = f"i * {r.choice(['w', 'h', str(r.randint(1, 9))])}"
         if r.random() < 0.15:
             inside = " + j"
+        if r.random() < 0.3:
+            # A turn has one of several rows, or none when that is 0.
+            many = r.choice(["s", "2", "h", "w", "s * h"])
+            row = r.choice([f"i * {many}", f"i * {many} + 1", f"(s + i) * {many}", f"{many} * i + s", f"i * {many} + h"])
+            text = r.choice([f"({row}) * ({size})", f"i * ({size}) * {many}"])
         if r.random() < 0.3:
             inside += f" + {r.randint(0, 2)}"
         text += inside
@@ -175,7 +183,8 @@ def places(r):
         read = after(read)
     lines = ["def work(xs: Int[], w: Int, h: Int, s: Int, turns: Int)", f"  parallel for i in 0...{end}"]
     for depth, (name, count) in enumerate(loops):
-        lines.append("  " * (depth + 2) + f"for {name} in 0...{count}")
+        ends = f"{first}...{count}{last}" if name == "j" else f"0...{count}"
+        lines.append("  " * (depth + 2) + f"for {name} in {ends}")
     lines.append("  " * (len(loops) + 2) + f"xs[{write}] = xs[{read}] + 1")
     lines += ["  " * (depth + 2) + "end" for depth in reversed(range(len(loops)))]
     lines += ["  end", "end", "", "xs = Array.new(2000, 0)", f"work(xs, {named['w']}, {named['h']}, {named['s']}, {turns})", "print(xs.sum)", ""]
@@ -183,7 +192,8 @@ def places(r):
     def touched(text, i):
         all = [{**named, "i": i}]
         for name, count in loops:
-            all = [{**names, name: n} for names in all for n in range(eval(count, {}, named))]
+            low, high = (first, count + last) if name == "j" else ("0", count)
+            all = [{**names, name: n} for names in all for n in range(eval(low, {}, named), eval(high, {}, named))]
         return {eval(text.replace("/", "//"), {}, names) for names in all}
 
     return "\n".join(lines), [(touched(write, i), touched(read, i)) for i in range(turns)]
@@ -229,7 +239,10 @@ def one(r, work: Work):
             if wrong and wrong[0]["code"] != "E0214":
                 raise AssertionError(f"places{n}.zs, line {wrong[0]['span']['line']}: {wrong[0]['message']}")
             if not wrong and not apart(turns):
-                raise AssertionError(f"places{n}.zs is accepted, and two turns use the same place")
+                # The program looks at the numbers that must not be 0 before the loop.
+                said = work.run(work.build(f"places{n}.zs"), limit=False).stderr
+                if "is 0: two turns would write the same element" not in said:
+                    raise AssertionError(f"places{n}.zs is accepted, and two turns use the same place")
         return
     if r.random() < 0.4:
         work.write("program.zs", rows(r))

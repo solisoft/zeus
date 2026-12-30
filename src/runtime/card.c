@@ -22,6 +22,7 @@ static struct {
   int32_t kernel;    // or -1, only to bring arrays back
   uint32_t *numbers; // what the code of the card calls `u`
   int32_t count;     // of `uses`
+  int32_t sure;      // the loop cannot fail: the program does not have to wait
   int32_t ran, given_back;
   int32_t uses[USES][2]; // a place, and what to do with it
   ZThere places[PLACES];
@@ -135,8 +136,9 @@ _Bool zs_card_ready(void) { return !z_inside && has_card(); }
 
 // Did the card run the loop? If not, nothing has changed, and the cores do it.
 // Each array has its address, its size in bytes, and 1 if the loop writes it, or
-// 3 if it writes all of it and does not read it.
-int32_t zs_card(int32_t kernel, uint32_t *numbers, int64_t (*arrays)[3], int32_t count) {
+// 3 if it writes all of it and does not read it. When it is `sure`, the loop
+// cannot fail: the next one can go before this one has ended.
+int32_t zs_card(int32_t kernel, uint32_t *numbers, int64_t (*arrays)[3], int32_t count, int32_t sure) {
   if (z_inside || count > USES / 2 || kernel >= KERNELS || !take_card(kernel)) return 0;
   if (z_tries[kernel].waits) return z_tries[kernel].waits--, 0;
   // Two names for the same numbers would be two copies there.
@@ -160,7 +162,7 @@ int32_t zs_card(int32_t kernel, uint32_t *numbers, int64_t (*arrays)[3], int32_t
     int32_t sends = !p->used; // it is new there
     p->used = z_time;
     uses[i][0] = (int32_t)(p - z_card.places);
-    uses[i][1] = (sends ? (all ? SEND | BLANK : SEND) : 0) | (writes ? WRITE : 0) | (writes && p->ahead ? SAVE : 0);
+    uses[i][1] = (sends ? (all ? SEND | BLANK : SEND) : 0) | (writes ? WRITE : 0) | (writes && p->ahead && !sure ? SAVE : 0);
     if (!writes) continue;
     uint32_t bit = i < 32 && kernel < KERNELS ? 1u << i : 0;
     // It came back for nothing the last time.
@@ -168,7 +170,7 @@ int32_t zs_card(int32_t kernel, uint32_t *numbers, int64_t (*arrays)[3], int32_t
     if (bit && z_soon[kernel] & bit) uses[i][1] |= BRING;
   }
   memcpy(z_card.uses, uses, sizeof uses);
-  z_card.numbers = numbers, z_card.count = count;
+  z_card.numbers = numbers, z_card.count = count, z_card.sure = sure;
   int32_t ran = ask(kernel);
   for (int32_t i = 0; i < count; i++) {
     ZThere *p = &z_card.places[uses[i][0]];
@@ -179,7 +181,7 @@ int32_t zs_card(int32_t kernel, uint32_t *numbers, int64_t (*arrays)[3], int32_t
       p->kernel = kernel, p->nth = i;
     }
     // What was only there is as it was before the loop, the rest is not sure.
-    if (!p->size || (!ran && how & (SEND | WRITE) && !(how & SAVE))) forget(p);
+    if (!p->size || (!ran && how & (SEND | WRITE) && !p->ahead)) forget(p);
   }
   if (ran) {
     z_card.ran++;

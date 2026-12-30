@@ -1101,7 +1101,7 @@ The compiler wants to see that no other turn has the element. The index is `i * 
 
 A turn can have a column too, `xs[j * n + i]`, when the loop is on `0...n`.
 
-A row can have rows itself, as in `xs[(i * rows + j) * columns + k]`, with `j` in `0...rows` and `k` in `0...columns`.
+A row can have rows itself, as in `xs[(i * rows + j) * columns + k]`, with `j` in `0...rows` and `k` in `0...columns`. A turn can also leave a part of its row to nobody: `j` in `1...n - 1` leaves both ends, and `xs[(i * heads + head) * n + j]` is one row out of `heads`. The program then looks before the loop that `heads` is not 0.
 
 All of these can go after a start that is the same for all the turns: `xs[start + i]`, `xs[start + i * n + j]` or `xs[i - 1]`. The start is then the same wherever the loop uses this array:
 
@@ -1261,6 +1261,8 @@ print(product([1, 2, 3, 4], [5, 6, 7, 8], 2))
 ```
 
 To start a loop there and wait for it takes about 0.05 ms in a program and 0.2 in a browser, and the first trip of an array more. A loop that the cores do in less stays faster with `parallel for`.
+
+A program with many loops in a row does not wait for each one. When nothing in a loop can fail but an index at one of its ends, the cores look at these ends first, then the program sends the loop to the card and goes on. The next one takes about 0.01 ms to leave. The program waits when it reads an array that a loop has written. For this, keep to `Float32` numbers, to indexes that are sums and products of the counters, and to inner loops whose ends are not in an array.
 
 A program opens the card while it starts, which takes about 15 ms here. Its first loop waits for that, one second at most. After it, the cores do the loops until the card is ready. The variable `ZEUS_CARD` of the environment changes this, with one or several of these words:
 
