@@ -20,7 +20,7 @@ when it out they holds it it, in `, `zeus check.rs` is the arrays and here
 arrays are added to a memtn;
 ```
 
-It has read 120 KB of text, 50 times, and nothing else in its life. So it knows our words, headings and links by heart, and what they mean not at all. A model that answers questions has a thousand times as many weights and has read a hundred million times as much: for those, call one from [Soli](/docs/soli) or Python.
+It has read 120 KB of text, 50 times, and nothing else in its life. So it knows our words, headings and links by heart, and what they mean not at all. A model that answers questions has hundreds of times as many weights and has read a hundred million times as much. Zeus can run [one of those](#a-model-that-answers) too, but not teach it.
 
 ## What each file does
 
@@ -72,3 +72,31 @@ print(chances([1.0, 2.0, 4.0]).map { |p| p.round(3) })
 The model reads all its weights for each character, so the memory sets the pace more than the language does. The machine was also doing other work, and the medians are closer: 2,003, 2,028 and 1,950 in the second row. The checks of the indexes are there in Zeus, once before each loop.
 
 Learning goes through 13,000 characters a second with 16 threads, and 3,400 with one.
+
+## A model that answers
+
+[`examples/qwen`](https://github.com/solisoft/zeus/tree/main/examples/qwen) runs an open model that others have taught: Qwen3 0.6B, with 600 million weights of 8 bits. It takes the file `Qwen3-0.6B-Q8_0.gguf`, of 639 MB, from [its authors](https://huggingface.co/Qwen/Qwen3-0.6B-GGUF):
+
+```bash
+zeus build examples/qwen/write.zs --native -o write
+./write Qwen3-0.6B-Q8_0.gguf "What is the capital of France?" 200
+```
+
+```text
+open: 0.49 s
+The capital of France is **Paris**.
+read 19 pieces, 403 a second; wrote 9, 83 a second
+```
+
+A piece is a word, or a part of one. The program is 1,470 lines of Zeus, and an executable of 0.6 MB. With a graphics card the model runs there, and on the cores without one.
+
+| File | |
+|---|---|
+| `gguf.zs` | reads the file of the model |
+| `words.zs` | cuts a text in pieces, and back |
+| `model.zs` | the steps of the model, and all of them on the cores |
+| `card.zs`, `one.zs` | the steps on the card: for many pieces at once, and for one |
+| `write.zs` | answers a question |
+| `vector.zs` | a text as a vector, with a model made for that, such as Qwen3-Embedding |
+
+[Performance](/docs/performance#a-language-model) compares it with Ollama, which is faster. Take Ollama to run many models. This one is there to be read, and changed, and to go in a program of yours without anything beside it.

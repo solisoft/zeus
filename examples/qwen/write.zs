@@ -63,6 +63,7 @@ def joined(a: Int[], b: Int[]) -> Int[]
   out
 end
 
+opened = clock()
 file = open_gguf(System.argv[0])
 words = words_of(file)
 model = model_of(file, 1024)
@@ -73,11 +74,12 @@ let heat: Float32 = 0
 heat = float(System.argv[3]).to_f32 if System.argv.length > 3
 ids = asked(words, System.argv[1])
 start = clock()
+print("open: #{(start - opened).round(2)} s")
 last = model.read(ids)
 read = clock()
 ends = [words.piece("<|im_end|>"), words.piece("<|endoftext|>")]
 written = 0
-for i in 0...count
+for _ in 0...count
   next_one = drawn(model.scores(last), heat)
   break if ends.includes?(next_one)
 

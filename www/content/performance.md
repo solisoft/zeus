@@ -82,6 +82,22 @@ What costs is the way there and back, and more so in a browser. There, a loop th
 
 A small transformer in Zeus writes [as fast as the same one in C](/docs/model#compared-with-c): 4,685 characters a second against 4,806.
 
+[A real one](/docs/model#a-model-that-answers), Qwen3 0.6B in 8 bits, against Ollama 0.40.19 with the same file, on the same card:
+
+| | Zeus, 8 cores | Zeus, card | Ollama, card |
+|---|---:|---:|---:|
+| Writes, pieces a second | 62 | 86 | 99 |
+| Reads a text of 575 pieces, pieces a second | 123 | 1,700 | 3,400 |
+| Opens the model | 0.35 s | 0.5 s | 0.6 s |
+
+Ollama is faster at both. To write a piece, the card reads all the 634 MB of the model, and its memory sets the pace: these reads take 9 of the 11.6 ms in Zeus. To read a text, it takes up to 256 pieces at a time and computes more than it reads: Ollama does that twice as fast.
+
+```bash
+zeus build examples/qwen/write.zs --native -o write
+./write Qwen3-0.6B-Q8_0.gguf "Tell a long story about a fox who learns to sail." 300
+ZEUS_CARD=off ZEUS_THREADS=8 ./write Qwen3-0.6B-Q8_0.gguf "Tell a long story about a fox who learns to sail." 300
+```
+
 ## How long it takes to compile
 
 The best of 15 runs. "Again" is the same build once more, and the last column is the same program in C, with `clang -O2`.

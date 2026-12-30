@@ -6,7 +6,8 @@ What each version brings, the newest first.
 
 A real language model runs on the graphics card, and what it asked for is in the language.
 
-- [The graphics card](/docs/language#the-graphics-card) is faster: a product of two matrices of 1024 by 1024 takes 1.5 ms instead of 2.7, and 2.4 instead of 3.1 in a browser. The program gives it the next loops before it ends the ones it has, sends an array again only after a change, and `gpu for` on tables of rows and columns is one piece of work.
+- [The graphics card](/docs/language#the-graphics-card) is faster: a product of two matrices of 1024 by 1024 takes 1.5 ms instead of 2.7, and 2.4 instead of 3.1 in a browser. The program gives it the next loops before it ends the ones it has, sends an array again only after a change, and `gpu for` on tables of rows and columns is one piece of work. Loops that need nothing from each other run side by side, small tables have a version of their own, and numbers of 8 and 16 bits go through the memory by whole words.
+- A line can mix the card and the cores, as `best(model.scores(x))`. Only what the cores look at comes back. All the arrays used to, and [a language model](/docs/performance#a-language-model) wrote 6 words a second in place of 86.
 - `ZEUS_CARD=time` says how long the card takes for each loop.
 - A turn of `parallel for` or `gpu for` can have [several columns side by side](/docs/language#rows): `xs[(row * n + i) * m + k]`.
 - [Several patterns](/docs/language#enums) can share an arm of a `match`: `0 | 7 => "end"`.

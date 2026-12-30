@@ -5,6 +5,8 @@
 # No loop here can fail once it has started, so the card gets them one after the
 # other, and the program only waits for the last one.
 
+import "one.zs"
+
 # What brings the mean square of each row of `x` to 1.
 def scales_of(out: Float32[], x: Float32[], width: Int, small: Float32, count: Int)
   gpu for t in 0...count
@@ -77,16 +79,12 @@ def shrink_gated(near: Int8[], steps: Float32[], x: Float32[], gate: Float32[], 
   end
 end
 
-def gated(x: Float32, gate: Float32) -> Float32
-  x * gate / (1 + Math.exp([80, -gate].min))
-end
-
 # A table of weights times each row of `near`: `blocks` blocks of 32 numbers. The
 # answers go after `start` other rows, or are added to what is there.
 def multiply(
   out: Float32[],
   small: Int8[],
-  scales: Float32[],
+  scales: Float16[],
   near: Int8[],
   steps: Float32[],
   rows: Int,
@@ -164,7 +162,7 @@ end
 def match_all(
   rows: Float32[],
   asked: Float32[],
-  answered: Float32[],
+  answered: Float16[],
   head: Int,
   shared: Int,
   groups: Int,
@@ -211,7 +209,7 @@ end
 def take_all(
   taken: Float32[],
   rows: Float32[],
-  carried: Float32[],
+  carried: Float16[],
   head: Int,
   shared: Int,
   groups: Int,
