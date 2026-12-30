@@ -1136,7 +1136,7 @@ print((sum / n).round(9), best.round(3), odd)
 - The turns are cut in 1024 parts, in order. Each part adds up on its own, and the parts are added in order at the end. So the answer is the same with any number of cores. For floats, its last digits can differ from those of the loop without `parallel`, which adds in another order.
 - When a turn fails, the totals keep the value they had before the loop.
 
-The first loop starts the threads, which takes about 0.1 ms. They stay for the next ones: a loop then costs about 5 µs more than its turns, and up to 60 µs if the threads had time to fall asleep. A loop of many short turns stays on one core when it would gain nothing. Inside a parallel loop, another one runs on the core of its turn. Set `ZEUS_THREADS` to use fewer threads.
+The first loop starts the threads, which takes about 0.1 ms. They stay for the next ones: a loop then costs about 5 µs more than its turns, and up to 60 µs if the threads had time to fall asleep. A loop of many short turns stays on one core when it would gain nothing. Inside a parallel loop, another one runs on the core of its turn. Set `ZEUS_THREADS` to use fewer threads. In a browser, [the page has to allow them](/docs/browser#several-cores).
 
 ## Tests
 
@@ -1244,4 +1244,4 @@ A program that uses only what the two languages share prints the same thing in b
 
 ## Not in the language yet
 
-Threads that live longer than a loop, GPU code. WebAssembly has [no threads](/docs/browser#what-is-different-there). There are no classes: a struct has [methods](#methods), but no parent. The compiler runs on Linux, macOS and [Windows](/docs/getting-started#on-windows).
+Threads that live longer than a loop, GPU code. There are no classes: a struct has [methods](#methods), but no parent. The compiler runs on Linux, macOS and [Windows](/docs/getting-started#on-windows).

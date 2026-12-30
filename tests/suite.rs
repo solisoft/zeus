@@ -751,8 +751,8 @@ fn runs_in_webassembly() {
         );
         same("build", &text(&out.stderr), "")
     };
-    let node = |script: &str, args: &[String]| {
-        let out = Command::new("node").arg(script).args(args).output().unwrap();
+    let node = |script: &str, args: &[String], cores: &str| {
+        let out = Command::new("node").arg(script).args(args).env("ZEUS_THREADS", cores).output().unwrap();
         assert!(out.status.success(), "{}", text(&out.stderr));
         text(&out.stdout)
     };
@@ -768,41 +768,48 @@ fn runs_in_webassembly() {
             }
         }
     }
-    node("tests/wasm/run.mjs", &made);
-    for folder in folders {
-        each(folder, |f| {
-            for extra in ["", "-O0"] {
-                let got = read(copy(f, extra) + ".out");
-                let Some(fails) =
-                    read(root(f)).strip_prefix("# fails: ").map(|s| s.lines().next().unwrap().to_string())
-                else {
-                    same(extra, &got, &read(root(f).with_extension("out")))?;
-                    continue;
-                };
-                // The engine stops a recursion, and does not say where.
-                let (message, at) = fails.rsplit_once(" at ").unwrap();
-                let want = match message.strip_prefix("too many nested calls") {
-                    Some(_) => "error: too many nested calls: a function calls itself".into(),
-                    None => format!("error: {message}\n  --> {f}:{at}\n"),
-                };
-                if !got.contains(&want) {
-                    return Err(format!("{extra} {got}\n--- expected\n{want}"));
+    // Those that have a parallel loop, on several cores too.
+    let several: Vec<String> = made.iter().filter(|js| read(js).contains("get cores()")).cloned().collect();
+    assert!(several.len() > 20, "{}", several.len());
+    for (made, cores) in [(made, "1"), (several, "3")] {
+        node("tests/wasm/run.mjs", &made, cores);
+        for folder in folders {
+            each(folder, |f| {
+                for extra in ["", "-O0"].into_iter().filter(|extra| made.contains(&copy(f, extra))) {
+                    let got = read(copy(f, extra) + ".out");
+                    let Some(fails) =
+                        read(root(f)).strip_prefix("# fails: ").map(|s| s.lines().next().unwrap().to_string())
+                    else {
+                        same(extra, &got, &read(root(f).with_extension("out")))?;
+                        continue;
+                    };
+                    // The engine stops a recursion, and does not say where.
+                    let (message, at) = fails.rsplit_once(" at ").unwrap();
+                    let want = match message.strip_prefix("too many nested calls") {
+                        Some(_) => "error: too many nested calls: a function calls itself".into(),
+                        None => format!("error: {message}\n  --> {f}:{at}\n"),
+                    };
+                    if !got.contains(&want) {
+                        return Err(format!("{extra} {got}\n--- expected\n{want}"));
+                    }
                 }
-            }
-            Ok(())
-        });
+                Ok(())
+            });
+        }
     }
 
-    for name in ["compact", "cores", "errors", "names", "results", "singles", "writes"] {
+    for name in ["compact", "cores", "errors", "names", "results", "singles", "turns", "writes"] {
         build(&format!("tests/lib/{name}.zs"), &tmp.file(&format!("{name}.js")), "").unwrap();
     }
     std::fs::copy(root("tests/wasm/calls.mjs"), tmp.file("calls.mjs")).unwrap();
-    assert_eq!(node(&tmp.file("calls.mjs"), &[]), "calls ok\n");
+    for cores in ["1", "4"] {
+        assert_eq!(node(&tmp.file("calls.mjs"), &[], cores), "calls ok\n");
+    }
 
     // The demos of the site are what this compiler makes, and work as they are there.
     let (kept, fresh) = (root("www/public/js/zeus"), PathBuf::from(tmp.file("demos")));
     std::fs::create_dir(&fresh).unwrap();
-    for file in ["dust", "network", "ripples", "writer/scribe"] {
+    for file in ["dust", "network", "ripples", "storm", "writer/scribe"] {
         let name = file.rsplit('/').next().unwrap();
         let js = fresh.join(format!("{name}.js"));
         build(&format!("examples/{file}.zs"), &js.to_string_lossy(), "").unwrap();
@@ -811,7 +818,7 @@ fn runs_in_webassembly() {
     }
     for folder in [kept, fresh] {
         let both = [folder, root("www/public/js/plain")].map(|f| f.to_string_lossy().into_owned());
-        assert_eq!(node("tests/wasm/demos.mjs", &both), "demos ok\n");
+        assert_eq!(node("tests/wasm/demos.mjs", &both, "2"), "demos ok\n");
     }
 
     // A file that zeus did not write stays.

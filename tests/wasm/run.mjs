@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 
 for (const file of process.argv.slice(2)) {
   const { default: zeus } = await import(pathToFileURL(file));
+  await zeus.cores; // a module without a parallel loop has none
   let text = "";
   zeus.print = (lines) => (text += lines + "\n");
   try {

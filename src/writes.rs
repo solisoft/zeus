@@ -43,17 +43,24 @@ fn uses(m: &Module) -> Vec<Vec<Use>> {
     }
 }
 
+/// The functions that a page can come to: those it can call, the program itself,
+/// which is the last one, and what they call.
+fn reached(m: &Module) -> impl Iterator<Item = &Func> {
+    let main = m.fns.len() - 1;
+    let mut used: Vec<usize> = (0..=main).filter(|&i| i == main || m.fns[i].kind == FnKind::Export).collect();
+    let mut seen: BTreeSet<usize> = used.iter().copied().collect();
+    std::iter::from_fn(move || {
+        let f = &m.fns[used.pop()?];
+        used.extend(f.calls.iter().filter(|&&g| seen.insert(g)));
+        Some(f)
+    })
+}
+
 /// Where a program first uses the files, the input, the environment or its
 /// arguments, or ends itself. A page has none of them.
 pub fn uses_system(m: &Module) -> Option<Span> {
     let mut first: Option<Span> = None;
-    // Only what the page can call, and the program itself, which comes last.
-    let main = m.fns.len() - 1;
-    let mut used: Vec<usize> = (0..=main).filter(|&i| i == main || m.fns[i].kind == FnKind::Export).collect();
-    let mut seen: BTreeSet<usize> = used.iter().copied().collect();
-    while let Some(i) = used.pop() {
-        let f = &m.fns[i];
-        used.extend(f.calls.iter().filter(|&&g| seen.insert(g)));
+    for f in reached(m) {
         walk(&f.body, &mut |n| {
             let Node::Expr(e) = n else { return };
             let uses = match &e.kind {
@@ -67,6 +74,15 @@ pub fn uses_system(m: &Module) -> Option<Span> {
         });
     }
     first
+}
+
+/// Does it have a parallel loop?
+pub fn uses_threads(m: &Module) -> bool {
+    let mut any = false;
+    for f in reached(m) {
+        walk(&f.body, &mut |n| any |= matches!(n, Node::Parallel(_)));
+    }
+    any
 }
 
 /// The errors of the parallel loops that write more than their own elements, or

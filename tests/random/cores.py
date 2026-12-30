@@ -1,6 +1,6 @@
 """Parallel loops, against the same loop on one core."""
 
-from common import Skip, Work, same
+from common import ROOT, Skip, Work, has_webassembly, same
 
 
 def totals(r):
@@ -185,6 +185,17 @@ def close(a, b):
     return a == b or abs(a - b) <= 5e-3 * max(1, abs(a))
 
 
+def in_node(work, source, threads):
+    """What the program prints and its error, in WebAssembly and on workers."""
+    done = work.zeus("build", source, "--wasm", "-o", "page.js")
+    if done.returncode:
+        raise AssertionError(f"{source} does not build for WebAssembly:\n{done.stderr[:900]}")
+    done = work.run("node", ROOT / "tests/wasm/run.mjs", work.folder / "page.js", limit=False, env={"ZEUS_THREADS": threads})
+    if done.returncode:
+        raise AssertionError(f"node: {done.stderr[:900]}")
+    return (work.folder / "page.js.out").read_text(encoding="utf-8")
+
+
 def one(r, work: Work):
     if r.random() < 0.5:
         # Only the compiler is asked: a race does not always show.
@@ -206,6 +217,8 @@ def one(r, work: Work):
             raise Skip("a loop that is refused")
         got = work.run(work.build("program.zs"), limit=False)
         same("one core and all", got.stdout + got.stderr, "true true\n")
+        if has_webassembly():
+            same("workers", in_node(work, "program.zs", r.choice(["2", "4", "7"])), "true true\n")
         return
     many, single, exact = totals(r)
     work.write("many.zs", many)
@@ -217,6 +230,8 @@ def one(r, work: Work):
     outs.append(work.run(work.build("many.zs", options), limit=False, env={"ZEUS_THREADS": threads}))
     for o in outs[1:]:
         same("the number of threads", o.stdout + o.stderr, outs[0].stdout + outs[0].stderr)
+    if has_webassembly():
+        same("workers", in_node(work, "many.zs", r.choice(["1", "2", "4", "7"])), outs[0].stdout + outs[0].stderr)
     want = work.run(work.build("single.zs"))
     got = outs[0].stdout.split("\n")
     for n, (a, b, e) in enumerate(zip(got, want.stdout.split("\n"), exact), 1):

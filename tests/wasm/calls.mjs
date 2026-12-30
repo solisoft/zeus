@@ -6,6 +6,7 @@ import * as errors from "./errors.js";
 import * as names from "./names.js";
 import zeus, * as results from "./results.js";
 import * as singles from "./singles.js";
+import * as turns from "./turns.js";
 import * as writes from "./writes.js";
 
 // Results, each in the array that has the same items.
@@ -68,6 +69,26 @@ refused(() => names.hello(null), TypeError, "`name` must be a string, got null")
 refused(() => results.halves([1, "2"]), TypeError, "`xs` must be a number, got String");
 refused(() => results.halves(new Float32Array(1)), TypeError, "`xs` must be a Float64Array or an array, got Float32Array");
 refused(() => results.same([1]), TypeError, "`xs` must be a BigInt64Array, got Array");
+
+// On several cores: `ZEUS_THREADS` says how many. They come when they are asked
+// for, or with the first long loop.
+const same = (f) => {
+  const one = f();
+  for (let i = 0; i < 300; i++) assert.equal(f(), one);
+  return one;
+};
+assert.equal(same(() => turns.words(20, 30)), 3160);
+assert.equal(await turns.default.cores, Number(process.env.ZEUS_THREADS));
+assert.equal(names.default.cores, undefined);
+assert.equal(same(() => turns.words(20, 30)), 3160);
+assert.equal(turns.words(500, 300), 1112373);
+assert.equal(same(() => turns.first(3000, [])), 1538741);
+for (let i = 0; i < 300; i++) {
+  assert.throws(() => turns.first(3000, [2999, 2000 + i, 1500 + i]), new RegExp(`^ZeusError: turn ${1500 + i} at `));
+  assert.throws(() => turns.deep(70, i % 70), /too many nested calls/);
+}
+assert.equal(turns.deep(70, 70), 2415);
+assert.equal(same(() => turns.words(20, 30)), 3160);
 
 // An error of the function is an exception with its place, and what comes after
 // works. Its memory is given back: this would fill it otherwise.

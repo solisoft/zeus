@@ -12,6 +12,16 @@ This is where Zeus gains the most, five times or more. Nearly all the work is `o
 
 [`examples/network.zs`](https://github.com/solisoft/zeus/blob/main/examples/network.zs) is the whole program, with nothing from a library. [The same in JavaScript](/js/plain/network.js).
 
+## A storm on every core
+
+<!-- demo storm -->
+
+Touch the sky: lightning falls there. Each frame computes the colour of 436,800 pixels, and each pixel reads 18 layers of noise to know how thick the cloud is, and which side of it the moon lights.
+
+This is one loop, `parallel for row in 0...height`, and Zeus gives its rows to [all the cores of your machine](/docs/browser#several-cores). JavaScript computes the same pixels, to the last bit, on one: sharing them would be another program.
+
+[`examples/storm.zs`](https://github.com/solisoft/zeus/blob/main/examples/storm.zs), and [the same in JavaScript](/js/plain/storm.js).
+
 ## A model that writes
 
 <!-- demo scribe -->

@@ -22,6 +22,13 @@ const DEMOS = {
     "button": "Scatter",
     "label": "The Zeus of Otricoli, in grains of marble that the pointer pushes away"
   },
+  "storm": {
+    "program": "storm",
+    "picture": "sky",
+    "unit": "frame",
+    "button": "Strike",
+    "label": "A stormy sky at night, lit by lightning"
+  },
   "scribe": {
     "program": "scribe",
     "picture": "water",

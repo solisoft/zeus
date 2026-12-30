@@ -11,7 +11,7 @@ class $Error extends Error {
 
 const $decode = (bytes) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes);
 const $bytes = () => new Uint8Array($wasm.memory.buffer);
-const $name = (at) => $decode($bytes().subarray(at, $bytes().indexOf(0, at)));
+const $name = (at) => $decode($bytes().slice(at, $bytes().indexOf(0, at)));
 const $round = (x) => (Math.abs(x % 1) < 0.5 ? Math.trunc(x) : Math.trunc(x) + Math.sign(x));
 
 const $printed = new TextDecoder("utf-8", { ignoreBOM: true });
@@ -34,26 +34,26 @@ async function $load() {
   if (!answer.ok) throw new Error(`cannot load ${$url}: ${answer.status}`);
   return answer.arrayBuffer();
 }
-const $wasm = (
-  await WebAssembly.instantiate(await $load(), {
-    js: {
-      fail(message, size, file, line, column) {
-        throw new $Error($decode($bytes().subarray(message, message + size)), $name(file), line, column);
-      },
-      print(at, size) {
-        $line += $printed.decode($bytes().subarray(at, at + size), { stream: true });
-        const end = $line.lastIndexOf("\n");
-        if (end < 0) return;
-        const text = $line.slice(0, end);
-        $line = $line.slice(end + 1);
-        zeus.print(text);
-      },
-      clock: () => Date.now() / 1000,
-      random: () => crypto.getRandomValues(new Uint32Array(1))[0],
+const $code = new Uint8Array(await $load());
+const $made = await WebAssembly.instantiate($code, {
+  js: {
+    fail(message, size, file, line, column) {
+      throw new $Error($decode($bytes().slice(message, message + size)), $name(file), line, column);
     },
-    env: { sin: Math.sin, cos: Math.cos },
-  })
-).instance.exports;
+    print(at, size) {
+      $line += $printed.decode($bytes().slice(at, at + size), { stream: true });
+      const end = $line.lastIndexOf("\n");
+      if (end < 0) return;
+      const text = $line.slice(0, end);
+      $line = $line.slice(end + 1);
+      zeus.print(text);
+    },
+    clock: () => Date.now() / 1000,
+    random: () => crypto.getRandomValues(new Uint32Array(1))[0],
+  },
+  env: { sin: Math.sin, cos: Math.cos },
+});
+const $wasm = $made.instance.exports;
 
 function $failed(error, stack) {
   $wasm.stack.value = stack;

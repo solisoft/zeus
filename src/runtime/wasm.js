@@ -11,7 +11,7 @@ class $Error extends Error {
 
 const $decode = (bytes) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes);
 const $bytes = () => new Uint8Array($wasm.memory.buffer);
-const $name = (at) => $decode($bytes().subarray(at, $bytes().indexOf(0, at)));
+const $name = (at) => $decode($bytes().slice(at, $bytes().indexOf(0, at)));
 const $round = (x) => (Math.abs(x % 1) < 0.5 ? Math.trunc(x) : Math.trunc(x) + Math.sign(x));
 
 // try:
@@ -38,6 +38,14 @@ const zeus = {
     }
   },
   // end of run
+  // threads:
+  /** How many cores share the parallel loops: a promise, kept when the helpers are there. */
+  get cores() {
+    const all = $hire();
+    for (const worker of $coming) worker.ref?.();
+    return all;
+  },
+  // end of threads
 };
 export default zeus;
 
@@ -50,42 +58,153 @@ async function $load() {
   if (!answer.ok) throw new Error(`cannot load ${$url}: ${answer.status}`);
   return answer.arrayBuffer();
 }
-const $wasm = (
-  await WebAssembly.instantiate(await $load(), {
+const $code = new Uint8Array(await $load());
+// threads:
+
+// A page has several threads when its server says that no other site is in its
+// process: see `crossOriginIsolated`. The loops run on one core otherwise.
+const $several = globalThis.crossOriginIsolated ?? typeof SharedArrayBuffer === "function";
+const $asked = Number(globalThis.process?.env?.ZEUS_THREADS) || globalThis.navigator?.hardwareConcurrency;
+const $memory = $new_memory($several && $asked > 1);
+function $new_memory(shared) {
+  // A phone may refuse to keep all the addresses for it.
+  for (let maximum = 65536; maximum >= 4096; maximum /= 2) {
+    try {
+      const memory = new WebAssembly.Memory({ initial: PAGES, maximum, shared });
+      $code[KIND] = shared ? 3 : 1;
+      return memory;
+    } catch {}
+  }
+  if (!shared) throw new RangeError("there is no memory left");
+  return $new_memory(false);
+}
+/** Can this thread wait? The one that shows a page cannot. */
+function $sleeps() {
+  try {
+    return Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 1) ? 1 : 0;
+  } catch {
+    return 0;
+  }
+}
+// end of threads
+const $made = await WebAssembly.instantiate($code, {
+  js: {
+    fail(message, size, file, line, column) {
+      throw new $Error($decode($bytes().slice(message, message + size)), $name(file), line, column);
+    },
+    // try:
+    jump() {
+      throw $caught;
+    },
+    attempt(body, env) {
+      const stack = $wasm.stack.value;
+      try {
+        return $wasm.table.get(body)(env);
+      } catch (error) {
+        const why = $failed(error, stack);
+        if (error === $caught) return -1;
+        if (why !== error) return -2;
+        throw error;
+      }
+    },
+    // end of try
+    print(at, size) {
+      $line += $printed.decode($bytes().slice(at, at + size), { stream: true });
+      const end = $line.lastIndexOf("\n");
+      if (end < 0) return;
+      const text = $line.slice(0, end);
+      $line = $line.slice(end + 1);
+      zeus.print(text);
+    },
+    clock: () => Date.now() / 1000,
+    random: () => crypto.getRandomValues(new Uint32Array(1))[0],
+    // threads:
+    memory: $memory,
+    now: () => performance.now(),
+    sleeps: $sleeps,
+    cores: () => $cores,
+    hire: $hire,
+    // end of threads
+  },
+  env: { /* MATH */ },
+});
+const $wasm = $made.instance.exports;
+// threads:
+$wasm.load();
+
+// A worker that takes a part of the turns: the same module, with the same memory
+// and a stack of its own. Its code is here, so it needs no other file.
+const $helper = `
+const $port = globalThis.process?.getBuiltinModule?.("node:worker_threads").parentPort ?? globalThis;
+const $round = (x) => (Math.abs(x % 1) < 0.5 ? Math.trunc(x) : Math.trunc(x) + Math.sign(x));
+$port.onmessage = async ({ data: { module, memory, room, stack, own } }) => {
+  const caught = {};
+  const { exports } = await WebAssembly.instantiate(module, {
     js: {
-      fail(message, size, file, line, column) {
-        throw new $Error($decode($bytes().subarray(message, message + size)), $name(file), line, column);
-      },
-      // try:
+      memory,
       jump() {
-        throw $caught;
+        throw caught;
       },
       attempt(body, env) {
-        const stack = $wasm.stack.value;
+        const stack = exports.stack.value;
         try {
-          return $wasm.table.get(body)(env);
+          return exports.table.get(body)(env);
         } catch (error) {
-          const why = $failed(error, stack);
-          if (error === $caught) return -1;
-          if (why !== error) return -2;
-          throw error;
+          exports.stack.value = stack;
+          return error === caught ? -1 : -2;
         }
-      },
-      // end of try
-      print(at, size) {
-        $line += $printed.decode($bytes().subarray(at, at + size), { stream: true });
-        const end = $line.lastIndexOf("\n");
-        if (end < 0) return;
-        const text = $line.slice(0, end);
-        $line = $line.slice(end + 1);
-        zeus.print(text);
       },
       clock: () => Date.now() / 1000,
       random: () => crypto.getRandomValues(new Uint32Array(1))[0],
+      now: () => performance.now(),
+      sleeps: () => 1,
+      // Only the first thread does the rest.
+      fail() {},
+      print() {},
+      cores: () => 1,
+      hire() {},
     },
     env: { /* MATH */ },
-  })
-).instance.exports;
+  });
+  exports.stack.value = stack;
+  exports.own.value = own;
+  $port.postMessage("here");
+  exports.help(room);
+};
+`;
+let $cores = $code[KIND] === 3 ? Math.min($asked, 256) : 1; // those that are expected, then those that came
+let $all;
+const $coming = new Set();
+function $hire() {
+  const helpers = Array.from({ length: $all ? 0 : $cores - 1 }, async () => $start());
+  return ($all ??= Promise.allSettled(helpers).then((came) => {
+    return ($cores = came.reduce((n, { value }) => n + (value ?? 0), 1));
+  }));
+}
+function $start() {
+  const web = typeof Worker === "function"; // and not Node
+  const url = web && URL.createObjectURL(new Blob([$helper], { type: "text/javascript" }));
+  const worker = web
+    ? new Worker(url, { type: "module" })
+    : new (process.getBuiltinModule("node:worker_threads").Worker)($helper, { eval: true });
+  const listen = (worker.on ?? worker.addEventListener).bind(worker);
+  $coming.add(worker);
+  worker.unref?.(); // a program can end before it comes
+  return new Promise((resolve) => {
+    const answer = (n) => () => {
+      $coming.delete(worker);
+      worker.unref?.();
+      if (url) URL.revokeObjectURL(url);
+      resolve(n);
+    };
+    listen("message", answer(1));
+    listen("error", answer(0));
+    const room = $wasm.room(OWN_SIZE), stack = room + STACK_SIZE;
+    const about = { module: $made.module, memory: $memory, room, stack, own: stack - OWN_FROM };
+    worker.postMessage(about);
+  });
+}
+// end of threads
 
 function $failed(error, stack) {
   $wasm.stack.value = stack;

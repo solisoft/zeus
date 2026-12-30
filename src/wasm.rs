@@ -13,6 +13,8 @@ use crate::source::Sources;
 /// The stack is at the start of the memory: past its end, an engine stops.
 const STACK: u32 = 1 << 20;
 const PAGE: u32 = 1 << 16;
+/// The most pages that 32 bits can tell apart.
+const PAGES: u32 = 1 << 16;
 
 /// The functions of C that JavaScript has too, on 64-bit floats. Those on 32
 /// bits have one more letter, `sinf`, and the module rounds what comes back.
@@ -107,7 +109,9 @@ fn list(out: &mut Vec<u8>, b: &[u8]) {
     number(out, b.len() as u32);
     out.extend(b);
 }
-/// `i32.const n`, as an expression. No address reaches the sign bit.
+const END: u8 = 0x0b;
+
+/// `i32.const n`. No address reaches the sign bit.
 fn constant(out: &mut Vec<u8>, n: u32) {
     out.push(0x41);
     let mut n = n;
@@ -115,7 +119,7 @@ fn constant(out: &mut Vec<u8>, n: u32) {
         out.push(n as u8 & 127 | 128);
         n >>= 7;
     }
-    out.extend([n as u8, 0x0b]);
+    out.push(n as u8);
 }
 
 /// Adds `base` to the addresses that a `reloc` section lists.
@@ -126,7 +130,7 @@ fn relocate(section: &mut [u8], relocations: &[u8], base: u32) -> Result<(), Str
         let (kind, at) = (r.byte(), r.number() as usize);
         r.number();
         // Which ones have something to add: addresses, and places in a section.
-        if matches!(kind, 3..=5 | 8 | 9) {
+        if matches!(kind, 3..=5 | 8 | 9 | 21) {
             r.signed();
         }
         let place = section.get_mut(at..).ok_or("an address is out of place")?;
@@ -143,8 +147,9 @@ fn relocate(section: &mut [u8], relocations: &[u8], base: u32) -> Result<(), Str
                 let word = place.first_chunk_mut::<4>().ok_or("an address is out of place")?;
                 *word = u32::from_le_bytes(*word).wrapping_add(base).to_le_bytes();
             }
-            // Functions, types, globals and tables stay where they are.
-            0..=2 | 6 | 7 | 20 | 26 => {}
+            // Functions, types, globals and tables stay where they are. So do the
+            // variables that each thread has (21), see `Threads`.
+            0..=2 | 6 | 7 | 20 | 21 | 26 => {}
             _ => return Err(format!("relocation {kind} is not known")),
         }
     }
@@ -183,17 +188,66 @@ fn table_size(elements: &[u8]) -> u32 {
     size
 }
 
+/// The pieces of data for the variables that each thread has.
+fn own_variables(linking: &[u8]) -> Vec<u32> {
+    let mut r = Reader::new(linking);
+    r.number();
+    let mut out = Vec::new();
+    while !r.end() {
+        let (id, mut r) = (r.byte(), Reader::new(r.list()));
+        if id == 5 {
+            for i in 0..r.number() {
+                r.list();
+                r.number(); // the alignment
+                if r.number() & 2 != 0 {
+                    out.push(i);
+                }
+            }
+        }
+    }
+    out
+}
+
 pub struct Linked {
     pub module: Vec<u8>,
     /// The functions of C that it calls.
     pub wanted: Vec<String>,
     /// It has a `try`.
     pub tries: bool,
+    pub threads: Option<Threads>,
+}
+
+/// What a module with a parallel loop needs. Each of its threads is an instance
+/// of it, and JavaScript gives them the same memory.
+///
+/// The variables that each thread has are at the address `own`, a global, plus
+/// their place in the object. The first thread has them in its data, like the
+/// others: only the workers need room for them.
+pub struct Threads {
+    /// Where the module says if its memory is shared, or not as it is written.
+    pub kind: usize,
+    /// The pages it starts with.
+    pub pages: u32,
+    /// From where to where the variables of a thread are, in the object.
+    pub own: (u32, u32),
+}
+
+/// Adds an item to a section, and answers how many there were.
+fn append(section: &mut Vec<u8>, item: &[u8]) -> u32 {
+    let mut r = Reader::new(section);
+    let count = r.number();
+    let mut all = Vec::with_capacity(section.len() + item.len() + 1);
+    number(&mut all, count + 1);
+    all.extend(&section[r.at.min(section.len())..]);
+    all.extend(item);
+    *section = all;
+    count
 }
 
 /// The module in an object. `names` keeps those of the functions, which a
-/// profiler and the trace of an error show.
-pub fn link(object: &[u8], names: bool) -> Result<Linked, String> {
+/// profiler and the trace of an error show. With `threads` the memory comes from
+/// JavaScript, and the function `load` fills it: only one of the instances does.
+pub fn link(object: &[u8], names: bool, threads: bool) -> Result<Linked, String> {
     let mut sections: Vec<Vec<u8>> = vec![Vec::new(); 14];
     let (mut linking, mut moves) = (&[][..], Vec::new());
     let mut r = Reader::new(object);
@@ -222,6 +276,7 @@ pub fn link(object: &[u8], names: bool) -> Result<Linked, String> {
     let mut imports: Vec<u8> = Vec::new();
     let (mut wanted, mut tries) = (Vec::new(), false);
     let mut count = 0;
+    let mut globals: Vec<&[u8]> = Vec::new();
     let old = std::mem::take(&mut sections[2]);
     let mut r = Reader::new(&old);
     for _ in 0..r.number() {
@@ -245,51 +300,106 @@ pub fn link(object: &[u8], names: bool) -> Result<Linked, String> {
                 number(&mut sections[4], size);
             }
             2 => limits(&mut r),
-            3 if name == b"__stack_pointer" && r.take(2) == [0x7f, 1] => {}
+            3 if matches!(name, b"__stack_pointer" | b"__tls_base") && r.take(2) == [0x7f, 1] => globals.push(name),
             _ => return Err(format!("it needs `{}`", String::from_utf8_lossy(name))),
         }
     }
-    number(&mut sections[2], count);
+    let mut kind = 0;
+    if threads {
+        for name in ["js", "memory"] {
+            list(&mut imports, name.as_bytes());
+        }
+        imports.extend([2, 1]);
+        kind = imports.len() - 1;
+        number(&mut imports, 0); // see `Threads::pages`
+        number(&mut imports, PAGES);
+    }
+    let before = imports.len();
+    number(&mut sections[2], count + u32::from(threads));
     sections[2].extend(imports);
+    let kind_from_end = before - kind;
 
-    let mut data = Vec::new();
+    // The memory starts with zeros, so what ends a piece with some is left out.
+    let own = own_variables(linking);
+    let (mut data, mut load) = (Vec::new(), vec![0]);
     let mut top = STACK;
+    let mut own_place: Option<(u32, u32)> = None;
     let mut r = Reader::new(&sections[11]);
     let mut pieces = 0;
-    for _ in 0..r.number() {
+    for i in 0..r.number() {
         if r.number() != 0 || r.byte() != 0x41 {
             return Err("a piece of data is not known".into());
         }
-        let at = STACK + r.signed() as u32;
+        let place = r.signed() as u32;
         r.byte();
         let bytes = r.list();
-        top = top.max(at + bytes.len() as u32);
-        // The memory starts with zeros.
-        if let Some(last) = bytes.iter().rposition(|b| *b != 0) {
+        let (at, end) = (STACK + place, place + bytes.len() as u32);
+        top = top.max(STACK + end);
+        let last = bytes.iter().rposition(|b| *b != 0);
+        if own.contains(&i) {
+            if last.is_some() {
+                return Err("a variable that each thread has does not start with 0".into());
+            }
+            let (from, to) = own_place.unwrap_or((place, end));
+            own_place = Some((from.min(place), to.max(end)));
+        }
+        let Some(last) = last else { continue };
+        if threads {
+            data.push(1); // it waits for `load`
+            for n in [at, 0, last as u32 + 1] {
+                constant(&mut load, n);
+            }
+            load.extend([0xfc, 8]);
+            number(&mut load, pieces);
+            load.push(0);
+        } else {
             data.push(0);
             constant(&mut data, at);
-            list(&mut data, &bytes[..=last]);
-            pieces += 1;
+            data.push(END);
         }
+        list(&mut data, &bytes[..=last]);
+        pieces += 1;
     }
     sections[11].clear();
     number(&mut sections[11], pieces);
     sections[11].extend(data);
-    if !sections[12].is_empty() {
+    if threads || !sections[12].is_empty() {
         sections[12].clear();
         number(&mut sections[12], pieces);
     }
 
-    number(&mut sections[5], 1);
-    sections[5].push(0);
-    number(&mut sections[5], top.div_ceil(PAGE));
-    sections[6] = vec![1, 0x7f, 1];
-    constant(&mut sections[6], STACK);
+    let pages = top.div_ceil(PAGE);
+    if !threads {
+        number(&mut sections[5], 1);
+        sections[5].push(0);
+        number(&mut sections[5], pages);
+    }
+    // One for the stack, and one for the variables that each thread has.
+    number(&mut sections[6], globals.len() as u32);
+    for _ in &globals {
+        sections[6].extend([0x7f, 1]);
+        constant(&mut sections[6], STACK);
+        sections[6].push(END);
+    }
+    let global = |name: &[u8]| globals.iter().position(|g| *g == name).map(|i| i as u32);
 
     // The names are in a table of the `linking` section.
-    let mut exports: Vec<(&[u8], u8, u32)> = vec![(b"memory", 2, 0), (b"stack", 3, 0)];
+    let stack = global(b"__stack_pointer").ok_or("it has no stack")?;
+    let mut exports: Vec<(&[u8], u8, u32)> = vec![(b"memory", 2, 0), (b"stack", 3, stack)];
     if tries {
         exports.push((b"table", 1, 0)); // JavaScript calls the body
+    }
+    if threads {
+        load.push(END);
+        let kind = append(&mut sections[1], &[0x60, 0, 0]); // nothing in, nothing out
+        let mut index = Vec::new();
+        number(&mut index, kind);
+        let place = append(&mut sections[3], &index);
+        let mut body = Vec::new();
+        list(&mut body, &load);
+        append(&mut sections[10], &body);
+        exports.push((b"load", 0, count + place));
+        exports.push((b"own", 3, global(b"__tls_base").ok_or("its threads have nothing of their own")?));
     }
     let mut all: Vec<(u32, &[u8])> = Vec::new();
     let mut r = Reader::new(linking);
@@ -337,10 +447,14 @@ pub fn link(object: &[u8], names: bool) -> Result<Linked, String> {
     }
 
     let mut module = object[..8].to_vec();
+    let mut kind = 0;
     for id in [1, 2, 3, 4, 5, 6, 7, 9, 12, 10, 11] {
         if !sections[id].is_empty() {
             module.push(id as u8);
             list(&mut module, &sections[id]);
+        }
+        if id == 2 {
+            kind = module.len() - kind_from_end;
         }
     }
     if names {
@@ -357,7 +471,10 @@ pub fn link(object: &[u8], names: bool) -> Result<Linked, String> {
         module.push(0);
         list(&mut module, &body);
     }
-    Ok(Linked { module, wanted, tries })
+    // They start on 16 bytes, as in the object.
+    let own = own_place.map_or((0, 0), |(from, to)| (from & !15, to));
+    let threads = threads.then_some(Threads { kind, pages, own });
+    Ok(Linked { module, wanted, tries, threads })
 }
 
 /// WebAssembly has no product with more than 64 bits, and LLVM calls a function
@@ -393,7 +510,7 @@ other:
 
 /// What the module gives to JavaScript, as IR to add to the program. A name
 /// that starts with `js:` is exported without it.
-pub fn bridge(m: &Module) -> String {
+pub fn bridge(m: &Module, threads: bool) -> String {
     let mut out = String::from(
         "\ndeclare ptr @zs_open()\ndeclare void @zs_close(ptr)\ndeclare ptr @zs_given(ptr, i32, i32)\n\
          define ptr @\"js:open\"() { %c = call ptr @zs_open() ret ptr %c }\n\
@@ -405,6 +522,13 @@ pub fn bridge(m: &Module) -> String {
          define void @__multi3(ptr %out, i64 %a, i64 %ah, i64 %b, i64 %bh) nounwind {\n  \
          call void @zs_product(ptr %out, i64 %a, i64 %ah, i64 %b, i64 %bh)\n  ret void\n}\n",
     );
+    if threads {
+        out.push_str(
+            "declare ptr @zs_room(i32)\ndeclare void @zs_help(ptr)\n\
+             define ptr @\"js:room\"(i32 %own) { %r = call ptr @zs_room(i32 %own) ret ptr %r }\n\
+             define void @\"js:help\"(ptr %room) { call void @zs_help(ptr %room) ret void }\n",
+        );
+    }
     for f in exports(m) {
         let types = f.params.iter().map(|(_, t)| match t {
             Ty::Int => "i64",
@@ -502,7 +626,8 @@ fn parts(text: &str, wanted: &[(&str, bool)]) -> String {
 }
 
 /// The JavaScript module, next to `NAME.wasm`.
-pub fn module(m: &Module, src: &Sources, name: &str, Linked { wanted, tries, .. }: &Linked) -> Result<String, String> {
+pub fn module(m: &Module, src: &Sources, name: &str, linked: &Linked) -> Result<String, String> {
+    let Linked { wanted, tries, threads, .. } = linked;
     let math: Vec<String> = wanted
         .iter()
         .map(|w| match MATH.iter().find(|(c, _)| w.strip_prefix(c).is_some_and(|end| end.is_empty() || end == "f")) {
@@ -514,7 +639,17 @@ pub fn module(m: &Module, src: &Sources, name: &str, Linked { wanted, tries, .. 
         })
         .collect::<Result<_, _>>()?;
     let runs = m.fns.last().is_some_and(|f| !f.body.is_empty());
-    let mut o = parts(include_str!("runtime/wasm.js"), &[("run", runs), ("try", *tries)])
+    let shown = [("run", runs), ("try", *tries), ("threads", threads.is_some())];
+    let mut o = parts(include_str!("runtime/wasm.js"), &shown);
+    if let Some(Threads { kind, pages, own: (from, to) }) = threads {
+        let (kind, own) = (*kind as u32, to - from);
+        let numbers =
+            [("KIND", kind), ("PAGES", *pages), ("STACK_SIZE", STACK), ("OWN_FROM", *from), ("OWN_SIZE", own)];
+        for (name, n) in numbers {
+            o = o.replace(name, &n.to_string());
+        }
+    }
+    o = o
         .replace("PROGRAM", src.route(0, 0).trim_start_matches("./"))
         .replace("NAME", name)
         .replace("/* MATH */", &math.join(", "));

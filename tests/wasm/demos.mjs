@@ -77,4 +77,17 @@ const chance = (n, of) => Float32Array.from({ length: n }, (_, i) => ((i * 7919)
   near(a.chances, b.chances, 1e-4);
   near(a.total, [16], 1e-3);
 }
+{
+  const table = Float64Array.from({ length: 256 * 256 }, (_, i) => ((i * 7919) % 9973) / 9973);
+  const [a, b] = (await both("storm")).map(({ sky, default: zeus }) => {
+    const pixels = new Uint8ClampedArray(size * 4), calm = new Uint8ClampedArray(size * 4);
+    sky(pixels, width, table, 7.5, 40, 12, 1.5);
+    sky(calm, width, table, 7.5, 40, 12, 0);
+    assert.notDeepEqual(pixels, calm);
+    return { pixels, cores: zeus?.cores };
+  });
+  assert(new Set(a.pixels).size > 100);
+  assert.deepEqual(a.pixels, b.pixels);
+  assert.equal(await a.cores, Number(process.env.ZEUS_THREADS));
+}
 console.log("demos ok");

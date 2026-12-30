@@ -35,14 +35,25 @@ def has(program):
 
 
 @functools.cache
+def has_webassembly():
+    if not has("node") or not has("clang"):
+        return False
+    return "wasm32" in subprocess.run(["clang", "--print-targets"], capture_output=True, text=True).stdout
+
+
+@functools.cache
 def _parts():
     """What the compiler keeps for every program: the runtime, for each option."""
     folder = tempfile.TemporaryDirectory(prefix="zeus-random-cache-")
     atexit.register(folder.cleanup)
     source = Path(folder.name) / "empty.zs"
     source.write_text("")
-    for options in OPTIONS:
-        command = [ZEUS, "build", source, *options, "-o", source.with_suffix(".out")]
+    commands = [[ZEUS, "build", source, *options, "-o", source.with_suffix(".out")] for options in OPTIONS]
+    if has_webassembly():
+        several = Path(folder.name) / "several.zs"
+        several.write_text("xs = Array.new(2, 0)\nparallel for i in 0...2\n  xs[i] = i\nend\n")
+        commands.append([ZEUS, "build", several, "--wasm"])
+    for command in commands:
         subprocess.run(command, env={**os.environ, "XDG_CACHE_HOME": folder.name}, check=True, capture_output=True)
     return list((Path(folder.name) / "zeus").iterdir())
 

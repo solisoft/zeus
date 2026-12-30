@@ -19,6 +19,8 @@ pub struct Options {
     /// LLVM will optimise.
     pub fast: bool,
     pub wasm: bool,
+    /// With `wasm`: the program has a parallel loop, so perhaps several threads.
+    pub threads: bool,
 }
 
 const HEADER: &str = "%str = type { ptr, i64 }
@@ -572,7 +574,9 @@ impl<'a> Gen<'a> {
         if whole {
             out.push_str(&self.starts());
         }
-        format!("{HEADER}{}{out}", self.struct_types(&out))
+        // clang has only the usual way to call there.
+        let header = if self.opts.wasm { HEADER.replace("preserve_mostcc ", "") } else { HEADER.to_string() };
+        format!("{header}{}{out}", self.struct_types(&out))
     }
 
     /// Where each function starts: see `ZStart` in the runtime.
@@ -893,8 +897,9 @@ impl<'a> Gen<'a> {
             return (code, String::new());
         }
         let body = std::mem::take(&mut self.body);
-        // An engine of WebAssembly stops a recursion without end by itself.
-        if f.recursive && !self.opts.wasm {
+        // An engine of WebAssembly stops a recursion without end by itself, but
+        // knows nothing of the stacks of the workers.
+        if f.recursive && (self.opts.threads || !self.opts.wasm) {
             self.mark(f.span.start);
             self.stack_check(f.span);
         }
@@ -1200,7 +1205,8 @@ impl<'a> Gen<'a> {
         let (go, deep) = (self.label("ok"), self.label("deep"));
         self.branch(&ok, &go, &deep);
         self.open(&deep);
-        self.line(&format!("call preserve_mostcc void @zs_deep({at})"));
+        let how = if self.opts.wasm { "" } else { "preserve_mostcc " };
+        self.line(&format!("call {how}void @zs_deep({at})"));
         self.jump(&go);
         self.open(&go);
     }

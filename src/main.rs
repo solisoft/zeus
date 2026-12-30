@@ -257,7 +257,9 @@ fn run() -> Result<ExitCode, String> {
             println!("{}", text.trim_end());
         }
         "run" | "build" if emit => {
-            print!("{}", codegen::generate(&module, &src, &codegen::Options { overflow: !wrap, debug, fast, wasm }));
+            let threads = wasm && writes::uses_threads(&module);
+            let options = codegen::Options { overflow: !wrap, debug, fast, wasm, threads };
+            print!("{}", codegen::generate(&module, &src, &options));
         }
         "run" => {
             let dir = build::Scratch::new()?;

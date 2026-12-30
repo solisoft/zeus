@@ -41,6 +41,8 @@ To give another name, it writes the new program in memory, checks it, and compar
 
 An object is nearly a module already. `src/wasm.rs` moves its addresses to leave room for the stack, gives it a memory, and names what it exports. So there is no linker to install.
 
+A program with a [parallel loop](/docs/browser#several-cores) has atomic instructions, and a memory that JavaScript gives it. The same file works with a shared memory and with an ordinary one: one byte tells which, and JavaScript sets it. A worker is another instance of the module on the same memory, with a stack of its own and its own copy of the few variables that each thread has. The stack of the first thread is at the start of the memory, where an engine stops what goes too far. That of a worker is not, so there a function that calls itself looks at how much is left, as it does on a system.
+
 A failure calls a function of JavaScript that throws, and the exception goes through the running functions. What was allocated is in arenas, and `zs_close` closes them.
 
 ## How blocks are compiled
@@ -59,7 +61,7 @@ The body of a function with a `<T>` is checked once with a type that agrees with
 
 The body becomes a function that runs the turns from one number to another. It receives an arena and a copy of the variables it uses, and nothing in it is shared but the arrays.
 
-The runtime cuts the loop into 32 parts for each thread, and each thread takes the next part when it is free, so a few long turns do not make the others wait. The threads stay for the next loop. They look out for it during 50 µs, which starts it at once, and then sleep. When two threads of a server call the library at the same time, the second loop has threads of its own. Those that stay end before the library is unloaded, and the child of a `fork` starts others. When a loop has 1,024 turns or more, the time of the first thousandth tells whether the threads are worth it.
+The runtime cuts the loop into 32 parts for each thread, and each thread takes the next part when it is free, so a few long turns do not make the others wait. The threads stay for the next loop. They look out for it during 50 µs, which starts it at once, and then sleep. When two threads of a server call the library at the same time, the second loop has threads of its own. Those that stay end before the library is unloaded, and the child of a `fork` starts others. In a browser the same code, `src/runtime/team.c`, shares the turns between workers. The thread that shows a page may not sleep, so it watches the others end. When a loop has 1,024 turns or more, the time of the first thousandth tells whether the threads are worth it.
 
 An error stops the parts after its own, and lets the ones before end: one of them may fail too, and its error is the one that a loop on one core would give.
 

@@ -1,5 +1,6 @@
 // The part of the Zeus runtime for WebAssembly, where the page or the program
-// around gives what a system does. One thread, and addresses of 32 bits.
+// around gives what a system does. Addresses have 32 bits. Only a program with
+// a parallel loop has threads: clang then makes atomic instructions.
 #include "runtime.h"
 #include "powers.h"
 
@@ -21,6 +22,19 @@ FROM_JS("attempt") int32_t js_attempt(int32_t (*body)(void *env), void *env);
 FROM_JS("print") void js_print(const char *text, size_t size);
 FROM_JS("clock") double js_clock(void);
 FROM_JS("random") uint32_t js_random(void);
+
+#ifdef __wasm_atomics__
+#include "workers.c"
+#else
+typedef int ZLock;
+static ZLock z_shared;
+static void lock(ZLock *l) { (void)l; }
+static void unlock(ZLock *l) { (void)l; }
+static void breathe(void) {}
+// The engine has a stack of its own, and stops when it is full. The one in this
+// memory is at its start: past its end, the engine stops too.
+static char *stack_limit(void) { return NULL; }
+#endif
 
 static uint64_t any_number(void) { return (uint64_t)js_random() << 32 | js_random(); }
 
@@ -47,7 +61,7 @@ static void put(const char *text, size_t size) {
 typedef struct ZPiece { _Alignas(16) struct ZPiece *next; size_t size; } ZPiece;
 static ZPiece *pieces;
 
-static void free(void *p) {
+static void give_back(void *p) {
   ZPiece *x = (ZPiece *)p - 1, **at = &pieces;
   while (*at && *at < x) at = &(*at)->next;
   x->next = *at;
@@ -56,8 +70,14 @@ static void free(void *p) {
   ZPiece *before = at == &pieces ? NULL : (ZPiece *)at; // `next` comes first in a piece
   if (before && (char *)before + before->size == (char *)x) before->size += x->size, before->next = x->next;
 }
-void *zs_memory(size_t size) {
-  size = ((size + 15) & ~(size_t)15) + sizeof(ZPiece);
+enum { PAGE = 1 << 16, LEAST = 16 };
+
+static void free(void *p) {
+  lock(&z_shared);
+  give_back(p);
+  unlock(&z_shared);
+}
+static void *find_piece(size_t size) {
   for (;;) {
     for (ZPiece **at = &pieces, *p; (p = *at); at = &p->next) {
       if (p->size < size) continue;
@@ -71,20 +91,26 @@ void *zs_memory(size_t size) {
       }
       return p + 1;
     }
-    enum { PAGE = 1 << 16, LEAST = 16 };
     size_t pages = (size - 1) / PAGE + 1;
     if (pages < LEAST) pages = LEAST;
     size_t from = __builtin_wasm_memory_grow(0, pages);
-    if (from == (size_t)-1) zs_fail(0, "out of memory");
+    if (from == (size_t)-1) return NULL;
     ZPiece *more = (ZPiece *)(from * PAGE);
     more->size = pages * PAGE;
-    free(more + 1);
+    give_back(more + 1);
   }
 }
-
-// The engine has a stack of its own, and stops when it is full. The one in this
-// memory is at its start: past its end, the engine stops too.
-static char *stack_limit(void) { return NULL; }
+void *zs_memory(size_t size) {
+  lock(&z_shared);
+  void *p = find_piece(((size + 15) & ~(size_t)15) + sizeof(ZPiece));
+  unlock(&z_shared);
+  if (!p) zs_fail(0, "out of memory");
+  // When another thread has made the memory grow, an engine tells this one a
+  // little later. It would refuse to copy anything there before that.
+  size_t last = ((size_t)p + size - 1) / PAGE;
+  while (__builtin_wasm_memory_size(0) <= last) breathe();
+  return p;
+}
 
 #include "core.c"
 
@@ -92,31 +118,82 @@ static char *stack_limit(void) { return NULL; }
 
 // The exception goes through the functions that are running, and the one that
 // was called from outside is then closed: see `zs_close`.
-_Noreturn static void leave(const ZFailure *f) {
-  ZPlace p = place_of(f->at);
-  js_fail(f->message.ptr, (size_t)f->message.len, p.file, p.line, p.col);
-}
 _Noreturn static void jump(ZGuard *g) {
   (void)g; // it is the last one, and JavaScript comes back to it
   js_jump();
 }
 
-int32_t zs_try(ZBody *body, void *env, ZArena *arena, ZFailure *to, int32_t shown) {
+// Runs a body, and answers how it ended.
+static const char deep[] = "too many nested calls: a function calls itself too deeply, or without end";
+static int32_t attempt(ZGuard *guard, ZBody *body, void *env) {
   enum { FULL = -2 }; // the stack, which only the engine sees
-  ZGuard guard = {.top = z_top, .caught = caught, .to = to, .arena = arena, .shown = shown, .outer = z_guard};
-  z_guard = &guard;
+  z_guard = guard;
   int32_t end = js_attempt(body, env);
-  z_guard = guard.outer;
+  z_guard = guard->outer;
   if (end != FULL) return end;
-  close_to(guard.top);
-  const char *text = "too many nested calls: a function calls itself too deeply, or without end";
-  if (to) *to = (ZFailure){{text, (int64_t)length(text)}, 0, 0};
+  close_to(guard->top);
+  if (guard->to) *guard->to = (ZFailure){{deep, sizeof deep - 1}, 0, 0};
   return FAILED;
 }
 
+#ifdef __wasm_atomics__
+#include "team.c"
+
+// The memory of a worker: its stack, then `own` bytes for the variables that
+// each thread has.
+char *zs_room(int32_t own) {
+  char *room = zs_memory(STACK + (size_t)own);
+  memset(room + STACK, 0, (size_t)own);
+  return room;
+}
+// What it does: it comes in, and never comes back.
+void zs_help(char *room) {
+  z_low = room + ROOM;
+  helper(&z_team);
+}
+static int cores(void) {
+  int n = js_cores();
+  return n > CORES ? CORES : n;
+}
+static ZTeam *take_team(void) { return &z_team; }
+static void leave_team(ZTeam *t) { (void)t; }
+// They all start together, and come when they can: a page has to end what it does
+// before.
+static void hire(ZTeam *t, int count) {
+  (void)count;
+  if (!t->count) t->count = 1, js_hire();
+}
+static int far(void) { return !z_team.count; }
+// Once they are there, it is as in `native.c`.
+static int worth(int64_t work) {
+  static int64_t before; // on one core
+  if (z_team.count) return work >= (atomic_load(&z_team.asleep) ? 200000 : 20000);
+  return work >= 200000 && (before += work) >= 4000000;
+}
+
+// A recursive function has come to the end of the stack of its worker.
+__attribute__((cold, preserve_most)) void zs_deep(ZAt at) {
+  (void)at; // as when an engine stops it
+  zs_fail(0, deep);
+}
+#else
 void zs_parallel(ZTurns *run, void **env, int64_t from, int64_t to, int32_t inclusive) {
   if (inclusive ? to < from : to <= from) return;
   run_turns(run, env, from, 0, (uint64_t)to - (uint64_t)from + (uint64_t)inclusive);
+}
+#endif
+
+_Noreturn static void leave(const ZFailure *f) {
+#ifdef __wasm_atomics__
+  if (z_failure) leave_turn(f);
+#endif
+  ZPlace p = place_of(f->at);
+  js_fail(f->message.ptr, (size_t)f->message.len, p.file, p.line, p.col);
+}
+
+int32_t zs_try(ZBody *body, void *env, ZArena *arena, ZFailure *to, int32_t shown) {
+  ZGuard guard = {.top = z_top, .caught = caught, .to = to, .arena = arena, .shown = shown, .outer = z_guard};
+  return attempt(&guard, body, env);
 }
 double zs_clock(void) { return js_clock(); }
 

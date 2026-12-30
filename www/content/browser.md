@@ -4,7 +4,7 @@
 
 <!-- demo water -->
 
-Move over the picture, or touch it. Zeus computes the height of 436,800 points and the colour of as many pixels, 60 times a second, on one core: [`examples/ripples.zs`](https://github.com/solisoft/zeus/blob/main/examples/ripples.zs) makes 5 KB of WebAssembly. JavaScript runs [the same loops](/js/plain/ripples.js), and the time is that of one frame. There are [two more](/docs/demos).
+Move over the picture, or touch it. Zeus computes the height of 436,800 points and the colour of as many pixels, 60 times a second, on one core: [`examples/ripples.zs`](https://github.com/solisoft/zeus/blob/main/examples/ripples.zs) makes 5 KB of WebAssembly. JavaScript runs [the same loops](/js/plain/ripples.js), and the time is that of one frame. There are [four more](/docs/demos).
 
 ```zeus in stats.zs
 export def mean(xs: Float[]) -> Float
@@ -141,9 +141,70 @@ console.log(lines.join(", "));
 hello world, hello page
 ```
 
+## Several cores
+
+[`parallel for`](/docs/language#several-cores) shares its turns between the cores in a page too. A browser allows it when no other site can be in the process of the page, and the server says so with two headers:
+
+```text
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Embedder-Policy: require-corp
+```
+
+A Soli application gives them to `render`:
+
+```soli
+# GET /sky
+def show
+  render("sky/show", {}, {
+    "headers": {
+      "Cross-Origin-Opener-Policy": "same-origin",
+      "Cross-Origin-Embedder-Policy": "require-corp"
+    }
+  })
+end
+```
+
+Give them to all the pages that link to this one: Soli swaps the body when a link is followed, so the page that was opened first decides. With them, an image or a script from another site loads only if that site allows it.
+
+Without the headers the loops run on one core, with the same answers and the same errors. Node needs none.
+
+[The storm](/docs/demos#a-storm-on-every-core), 840 by 520 pixels, one frame, on 8 cores:
+
+| Threads | Time |
+|---:|---:|
+| 1 | 50 ms |
+| 2 | 25 ms |
+| 4 | 13 ms |
+| 8 | 7 ms |
+| JavaScript, on one | 61 ms |
+
+The threads are workers, which the module starts by itself with the first loops that are worth it: 4 ms of work in all. They come some hundredths of a second later, and a browser waits for your script to end before it starts them. So a page that computes only once asks for them first. `zeus.cores` is a promise, kept when they are there:
+
+```zeus in squares.zs
+export def squares(n: Int) -> Int[]
+  out = Array.new(n, 0)
+  parallel for i in 0...n
+    out[i] = i * i
+  end
+  out
+end
+```
+
+```javascript
+import zeus, { squares } from "./squares.js";
+
+const cores = await zeus.cores;
+console.log(cores >= 1, squares(4).join(" "));
+```
+
+```output
+true 0 1 4 9
+```
+
+Only a module with a `parallel for` has it. In Node, `ZEUS_THREADS` sets the number. A page that sends a `Content-Security-Policy` needs `blob:` in its `worker-src`, or the loops stay on one core.
+
 ## What is different there
 
-- `parallel for` runs on one core. The answer is the same.
 - `Math.sin`, `x.pow(y)` and the others call those of JavaScript. The last digit of their answers can differ from the one of the C library.
 - `extern def` reaches the mathematical functions of C that JavaScript has too, such as `expm1` or `fmod`. Another function of C is refused when you build.
 - There are no files, no input, no arguments and no environment. The build refuses a program that uses them, and says where: let JavaScript read, and give the text to a function.

@@ -16,10 +16,12 @@ use crate::writes;
 
 /// The C that is part of every program: what a system gives, and the rest.
 const NATIVE: &str = include_str!("runtime/native.c");
-const WASM: &str = include_str!("runtime/wasm.c");
-const SHARED: [(&str, &str); 7] = [
+const WASM: [(&str, &str); 2] =
+    [("wasm.c", include_str!("runtime/wasm.c")), ("workers.c", include_str!("runtime/workers.c"))];
+const SHARED: [(&str, &str); 8] = [
     ("runtime.h", include_str!("runtime/runtime.h")),
     ("core.c", include_str!("runtime/core.c")),
+    ("team.c", include_str!("runtime/team.c")),
     ("text.c", include_str!("runtime/text.c")),
     ("letters.h", include_str!("runtime/letters.h")),
     ("posix.c", include_str!("runtime/posix.c")),
@@ -37,9 +39,9 @@ pub struct Options {
 }
 
 impl Options {
-    fn codegen(&self, wasm: bool) -> codegen::Options {
+    fn codegen(&self, wasm: bool, threads: bool) -> codegen::Options {
         // The lines are for the debuggers of a system.
-        codegen::Options { overflow: self.overflow, debug: self.debug && !wasm, fast: self.fast, wasm }
+        codegen::Options { overflow: self.overflow, debug: self.debug && !wasm, fast: self.fast, wasm, threads }
     }
 }
 
@@ -104,6 +106,9 @@ const WASM_TARGET: [&str; 6] = [
     "-mmutable-globals",
 ];
 
+/// For a program with a parallel loop.
+const WASM_THREADS: [&str; 2] = ["-matomics", "-ftls-model=local-exec"];
+
 /// So that the linker can leave out the functions that a program does not use.
 const SECTIONS: [&str; 2] = ["-ffunction-sections", "-fdata-sections"];
 
@@ -159,13 +164,14 @@ pub fn compile_wasm(m: &Module, src: &Sources, out: &Path, opts: &Options) -> Re
         ));
     }
     let dir = Scratch::new()?;
-    let cache = Cache::open((SHARED, WASM, WASM_TARGET));
-    let program = codegen::generate(m, src, &opts.codegen(true)) + &wasm::bridge(m);
-    let object = cache.as_ref().map(|c| c.path(("wasm", &program, opts.fast)));
+    let cache = Cache::open((SHARED, WASM, WASM_TARGET, WASM_THREADS));
+    let threads = writes::uses_threads(m);
+    let program = codegen::generate(m, src, &opts.codegen(true, threads)) + &wasm::bridge(m, threads);
+    let object = cache.as_ref().map(|c| c.path(("wasm", &program, opts.fast, threads)));
     let object = match object.clone().filter(|p| cache.as_ref().is_some_and(|c| c.has(p))) {
         Some(p) => p,
         None => {
-            let made = wasm_object(&dir.0, &program, cache.as_ref(), opts)?;
+            let made = wasm_object(&dir.0, &program, cache.as_ref(), opts, threads)?;
             if let (Some(cache), Some(kept)) = (&cache, object) {
                 cache.keep(&made, &kept);
                 cache.clean();
@@ -174,7 +180,7 @@ pub fn compile_wasm(m: &Module, src: &Sources, out: &Path, opts: &Options) -> Re
         }
     };
     let object = std::fs::read(object).map_err(|e| format!("cannot read what clang wrote: {e}"))?;
-    let linked = wasm::link(&object, opts.debug)
+    let linked = wasm::link(&object, opts.debug, threads)
         .map_err(|e| format!("cannot make a module of what clang wrote. This is a bug in Zeus.\n{e}"))?;
     let name = out.file_stem().unwrap_or_default().to_string_lossy();
     let js = wasm::module(m, src, &name, &linked)?;
@@ -184,17 +190,24 @@ pub fn compile_wasm(m: &Module, src: &Sources, out: &Path, opts: &Options) -> Re
 }
 
 /// The program with what it uses of the runtime, in one object.
-fn wasm_object(dir: &Path, program: &str, cache: Option<&Cache>, opts: &Options) -> Result<PathBuf, String> {
+fn wasm_object(
+    dir: &Path,
+    program: &str,
+    cache: Option<&Cache>,
+    opts: &Options,
+    threads: bool,
+) -> Result<PathBuf, String> {
     let file = |name: &str| dir.join(name);
     let clang_with = |args: &[&str], from: &str, to: &str| {
         let mut cmd = Command::new("clang");
-        clang(cmd.args(WASM_TARGET).args(args).arg("-c").arg(file(from)).arg("-o").arg(file(to)))
+        let more = if threads { &WASM_THREADS[..] } else { &[] };
+        clang(cmd.args(WASM_TARGET).args(more).args(args).arg("-c").arg(file(from)).arg("-o").arg(file(to)))
     };
-    let kept = cache.map(|c| c.path("wasm.c"));
+    let kept = cache.map(|c| c.path(("wasm.c", threads)));
     let runtime = match kept.clone().filter(|p| cache.is_some_and(|c| c.has(p))) {
         Some(p) => p,
         None => {
-            for (name, text) in SHARED.iter().chain([&("wasm.c", WASM)]) {
+            for (name, text) in SHARED.iter().chain(&WASM) {
                 write(&file(name), text)?;
             }
             clang_with(&["-O2", "-ffreestanding", "-emit-llvm"], "wasm.c", "wasm.bc")?;
@@ -252,7 +265,7 @@ pub fn compile(m: &Module, src: &Sources, path: &Path, out: &Path, opts: &Option
         let all = wrappers(m, src, &name).into_iter().enumerate();
         parts.extend(all.map(|(i, text)| (format!("library{i}.c"), text, own.clone())));
     }
-    let all = codegen::units(m, src, &opts.codegen(false)).into_iter().enumerate();
+    let all = codegen::units(m, src, &opts.codegen(false, false)).into_iter().enumerate();
     parts.extend(all.map(|(i, text)| (format!("unit{i}.ll"), text, own.clone())));
 
     let processor = if opts.native { processor() } else { Some(String::new()) };
