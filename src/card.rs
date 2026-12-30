@@ -1314,20 +1314,38 @@ impl<'a> Shader<'a> {
         }
         let tile = b.tile.take();
         let (row, column) = (b.var(turns.0), b.var(turns.1));
-        b.line(&format!("for (var lane = 0; lane < {}; lane++) {{", TILE * TILE));
-        b.depth += 1;
-        b.line(&format!("let r = row + lane / {TILE};"));
-        b.line(&format!("let c = column + lane % {TILE};"));
-        b.line("if (r >= i32(u.turns) || c >= i32(u.turns2)) { continue; }");
-        b.line(&format!("{row} = u.start + r;"));
-        b.line(&format!("{column} = u.start2 + c;"));
-        start.iter().for_each(|line| b.line(line));
-        // A `next` leaves it.
-        b.line("loop {");
-        self.block(b, lines);
-        b.line("  break;");
-        b.line("}");
-        b.depth -= 1;
+        // A card writes four elements that follow as fast as one. So a whole tile
+        // has code of its own, without a test before each lane, and goes along the
+        // elements that follow.
+        let down = lines.iter().any(|s| match s {
+            TStmt::Store { idx, .. } => Steps::new(turns.0, lines).by_one(idx),
+            _ => false,
+        });
+        let whole = format!("row + {TILE} <= i32(u.turns) && column + {TILE} <= i32(u.turns2)");
+        for (head, test) in [(format!("if ({whole}) {{"), false), ("} else {".into(), true)] {
+            b.line(&head);
+            b.depth += 1;
+            b.line(&format!("for (var n = 0; n < {}; n++) {{", TILE * TILE));
+            b.depth += 1;
+            let turned = format!("n / {TILE} + n % {TILE} * {TILE}");
+            b.line(&format!("let lane = {};", if down { &turned } else { "n" }));
+            b.line(&format!("let r = row + lane / {TILE};"));
+            b.line(&format!("let c = column + lane % {TILE};"));
+            if test {
+                b.line("if (r >= i32(u.turns) || c >= i32(u.turns2)) { continue; }");
+            }
+            b.line(&format!("{row} = u.start + r;"));
+            b.line(&format!("{column} = u.start2 + c;"));
+            start.iter().for_each(|line| b.line(line));
+            // A `next` leaves it.
+            b.line("loop {");
+            self.block(b, lines);
+            b.line("  break;");
+            b.line("}");
+            b.depth -= 1;
+            b.line("}");
+            b.depth -= 1;
+        }
         b.line("}");
         b.tile = tile;
     }
