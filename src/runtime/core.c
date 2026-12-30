@@ -148,6 +148,12 @@ _Noreturn __attribute__((cold)) void zs_fail_lanes(int64_t i, int64_t count, int
 _Noreturn __attribute__((cold)) void zs_fail_overflow(ZAt at) {
   zs_fail(at, "integer overflow: the result does not fit in an Int");
 }
+// `a[i] += x` wrote its result before this was known. The element gets back what
+// it had.
+_Noreturn __attribute__((cold)) void zs_fail_added(int64_t *element, int64_t x, ZAt at) {
+  *element = (int64_t)((uint64_t)*element - (uint64_t)x);
+  zs_fail_overflow(at);
+}
 _Noreturn __attribute__((cold)) void zs_fail_fit(int64_t v, int32_t bits, ZAt at) {
   ZMessage m = {.len = 0};
   say_int(&m, v), SAY(&m, " does not fit in Int"), say_int(&m, bits);
@@ -267,9 +273,9 @@ ZArray *zs_array_new(ZArena *a, int64_t n, int64_t elem, ZAt at) {
   return x;
 }
 
-void zs_array_grow(ZArray *x, int64_t elem) {
+// Makes room for `cap` items.
+static void grow_to(ZArray *x, int64_t cap, int64_t elem) {
   ZArena *a = x->arena;
-  int64_t cap = x->cap < 4 ? 8 : x->cap * 2;
   int64_t old = (x->cap * elem + 15) & ~15ll, new = (cap * elem + 15) & ~15ll;
   if (x->data + old == a->ptr && a->end - x->data >= new) {
     a->ptr = x->data + new; // The last thing allocated grows where it is.
@@ -280,6 +286,16 @@ void zs_array_grow(ZArray *x, int64_t elem) {
     x->data = p;
   }
   x->cap = cap;
+}
+
+static int64_t next_cap(const ZArray *x) { return x->cap < 4 ? 8 : x->cap * 2; }
+
+void zs_array_grow(ZArray *x, int64_t elem) { grow_to(x, next_cap(x), elem); }
+
+// Makes room for `more` items after those that are there.
+void zs_array_room(ZArray *x, int64_t more, int64_t elem) {
+  int64_t next = next_cap(x), want = x->len + more;
+  grow_to(x, next < want ? want : next, elem);
 }
 
 // ---- sorting ---------------------------------------------------------------
@@ -573,14 +589,28 @@ __attribute__((noinline, cold)) static void hash_grow(ZHash *h, int64_t size) {
   }
   memset(h->index, 0, (size_t)(h->mask + 1) * 8);
   int64_t n = 0;
-  for (int64_t i = 0; i < h->len; i++) {
-    char *e = from + i * size;
-    uint64_t mark = ((IntEntry *)e)->mark;
-    if (!mark) continue;
-    if (h->entries + n * size != e) memcpy(h->entries + n * size, e, (size_t)size);
-    index_pair(h, mark, n++);
+  if (h->live < h->len) {
+    for (int64_t i = 0; i < h->len; i++) {
+      char *e = from + i * size;
+      if (!((IntEntry *)e)->mark) continue;
+      if (h->entries + n * size != e) memcpy(h->entries + n * size, e, (size_t)size);
+      n++;
+    }
+    h->len = n;
+  } else if (h->len) {
+    memcpy(h->entries, from, (size_t)(h->len * size));
   }
-  h->len = n;
+  // Each pair goes to a place that is far from the one before, and a large table
+  // is not in the cache. The memory brings the next places meanwhile.
+  enum { AHEAD = 16 };
+  for (int64_t i = 0; i < h->len; i++) {
+    const IntEntry *e = (void *)(h->entries + i * size);
+    if (i + AHEAD < h->len) {
+      const IntEntry *next = (const void *)((const char *)e + AHEAD * size);
+      __builtin_prefetch(&h->index[(next->mark >> 7) & (uint64_t)h->mask], 1);
+    }
+    index_pair(h, e->mark, i);
+  }
 }
 static void *hash_add(ZHash *h, uint64_t mark, int64_t size) {
   if (h->len == h->cap) hash_grow(h, size);

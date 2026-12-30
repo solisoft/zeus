@@ -9,6 +9,9 @@
 #endif
 #include <sched.h>
 #include <signal.h>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -87,6 +90,17 @@ static void wish_large_pages(char *p, size_t size) {
   }
 #else
   (void)p, (void)size;
+#endif
+}
+
+// An arena gives its blocks back when it ends. The C library would give the large
+// ones to the system at once, and the next round of a loop would wait for new
+// pages, which can take longer than its work. After some rounds, the C library
+// raises its two limits by itself, up to these: a program starts with them.
+static void keep_memory(void) {
+#ifdef __GLIBC__
+  mallopt(M_MMAP_THRESHOLD, 32 << 20);
+  mallopt(M_TRIM_THRESHOLD, 64 << 20);
 #endif
 }
 

@@ -14,6 +14,47 @@ These programs exist in C and in Zeus, in the `bench` folder. The table gives th
 cd bench && ./run.sh 10
 ```
 
+### Twenty-one kernels
+
+Shorter programs, each with one loop that does the work: text, tables, matrices, trees, hashing. They are in `bench/kernels`, written the same way in both languages.
+
+| Kernel | C | Zeus | against C | with `--wrap`, against C |
+|---|---:|---:|---:|---:|
+| `life`, the game of life, bytes in a table | 57.8 ms | 20.5 ms | 0.35 | 0.35 |
+| `hashstr`, counting words in a hash | 35.7 ms | 19.4 ms | 0.54 | 0.54 |
+| `mandel`, the Mandelbrot set | 53.7 ms | 37.3 ms | 0.69 | 0.64 |
+| `matmul`, a product of two matrices | 9.7 ms | 8.3 ms | 0.86 | 0.88 |
+| `hashint`, a hash of whole numbers | 116.6 ms | 107.5 ms | 0.92 | 0.93 |
+| `knapsack`, the best total of a bag | 7.4 ms | 7.0 ms | 0.94 | 0.99 |
+| `heap`, a queue with priorities | 52.8 ms | 50.8 ms | 0.96 | 1.01 |
+| `spectral`, the norm of a matrix | 9.3 ms | 9.3 ms | 1.00 | 1.01 |
+| `crc`, a checksum with a table | 37.4 ms | 37.7 ms | 1.01 | 1.01 |
+| `floyd`, the shortest paths | 9.1 ms | 9.2 ms | 1.01 | 0.95 |
+| `tree`, a binary tree in an array | 38.6 ms | 39.6 ms | 1.03 | 0.97 |
+| `fannkuch`, permutations | 8.1 ms | 8.3 ms | 1.04 | 1.05 |
+| `queens`, eleven queens, with bits | 0.7 ms | 0.7 ms | 1.04 | 1.03 |
+| `quicksort`, a sort in place | 50.4 ms | 52.1 ms | 1.04 | 1.04 |
+| `lu`, a matrix in two triangles | 3.6 ms | 3.8 ms | 1.06 | 1.05 |
+| `edit`, the distance between two texts | 5.9 ms | 6.5 ms | 1.10 | 1.00 |
+| `histogram`, counting bytes | 10.5 ms | 11.7 ms | 1.11 | 1.01 |
+| `parseint`, writing and reading numbers | 20.8 ms | 24.3 ms | 1.17 | 1.06 |
+| `base64`, bytes into letters | 7.6 ms | 9.7 ms | 1.27 | 1.24 |
+| `sha256`, the hash of a text | 17.8 ms | 23.4 ms | 1.32 | 1.36 |
+| `collatz`, the longest chain of numbers | 40.1 ms | 60.4 ms | 1.51 | 1.00 |
+| Mean | | | 0.96 | 0.93 |
+| Median | | | 1.03 | 1.01 |
+
+The mean owes much to `life`, `hashstr` and `mandel`: the median says more. The slowest are:
+
+- `collatz`, which does nothing but one product and two additions at each turn, and checks them. It is as fast as C with `--wrap`.
+- `base64`, part of which is not explained yet.
+- `sha256`, whose numbers have 32 bits and wrap. C has a type for that. Here they are `Int`, with a mask.
+- `parseint`, which takes 33 MB where C takes 12: its array grows while it is filled, and the text is a copy of it.
+
+```bash
+python3 bench/kernels/run.py
+```
+
 ## What the checks cost
 
 Array bounds are always checked, and it barely shows: a simple loop checks them [once before it starts](/docs/internals#how-an-index-is-checked), and the processor predicts the others.

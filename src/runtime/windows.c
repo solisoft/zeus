@@ -27,6 +27,7 @@ static ZRange find_stack(void) {
 // The stack of a fiber is that of the thread while it runs.
 static ZRange find_memory(const char *p) { (void)p; return find_stack(); }
 static void wish_large_pages(char *p, size_t size) { (void)p, (void)size; }
+static void keep_memory(void) {}
 
 #ifdef __x86_64__
 // The one of clang is in a library that Microsoft's linker does not have.

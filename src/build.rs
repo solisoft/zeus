@@ -116,9 +116,10 @@ const WASM_THREADS: [&str; 2] = ["-matomics", "-ftls-model=local-exec"];
 /// So that the linker can leave out the functions that a program does not use.
 const SECTIONS: [&str; 2] = ["-ffunction-sections", "-fdata-sections"];
 
-/// A processor reads its code 32 bytes at a time, and a short loop across two of
-/// these can take a third longer. Without this it depends on what comes before.
-const FAST: [&str; 2] = ["-O2", "-falign-loops=32"];
+/// A processor keeps its code by lines of 64 bytes, and a short loop across one
+/// more of these can take a third longer. Without this it depends on what comes
+/// before.
+const FAST: [&str; 2] = ["-O2", "-falign-loops=64"];
 
 /// The processor that `--native` compiles for, or `None` when nothing says it.
 fn processor() -> Option<String> {

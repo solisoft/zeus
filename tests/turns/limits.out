@@ -1,0 +1,39 @@
+end integer overflow: the result does not fit in an Int at tests/turns/limits.zs:9:9
+count 9
+count 9223372036854775807
+count integer overflow: the result does not fit in an Int at tests/turns/limits.zs:19:5
+mix 232
+mix integer overflow: the result does not fit in an Int at tests/turns/limits.zs:27:10
+squares 57077563597
+squares integer overflow: the result does not fit in an Int at tests/turns/limits.zs:35:13
+total 9223372036854775807
+total integer overflow: the result does not fit in an Int at tests/turns/limits.zs:43:5
+steps 111
+steps integer overflow: the result does not fit in an Int at tests/turns/limits.zs:55:7
+either 9223372036854775807
+either integer overflow: the result does not fit in an Int at tests/turns/limits.zs:65:9
+either 9223372036854775807
+either integer overflow: the result does not fit in an Int at tests/turns/limits.zs:67:9
+both 9223372036854775807
+both integer overflow: the result does not fit in an Int at tests/turns/limits.zs:78:7
+both integer overflow: the result does not fit in an Int at tests/turns/limits.zs:76:7
+fill 9223372036854775807
+fill integer overflow: the result does not fit in an Int at tests/turns/limits.zs:115:5
+9223372036854775807 7
+fill integer overflow: the result does not fit in an Int at tests/turns/limits.zs:115:5
+-9223372036854775808
+fill 3
+fill index 2 is out of bounds (length 2) at tests/turns/limits.zs:115:11
+[4, 4]
+least 4
+[4, 1, 9]
+least index 3 is out of bounds (length 3) at tests/turns/limits.zs:133:35
+[0, 1, 2]
+table 17
+table 15
+table index 7 is out of bounds (length 7) at tests/turns/limits.zs:148:18
+after 131
+after index -1 is out of bounds (length 3) at tests/turns/limits.zs:162:36
+twice 4
+twice index 4 is out of bounds (length 3) at tests/turns/limits.zs:174:18
+twice integer overflow: the result does not fit in an Int at tests/turns/limits.zs:174:6

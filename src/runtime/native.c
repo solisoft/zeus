@@ -620,6 +620,7 @@ void zs_main(ZArena *a);
 static int program(int count, char **arguments) {
   ZArena a;
   if (count) z_argc = count - 1, z_argv = arguments + 1;
+  keep_memory();
   zs_arena_open(&a);
   zs_main(&a);
   zs_arena_close(&a);

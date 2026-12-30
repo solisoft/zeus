@@ -13,6 +13,7 @@
 //! - `system/`: programs that use files, the input and the arguments.
 //! - `soli/`: programs that mean the same in Soli and in Zeus. The `.out` file
 //!   is the answer, and Soli is asked too when it is installed.
+//! - `turns/`: loops at the largest numbers, which `--wrap` would let go on.
 //! - `units/`: files of tests for `zeus test`. Those of `passes.zs` pass in Soli
 //!   too, and `more/fails.out` is what the command says of the others.
 
@@ -168,6 +169,19 @@ fn prints(f: &str, want: &str) -> Result<(), String> {
 #[test]
 fn runs_programs() {
     each("tests/run", |f| prints(f, &read(root(f).with_extension("out"))));
+}
+
+/// A loop that checks once for all its turns stops where it would otherwise.
+#[test]
+fn stops_at_the_right_turn() {
+    each("tests/turns", |f| {
+        for extra in [&[][..], &["-O0"], &["--native"], &["-g"]] {
+            let out = zeus(&[&["run", f], extra].concat());
+            let want = read(root(f).with_extension("out"));
+            same(&format!("zeus {extra:?}"), &(text(&out.stdout) + &text(&out.stderr)), &want)?;
+        }
+        Ok(())
+    });
 }
 
 /// Every program that a past version ran, and the hosts that it had.

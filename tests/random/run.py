@@ -33,6 +33,7 @@ KINDS = {
     "parsed": "JSON texts, right or damaged, read in any type, against Python",
     "small": "compact numbers and vectors, against Python",
     "indexes": "indexes near the ends, against the program that checks them all",
+    "turns": "loops that check once for all their turns, against the same",
     "extreme": "every function with extreme values, with a sanitizer and without optimisation",
     "generic": "structs for any type, against one written for each",
     "cores": "parallel loops, against the same on one core",

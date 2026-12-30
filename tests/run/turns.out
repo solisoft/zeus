@@ -1,0 +1,22 @@
+threes 579
+threes 801
+threes index -1 is out of bounds (length 7) at tests/run/turns.zs:7:15
+threes 0
+twos 15
+twos index 7 is out of bounds (length 7) at tests/run/turns.zs:18:23
+down 7654321
+down index -2 is out of bounds (length 7) at tests/run/turns.zs:29:25
+down 41
+down index 7 is out of bounds (length 7) at tests/run/turns.zs:29:25
+double 7
+[2, 4, 6, 8, 10, 12, 14]
+double without end
+41
+add without end
+47 [0, 0, 1, -1, 2, -2]
+[1, 2, 3, 4, 5, 6, 7, 0, 1] 49
+[1, 0, 7, 6, 5, 4, 3, 2, 1]
+flip index 11 is out of bounds (length 9) at tests/run/turns.zs:62:17
+[1, 0, 7, 6, 5, 4, 3, 2, 1]
+fill index 9 is out of bounds (length 9) at tests/run/turns.zs:70:8
+[0, 1, 4, 9, 16, 25, 36, 49, 64]

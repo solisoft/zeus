@@ -32,6 +32,11 @@ pub struct Total {
 /// The totals of a loop, when its lines do nothing else than computing them and
 /// cannot fail. `sure` has the indexes and the numbers checked before the loop.
 pub fn find(body: &[TStmt], sure: &HashSet<*const TExpr>) -> Vec<Total> {
+    find_with(body, sure, sure)
+}
+
+/// The same, with the indexes that are right apart from the numbers that fit.
+pub fn find_with(body: &[TStmt], sure: &HashSet<*const TExpr>, fits: &HashSet<*const TExpr>) -> Vec<Total> {
     let mut totals: Vec<Total> = Vec::new();
     // What a turn computes first, and how large it can be.
     let mut known: HashMap<usize, Option<u64>> = HashMap::new();
@@ -48,7 +53,7 @@ pub fn find(body: &[TStmt], sure: &HashSet<*const TExpr>) -> Vec<Total> {
             },
             _ => None,
         };
-        let look = Look { known: &known, sure };
+        let look = Look { known: &known, sure, fits };
         if let Some(e) = added {
             match look.most(e) {
                 Some(most) if look.calm(e) && !reads(e, *var) => totals.push(Total { var: *var, most: most.max(1) }),
@@ -73,12 +78,13 @@ pub fn find(body: &[TStmt], sure: &HashSet<*const TExpr>) -> Vec<Total> {
 /// The largest that this whole number can be, with or without its sign, from the
 /// types of what it is made of.
 pub fn most(e: &TExpr) -> Option<u64> {
-    Look { known: &HashMap::new(), sure: &HashSet::new() }.most(e)
+    Look { known: &HashMap::new(), sure: &HashSet::new(), fits: &HashSet::new() }.most(e)
 }
 
 struct Look<'a> {
     known: &'a HashMap<usize, Option<u64>>,
     sure: &'a HashSet<*const TExpr>,
+    fits: &'a HashSet<*const TExpr>,
 }
 
 impl Look<'_> {
@@ -122,7 +128,7 @@ impl Look<'_> {
             TKind::Bin(op, l, r) => {
                 let good = match op {
                     BinOp::Add | BinOp::Sub | BinOp::Mul => {
-                        !e.ty.is_whole() || self.sure.contains(&(e as *const _)) || self.most(e).is_some()
+                        !e.ty.is_whole() || self.fits.contains(&(e as *const _)) || self.most(e).is_some()
                     }
                     BinOp::Div => !e.ty.is_whole(),
                     _ => false,

@@ -108,7 +108,32 @@ end
 
 Each index here goes up by one at each turn, so it is right everywhere if it is at the first turn and at the last one. Zeus computes these two before the loop, for `at - 1`, `at` and `at + 1`. When they fit, a copy of the loop without any check runs, and LLVM can use vectors. When they do not, the other copy runs, and stops at the right turn.
 
-It works for sums, differences and products of whole numbers that move by the same step. A loop checks each index when it takes elements out of an array, holds another loop, or computes the index in another way.
+It works for sums, differences and products of whole numbers that move by the same step, in a `for`, and in a `while` that counts up or down to a limit: `while i + 3 <= xs.length`, with `i += 3` in it. An index can also be right because of how it is made. In `count[byte] += 1` it is 255 at most, and in `table[x & 1023]` it is 1023, so one look at the length of the array is enough.
+
+A loop checks each index when it takes elements out of an array, holds another loop, or computes the index in another way.
+
+## What else a loop checks once
+
+The same two copies of a loop serve for its numbers and for the arrays that it fills. This is in `src/codegen/turns.rs`:
+
+- **Totals.** In `n += xs[i] % 10`, a turn adds 9 at most, and the number of turns is known. So the loop looks once if `n` has room for all of them.
+- **Numbers with a bound.** `src/codegen/bounds.rs` finds the largest value of an expression from its operations: `(x * 31 + b) % 1000` always fits when `x` was less than 1000 before the loop, because each turn makes it so again.
+- **Pushes.** A loop that pushes at each turn asks for the room of all its elements before the first one. Then a `push` is a write and an addition. The loop first makes sure that two names are not those of the same array.
+
+None of this can change what a program does. A loop that hopes too much runs its careful copy, which stops at the right turn with the right line. The `turns` programs below are written to go wrong exactly there.
+
+## How a short `if` is compiled
+
+A processor guesses which way a jump goes, and a wrong guess costs it 15 to 20 cycles. LLVM computes both sides of a short `if` and keeps one, but not when a side may stop the program, as an addition or an index can. `src/codegen/choice.rs` does it when it knows more:
+
+- `n += x if c` always adds something, `x` or 0, with one check.
+- When one side of the `if` gives `x / 2` to `x` and the other one `3 * x + 1`, both are computed after one look at `x`: when it is not huge, both fit.
+- `a[i] = t if t < a[i]` always writes the element. LLVM does not, because another thread could write it in between. In Zeus none can: a [parallel loop](/docs/language#several-cores) is refused when a turn may write what another one uses.
+- `c == 3 or (c == 2 and a[at] == 1)` reads `a[at]` even when `c` is 3, if the loop knows that the index is right.
+
+The last one lets LLVM use vectors for the game of life, which takes a third of the time of the same loop in C.
+
+With a check for each number of both sides, a jump that is easy to guess would be faster, so other `if` keep it.
 
 ## How methods are compiled
 
@@ -190,6 +215,7 @@ Tests written by hand only find what their author thinks of. `tests/random` writ
 | `parsed` | JSON texts, right or damaged, read in types made at random | Python, also for the place of an error |
 | `small` | compact numbers and vectors | Python |
 | `indexes` | indexes near the ends of arrays | the program that checks them all |
+| `turns` | loops with totals, pushes and short `if`, near the largest numbers | the program that checks them all |
 | `extreme` | every function, with the values where a mistake would hide: the largest numbers, `nan`, places past the end | the program without optimisation, and the one with AddressSanitizer |
 | `generic` | structs for any type | a struct written for each type |
 | `cores` | parallel loops | one core, and the exact places that each turn touches |

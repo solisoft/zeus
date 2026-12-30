@@ -1,7 +1,11 @@
 //! The typed tree to LLVM IR, as text. Variables are stack slots, which LLVM
 //! turns into registers.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+mod bounds;
+mod choice;
+mod turns;
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write;
 
 use crate::ast::{BinOp, FnKind};
@@ -14,6 +18,7 @@ use crate::maths;
 use crate::natives::{self, Kind, Native};
 use crate::source::Sources;
 use crate::sums::{self, Total};
+use turns::{Ends, Sure, same};
 
 pub struct Options {
     /// Integer overflow stops the program, as in Soli. Without it, it wraps.
@@ -37,6 +42,7 @@ declare void @zs_arena_open(ptr) nounwind
 declare void @zs_arena_close(ptr) nounwind
 declare noalias nonnull ptr @zs_array_new(ptr, i64, i64, i64) nounwind
 declare void @zs_array_grow(ptr, i64) nounwind
+declare void @zs_array_room(ptr, i64, i64) nounwind
 declare void @zs_concat(ptr, ptr, ptr, i64) nounwind
 declare i32 @zs_str_cmp(ptr, ptr) nounwind memory(read)
 declare i16 @llvm.cttz.i16(i16, i1)
@@ -97,6 +103,7 @@ declare void @zs_fail_walk(i64) cold noreturn nounwind
 declare void @zs_fail_index(i64, i64, i64) cold noreturn nounwind
 declare void @zs_fail_slice(i64, i64, i64) cold noreturn nounwind
 declare void @zs_fail_overflow(i64) cold noreturn nounwind
+declare void @zs_fail_added(ptr, i64, i64) cold noreturn nounwind
 declare void @zs_fail_zero(i64) cold noreturn nounwind
 declare void @zs_fail_empty(i64) cold noreturn nounwind
 declare preserve_mostcc void @zs_deep(i64) cold nounwind
@@ -107,6 +114,7 @@ declare void @zs_exit(i64, i64) cold noreturn nounwind
 declare {i64, i1} @llvm.sadd.with.overflow.i64(i64, i64)
 declare {i64, i1} @llvm.ssub.with.overflow.i64(i64, i64)
 declare {i64, i1} @llvm.smul.with.overflow.i64(i64, i64)
+declare i32 @llvm.fshr.i32(i32, i32, i32)
 declare void @llvm.assume(i1)
 declare ptr @llvm.stacksave()
 declare i64 @llvm.fptosi.sat.i64.f32(float)
@@ -503,7 +511,9 @@ struct Gen<'a> {
     arenas: Vec<String>,
     loops: Vec<Loop>,
     /// The indexes and the numbers that a loop checked before its first turn.
-    sure: HashSet<*const TExpr>,
+    sure: Sure,
+    /// The pair of a hash that the statement of now has looked for.
+    looked: Option<Looked>,
     /// The totals that a loop adds up apart: where, and on 32 bits or 64.
     apart: HashMap<usize, (String, &'static str)>,
     ret: Ty,
@@ -544,7 +554,8 @@ impl<'a> Gen<'a> {
             var_types: Vec::new(),
             arenas: Vec::new(),
             loops: Vec::new(),
-            sure: HashSet::new(),
+            sure: Sure::default(),
+            looked: None,
             apart: HashMap::new(),
             ret: Ty::Void,
             exit: None,
@@ -1831,19 +1842,27 @@ impl<'a> Gen<'a> {
                 let (t, p) = self.field_ptr(self.var_types[*var].clone(), slot, path);
                 self.store(&t, &v, &p, "");
             }
+            TStmt::Store { arr, idx, path, value, .. } if path.is_empty() && self.add_there(arr, idx, value) => {}
             TStmt::Store { arr, idx, path, value, known } => {
                 let a = self.expr(arr);
                 let i = self.expr(idx);
+                // `h[k] = h.get(k, 0) + 1` looks for the key once.
+                let outer = self.looked.take();
+                if matches!(arr.ty, Ty::Hash(..)) && path.is_empty() && looks_again(arr, idx, value) {
+                    let entry = self.find(&a, &arr.ty, &i);
+                    self.looked = Some((arr.clone(), idx.clone(), entry));
+                }
                 let mut v = self.expr(value);
+                let looked = std::mem::replace(&mut self.looked, outer);
                 let (p, t) = match &arr.ty {
-                    Ty::Array(t) if *known || self.is_sure(idx) => (self.elem_at(&a, &i, t), t),
+                    Ty::Array(t) if *known => (self.elem_at(&a, &i, t), t),
                     Ty::Array(t) => (self.elem(&a, idx, &i, t), t),
                     Ty::Hash(_, t) if path.is_empty() => {
                         if **t == Ty::Str && !outlives(value, arr) {
                             let home = self.header(&a, 3);
                             v = self.copy(&v, &home);
                         }
-                        (self.add(&a, arr, &i, idx), t)
+                        (self.add_or(looked, &a, arr, &i, idx), t)
                     }
                     Ty::Hash(_, t) => (self.value_of(&a, arr, &i, idx), t),
                     _ => return,
@@ -1855,34 +1874,17 @@ impl<'a> Gen<'a> {
                 self.expr(e);
             }
             TStmt::If { cond, then, els } => {
-                let (yes, no, end) = (self.label("then"), self.label("else"), self.label("end"));
-                let asks = self.ask_value(cond);
-                self.test(cond, &yes, &no);
-                self.asks = asks;
-                self.open(&yes);
-                self.block(then);
-                let a = self.done;
-                self.jump(&end);
-                self.open(&no);
-                self.block(els);
-                let b = self.done;
-                self.jump(&end);
-                if !(a && b) {
-                    self.open(&end);
+                if !self.choice(cond, then, els) {
+                    let (yes, no, end) = (self.label("then"), self.label("else"), self.label("end"));
+                    let asks = self.ask_value(cond);
+                    self.test(cond, &yes, &no);
+                    self.asks = asks;
+                    if self.sides((&yes, then), (&no, els), &end) {
+                        self.open(&end);
+                    }
                 }
             }
-            TStmt::While { cond, body, .. } => {
-                let (test, run, stop) = (self.label("while"), self.label("do"), self.label("end"));
-                self.jump(&test);
-                self.open(&test);
-                let asks = self.ask_value(cond);
-                self.test(cond, &run, &stop);
-                self.asks = asks;
-                self.open(&run);
-                self.loop_body(body, &test, &stop);
-                self.jump(&test);
-                self.open(&stop);
-            }
+            TStmt::While { cond, body, .. } => self.while_loop(cond, body),
             TStmt::ForRange { var, from, to, inclusive, body } => {
                 let a = self.asked(from);
                 let b = self.asked(to);
@@ -1905,29 +1907,18 @@ impl<'a> Gen<'a> {
                 if self.opts.fast {
                     self.line(&format!("call void @llvm.assume(i1 {first})"));
                 }
-                let steady = self.steady(*var, body);
-                if !steady.items.is_empty() {
-                    // The same loop twice. The first one runs when all the
-                    // indexes are right, and does not check them.
-                    let mut ok = String::from("true");
-                    let mut sure = HashSet::new();
-                    for (arr, idx) in &steady.items {
-                        let x = self.expr(arr);
-                        let len = self.header(&x, 1);
-                        for turn in [&a, &last] {
-                            let i = self.at_turn(idx, &steady, turn, &mut ok, &mut sure);
-                            let fits = self.tmp(&format!("icmp ult i64 {i}, {len}"));
-                            ok = self.tmp(&format!("and i1 {ok}, {fits}"));
-                        }
-                        sure.insert(*idx);
-                    }
-                    let totals = sums::find(body, &sure);
+                if let Some(once) = self.once(Some(*var), None, body, None) {
+                    let turns = self.tmp(&format!("sub i64 {last}, {a}"));
+                    let ends = Ends { first: &a, last: &last, turns: &turns };
+                    let (mut ok, sure) = self.all_right(&once, &ends, None, "true".into());
+                    let totals = sums::find_with(body, &sure.right, &sure.fits);
                     for t in &totals {
-                        ok = self.has_room(t, (&a, &last), &ok);
+                        ok = self.has_room(t, &turns, &ok);
                     }
                     let (quick, checked) = (self.label("quick"), self.label("checked"));
                     self.branch(&ok, &quick, &checked);
                     self.open(&quick);
+                    self.make_room(&once, &turns);
                     let outer = std::mem::replace(&mut self.sure, sure);
                     if totals.is_empty() {
                         self.count(&slot, &last, &known, body, &stop);
@@ -1986,31 +1977,25 @@ impl<'a> Gen<'a> {
                     }
                     None => self.slot("i64"),
                 };
-                let (test, run, step, stop) =
-                    (self.label("each"), self.label("do"), self.label("next"), self.label("end"));
+                let stop = self.label("end");
                 self.line(&format!("store i64 0, ptr {i}"));
-                self.jump(&test);
-                self.open(&test);
-                let n = self.tmp(&format!("load i64, ptr {i}"));
-                let len = self.header(&a, 1);
-                let c = self.tmp(&format!("icmp ult i64 {n}, {len}"));
-                self.branch(&c, &run, &stop);
-                self.open(&run);
-                if self.asks == Asks::Each {
-                    let size = self.size(t);
-                    self.line(&format!("call void @zs_card_touch(ptr {a}, i64 {size}, i32 0)"));
+                if let Some(once) = self.once(*index, Some(*var), body, None).filter(|o| o.keeps(arr)) {
+                    let len = self.header(&a, 1);
+                    let last = self.tmp(&format!("sub i64 {len}, 1"));
+                    let some = self.tmp(&format!("icmp ne i64 {len}, 0"));
+                    let ends = Ends { first: "0", last: &last, turns: &last };
+                    let ok = self.apart_from((arr, &a), &once.grown, some);
+                    let (ok, sure) = self.all_right(&once, &ends, None, ok);
+                    let (quick, checked) = (self.label("quick"), self.label("checked"));
+                    self.branch(&ok, &quick, &checked);
+                    self.open(&quick);
+                    self.make_room(&once, &last);
+                    let outer = std::mem::replace(&mut self.sure, sure);
+                    self.each(&a, t, &i, *var, body, &stop);
+                    self.sure = outer;
+                    self.open(&checked);
                 }
-                let p = self.elem_at(&a, &n, t);
-                let v = self.load(t, &p, Self::tag(t));
-                let slot = self.vars[*var].clone();
-                self.store(t, &v, &slot, "");
-                self.loop_body(body, &step, &stop);
-                self.jump(&step);
-                self.open(&step);
-                let n = self.tmp(&format!("load i64, ptr {i}"));
-                let n = self.tmp(&format!("add nuw nsw i64 {n}, 1"));
-                self.line(&format!("store i64 {n}, ptr {i}"));
-                self.jump(&test);
+                self.each(&a, t, &i, *var, body, &stop);
                 self.open(&stop);
             }
             TStmt::ForHash { key, value, hash, body } => {
@@ -2081,6 +2066,45 @@ impl<'a> Gen<'a> {
         self.loops.pop();
     }
 
+    /// The two ways of an `if`. Does one of them go to `end`?
+    fn sides(&mut self, then: (&str, &[TStmt]), els: (&str, &[TStmt]), end: &str) -> bool {
+        let mut goes = false;
+        for (label, lines) in [then, els] {
+            self.open(label);
+            self.block(lines);
+            goes |= !self.done;
+            self.jump(end);
+        }
+        goes
+    }
+
+    /// The turns of `for x in xs`, with the number of each in `i`.
+    fn each(&mut self, a: &str, t: &Ty, i: &str, var: usize, body: &[TStmt], stop: &str) {
+        let (test, run, step) = (self.label("each"), self.label("do"), self.label("next"));
+        self.jump(&test);
+        self.open(&test);
+        let n = self.tmp(&format!("load i64, ptr {i}"));
+        let len = self.header(a, 1);
+        let c = self.tmp(&format!("icmp ult i64 {n}, {len}"));
+        self.branch(&c, &run, stop);
+        self.open(&run);
+        if self.asks == Asks::Each {
+            let size = self.size(t);
+            self.line(&format!("call void @zs_card_touch(ptr {a}, i64 {size}, i32 0)"));
+        }
+        let p = self.elem_at(a, &n, t);
+        let v = self.load(t, &p, Self::tag(t));
+        let slot = self.vars[var].clone();
+        self.store(t, &v, &slot, "");
+        self.loop_body(body, &step, stop);
+        self.jump(&step);
+        self.open(&step);
+        let n = self.tmp(&format!("load i64, ptr {i}"));
+        let n = self.tmp(&format!("add nuw nsw i64 {n}, 1"));
+        self.line(&format!("store i64 {n}, ptr {i}"));
+        self.jump(&test);
+    }
+
     /// The turns of a loop, from the number in `slot` to `last`. `known` is what
     /// is true of the counter at each of them.
     fn count(&mut self, slot: &str, last: &str, known: &[String], body: &[TStmt], stop: &str) {
@@ -2104,19 +2128,6 @@ impl<'a> Gen<'a> {
         let end = self.tmp(&format!("icmp eq i64 {i}, {last}"));
         self.line(&format!("store i64 {n}, ptr {slot}"));
         self.branch(&end, stop, &turn);
-    }
-
-    /// Is there room for a total of small numbers, whatever they are? It then has
-    /// no addition to check.
-    fn has_room(&mut self, t: &Total, (first, last): (&str, &str), ok: &str) -> String {
-        let slot = self.vars[t.var].clone();
-        let before = self.tmp(&format!("load i64, ptr {slot}"));
-        let up = self.tmp(&format!("add i64 {before}, {}", sums::LARGEST));
-        let small = self.tmp(&format!("icmp ult i64 {up}, {}", i64::MIN)); // 2^63
-        let turns = self.tmp(&format!("sub i64 {last}, {first}"));
-        let few = self.tmp(&format!("icmp ult i64 {turns}, {}", sums::LARGEST / t.most));
-        let both = self.tmp(&format!("and i1 {small}, {few}"));
-        self.tmp(&format!("and i1 {ok}, {both}"))
     }
 
     /// The turns of a loop that only computes `totals`. They are added on 32 bits
@@ -2187,108 +2198,6 @@ impl<'a> Gen<'a> {
         self.line(&format!("store {ty} {after}, ptr {sum}"));
     }
 
-    /// The elements that a loop reads or writes, if it can check them before the
-    /// first turn: the array stays the same one, nothing makes it shorter, and
-    /// the index is the number that the loop counts, or advances with it. Then
-    /// it is right at each turn if it is at the first one and at the last one.
-    /// Only for a short loop without another one in it, as it is written twice.
-    fn steady<'b>(&self, var: usize, body: &'b [TStmt]) -> Steady<'b> {
-        use Builtin as B;
-        let mut found = Steady { var, lengths: true, defs: HashMap::new(), items: Vec::new() };
-        let mut sets: HashMap<usize, usize> = HashMap::new();
-        let (mut size, mut simple) = (0, self.opts.fast && !has_loop(body));
-        // The indexes that a turn may not reach.
-        let mut maybe: Vec<*const TExpr> = Vec::new();
-        walk(body, &mut |n| {
-            size += 1;
-            match n {
-                Node::Sets(v, _) => *sets.entry(v).or_default() += 1,
-                Node::Store(..) | Node::Value(..) | Node::Counts(..) | Node::Each(..) => {}
-                Node::Parallel(_) | Node::Try(_) => simple = false,
-                Node::Expr(e) => match &e.kind {
-                    TKind::Builtin(B::Pop | B::SetLen, _) | TKind::Block(_) | TKind::CallBlock(..) | TKind::Do(..) => {
-                        simple = false
-                    }
-                    TKind::Call(f, _) if self.m.fns[*f].effects.shortens => simple = false,
-                    TKind::Call(..) | TKind::Builtin(B::Push | B::PushCopy | B::Append, _) => found.lengths = false,
-                    TKind::Var(_) if matches!(e.ty, Ty::Fn(..)) => simple = false,
-                    TKind::And(_, b) | TKind::Or(_, b) => walk_expr(b, &mut |n| indexes(n, &mut |_, i| maybe.push(i))),
-                    _ => {}
-                },
-            }
-        });
-        if !simple || size > 200 {
-            return found;
-        }
-        let mut leaves = false;
-        for s in body {
-            let one = std::slice::from_ref(s);
-            match s {
-                _ if leaves => walk(one, &mut |n| indexes(n, &mut |_, i| maybe.push(i))),
-                TStmt::If { then, els, .. } => {
-                    for b in [then, els] {
-                        walk(b, &mut |n| indexes(n, &mut |_, i| maybe.push(i)));
-                    }
-                }
-                _ => {}
-            }
-            leaves |= exits(one);
-            walk(one, &mut |n| {
-                indexes(n, &mut |arr, idx| {
-                    let counts = matches!(idx.kind, TKind::Var(v) if v == var);
-                    let same = matches!(arr.ty, Ty::Array(_)) && stays(arr, &sets);
-                    if same && (counts || !maybe.contains(&(idx as *const _)) && found.advance(idx, &sets).is_some()) {
-                        found.items.push((arr, idx));
-                    }
-                });
-            });
-            // What a turn computes once, and uses after that.
-            if let TStmt::Set { var, path, value } = s
-                && path.is_empty()
-                && sets[var] == 1
-                && found.advance(value, &sets).is_some_and(|(_, size)| size < 20)
-            {
-                found.defs.insert(*var, value);
-            }
-        }
-        if !found.items.iter().any(|(_, i)| found.advance(i, &sets).is_some_and(|(moves, _)| moves)) {
-            found.items.clear();
-        }
-        found
-    }
-
-    /// The index `e` at the turn where the loop counts `turn`. `ok` becomes false
-    /// if a number on the way does not fit.
-    fn at_turn(
-        &mut self,
-        e: &TExpr,
-        s: &Steady,
-        turn: &str,
-        ok: &mut String,
-        sure: &mut HashSet<*const TExpr>,
-    ) -> String {
-        match &e.kind {
-            TKind::Var(v) if *v == s.var => turn.into(),
-            TKind::Var(v) if s.defs.contains_key(v) => self.at_turn(s.defs[v], s, turn, ok, sure),
-            TKind::Bin(op, l, r) => {
-                let a = self.at_turn(l, s, turn, ok, sure);
-                let b = self.at_turn(r, s, turn, ok, sure);
-                sure.insert(e);
-                let op = plain(*op);
-                let p = self.tmp(&format!("call {{i64, i1}} @llvm.s{op}.with.overflow.i64(i64 {a}, i64 {b})"));
-                let o = self.tmp(&format!("extractvalue {{i64, i1}} {p}, 1"));
-                let fits = self.tmp(&format!("xor i1 {o}, true"));
-                *ok = self.tmp(&format!("and i1 {ok}, {fits}"));
-                self.tmp(&format!("extractvalue {{i64, i1}} {p}, 0"))
-            }
-            _ => self.expr(e),
-        }
-    }
-
-    fn is_sure(&self, e: &TExpr) -> bool {
-        !self.sure.is_empty() && self.sure.contains(&(e as *const _))
-    }
-
     // ---- arrays -------------------------------------------------------------
 
     fn header(&mut self, a: &str, field: usize) -> String {
@@ -2307,6 +2216,9 @@ impl<'a> Gen<'a> {
     /// The address of an element, with its bounds checked. A negative literal
     /// counts from the end.
     fn elem(&mut self, a: &str, idx: &TExpr, i: &str, t: &Ty) -> String {
+        if self.is_right(idx) {
+            return self.elem_at(a, i, t);
+        }
         let len = self.header(a, 1);
         let shown = i;
         let i = match idx.kind {
@@ -2355,9 +2267,34 @@ impl<'a> Gen<'a> {
         let entry = self.tmp(&format!("call ptr @zs_hash_add_{kind}(ptr {h}, {key}, i64 {size}{copy})"));
         self.entry_field(&hash.ty, &entry, 2)
     }
+    /// The same, when the pair was looked for already.
+    fn add_or(&mut self, looked: Option<Looked>, h: &str, hash: &TExpr, key: &str, from: &TExpr) -> String {
+        let Some((_, _, entry)) = looked else { return self.add(h, hash, key, from) };
+        let (there, new, end) = (self.label("there"), self.label("new"), self.label("end"));
+        let slot = self.slot("ptr");
+        let is = self.tmp(&format!("icmp ne ptr {entry}, null"));
+        self.branch(&is, &there, &new);
+        self.open(&there);
+        let p = self.entry_field(&hash.ty, &entry, 2);
+        self.line(&format!("store ptr {p}, ptr {slot}"));
+        self.jump(&end);
+        self.open(&new);
+        let p = self.add(h, hash, key, from);
+        self.line(&format!("store ptr {p}, ptr {slot}"));
+        self.jump(&end);
+        self.open(&end);
+        self.tmp(&format!("load ptr, ptr {slot}"))
+    }
+    /// The pair of a key, or null, which may be known.
+    fn look(&mut self, h: &str, hash: &TExpr, key: &str, from: &TExpr) -> String {
+        match &self.looked {
+            Some((a, i, entry)) if same(a, hash) && same(i, from) => entry.clone(),
+            _ => self.find(h, &hash.ty, key),
+        }
+    }
     /// The value of a key that has to be there.
     fn value_of(&mut self, h: &str, hash: &TExpr, key: &str, from: &TExpr) -> String {
-        let entry = self.find(h, &hash.ty, key);
+        let entry = self.look(h, hash, key, from);
         let ok = self.tmp(&format!("icmp ne ptr {entry}, null"));
         let ((kind, key), at) = (self.key(&hash.ty, key), self.at(from.span));
         self.guard(&ok, &format!("@zs_fail_key_{kind}({key}, {at})"));
@@ -2379,7 +2316,7 @@ impl<'a> Gen<'a> {
                 let av = self.expr(a);
                 let iv = self.expr(i);
                 match &a.ty {
-                    Ty::Array(t) if self.is_sure(i) => Some((self.elem_at(&av, &iv, t), true)),
+                    Ty::Array(t) if self.is_right(i) => Some((self.elem_at(&av, &iv, t), true)),
                     Ty::Array(t) => Some((self.elem(&av, i, &iv, t), true)),
                     _ => Some((self.value_of(&av, a, &iv, i), true)),
                 }
@@ -2448,7 +2385,14 @@ impl<'a> Gen<'a> {
             }
             TKind::Var(_) | TKind::Index(..) => {
                 let Some((p, heap)) = self.addr(e) else { return "undef".into() };
-                self.load(&e.ty, &p, if heap { Self::tag(&e.ty) } else { "" })
+                let x = self.load(&e.ty, &p, if heap { Self::tag(&e.ty) } else { "" });
+                if let TKind::Var(v) = e.kind
+                    && let Some(most) = self.sure.narrow.get(&v)
+                {
+                    let is = self.tmp(&format!("icmp ule i64 {x}, {most}"));
+                    self.line(&format!("call void @llvm.assume(i1 {is})"));
+                }
+                x
             }
             TKind::Field(b, i) => {
                 if let Some((p, heap)) = self.addr(e) {
@@ -2469,13 +2413,16 @@ impl<'a> Gen<'a> {
                 self.line(&format!("call void @zs_concat(ptr {out}, ptr {arena}, ptr {list}, i64 {})", vals.len()));
                 self.tmp(&format!("load %str, ptr {out}"))
             }
-            TKind::Bin(op, l, r) if self.is_sure(e) => {
+            TKind::Bin(op, l, r) if self.fits(e) => {
                 let (a, b) = (self.expr(l), self.expr(r));
                 self.tmp(&format!("{} nsw i64 {a}, {b}", plain(*op)))
             }
+            TKind::Bin(BinOp::BitAnd, l, r) if self.opts.fast && rotation(l, r).is_some() => {
+                let Some((x, n)) = rotation(l, r) else { return String::new() };
+                self.rotate(x, n, l)
+            }
             TKind::Bin(op, l, r) => self.bin(*op, l, r, e.span),
-            TKind::And(l, r) => self.short(l, r, true),
-            TKind::Or(l, r) => self.short(l, r, false),
+            TKind::And(..) | TKind::Or(..) => self.short(e),
             TKind::Not(x) => {
                 let v = self.expr(x);
                 self.tmp(&format!("xor i1 {v}, true"))
@@ -2641,6 +2588,9 @@ impl<'a> Gen<'a> {
     /// Goes to `yes` or to `no`. Each part of the condition has its own jump, so
     /// LLVM knows which ones are true further on.
     fn test(&mut self, cond: &TExpr, yes: &str, no: &str) {
+        if let Some(c) = self.at_once(cond) {
+            return self.branch(&c, yes, no);
+        }
         match &cond.kind {
             TKind::And(l, r) => {
                 let more = self.label("and");
@@ -2663,7 +2613,12 @@ impl<'a> Gen<'a> {
     }
 
     /// The value of `and` and of `or`, which may not need their second part.
-    fn short(&mut self, l: &TExpr, r: &TExpr, and: bool) -> String {
+    fn short(&mut self, e: &TExpr) -> String {
+        if let Some(c) = self.at_once(e) {
+            return c;
+        }
+        let (TKind::And(l, r) | TKind::Or(l, r)) = &e.kind else { return String::new() };
+        let and = matches!(e.kind, TKind::And(..));
         let out = self.slot("i1");
         let (more, end) = (self.label("more"), self.label("end"));
         let a = self.expr(l);
@@ -2798,6 +2753,47 @@ impl<'a> Gen<'a> {
         }
     }
 
+    /// `a[i] += x`: a processor adds to the memory and says if the number fits, in
+    /// one instruction. So the element is written before the test, and gets back
+    /// what it had if it does not fit. False for anything else.
+    fn add_there(&mut self, arr: &TExpr, idx: &TExpr, value: &TExpr) -> bool {
+        let TKind::Bin(op @ (BinOp::Add | BinOp::Sub), l, r) = &value.kind else { return false };
+        let TKind::Index(a, i) = &l.kind else { return false };
+        if !self.opts.fast
+            || !self.opts.overflow
+            || value.ty != Ty::Int
+            || !matches!(arr.ty, Ty::Array(_))
+            || !same(a, arr)
+            || !same(i, idx)
+            || !only_reads(r)
+            || self.fits(value)
+        {
+            return false;
+        }
+        // The place on the left comes first, and an error in it says so.
+        self.expr(arr);
+        self.expr(idx);
+        let Some((p, _)) = self.addr(l) else { return false };
+        let x = self.expr(r);
+        let there = plain(*op);
+        let tag = Self::tag(&Ty::Int);
+        let old = self.load(&Ty::Int, &p, tag);
+        let both = self.tmp(&format!("call {{i64, i1}} @llvm.s{there}.with.overflow.i64(i64 {old}, i64 {x})"));
+        let new = self.tmp(&format!("extractvalue {{i64, i1}} {both}, 0"));
+        let bad = self.tmp(&format!("extractvalue {{i64, i1}} {both}, 1"));
+        self.store(&Ty::Int, &new, &p, tag);
+        let (stop, fine) = (self.label("bad"), self.label("fits"));
+        self.branch(&bad, &stop, &fine);
+        self.open(&stop);
+        let added = if *op == BinOp::Add { x } else { self.tmp(&format!("sub i64 0, {x}")) };
+        let at = self.at(value.span);
+        // LLVM makes one instruction of the rest only if nothing else needs `new`.
+        self.line(&format!("call void @zs_fail_added(ptr {p}, i64 {added}, {at})"));
+        self.line("unreachable");
+        self.open(&fine);
+        true
+    }
+
     fn arith(&mut self, op: &str, a: &str, b: &str, span: Span) -> String {
         if !self.opts.overflow {
             return self.tmp(&format!("{op} i64 {a}, {b}"));
@@ -2814,7 +2810,7 @@ impl<'a> Gen<'a> {
     fn bin(&mut self, op: BinOp, l: &TExpr, r: &TExpr, span: Span) -> String {
         let a = self.expr(l);
         let b = self.expr(r);
-        if let (BinOp::Add | BinOp::Sub | BinOp::Mul, Some(x), Some(y)) = (op, sums::most(l), sums::most(r))
+        if let (BinOp::Add | BinOp::Sub | BinOp::Mul, Some(x), Some(y)) = (op, bounds::most(l), bounds::most(r))
             && (if op == BinOp::Mul { x.checked_mul(y) } else { x.checked_add(y) }).is_some_and(|n| n < sums::LARGEST)
         {
             return self.tmp(&format!("{} nsw i64 {a}, {b}", plain(op)));
@@ -2879,6 +2875,20 @@ impl<'a> Gen<'a> {
         }
     }
 
+    /// `(x >> n | x << 32 - n) & 0xffffffff`: one instruction for a number of 32
+    /// bits. LLVM keeps only that when it knows that it is one.
+    fn rotate(&mut self, x: &TExpr, n: &TExpr, all: &TExpr) -> String {
+        let other = self.expr(all);
+        let other = self.tmp(&format!("and i64 {other}, 4294967295"));
+        let (x, n) = (self.expr(x), self.expr(n));
+        let (a, b) = (self.tmp(&format!("icmp ult i64 {x}, 4294967296")), self.tmp(&format!("icmp ult i64 {n}, 32")));
+        let small = self.tmp(&format!("and i1 {a}, {b}"));
+        let (x, n) = (self.tmp(&format!("trunc i64 {x} to i32")), self.tmp(&format!("trunc i64 {n} to i32")));
+        let turned = self.tmp(&format!("call i32 @llvm.fshr.i32(i32 {x}, i32 {x}, i32 {n})"));
+        let turned = self.tmp(&format!("zext i32 {turned} to i64"));
+        self.tmp(&format!("select i1 {small}, i64 {turned}, i64 {other}"))
+    }
+
     fn builtin(&mut self, b: Builtin, args: &[TExpr], e: &TExpr) -> String {
         use Builtin as B;
         let at = self.at(e.span);
@@ -2936,15 +2946,19 @@ impl<'a> Gen<'a> {
                     let home = self.header(&v[0], 3);
                     val = self.copy(&val, &home);
                 }
-                let (len, cap) = (self.header(&v[0], 1), self.header(&v[0], 2));
-                let full = self.tmp(&format!("icmp eq i64 {len}, {cap}"));
-                let (grow, put) = (self.label("grow"), self.label("push"));
-                self.branch(&full, &grow, &put);
-                self.open(&grow);
-                let size = self.size(t);
-                self.line(&format!("call void @zs_array_grow(ptr {}, i64 {size}) cold", v[0]));
-                self.jump(&put);
-                self.open(&put);
+                let len = self.header(&v[0], 1);
+                // A loop may have made the room before its first turn.
+                if !self.is_right(e) {
+                    let cap = self.header(&v[0], 2);
+                    let full = self.tmp(&format!("icmp eq i64 {len}, {cap}"));
+                    let (grow, put) = (self.label("grow"), self.label("push"));
+                    self.branch(&full, &grow, &put);
+                    self.open(&grow);
+                    let size = self.size(t);
+                    self.line(&format!("call void @zs_array_grow(ptr {}, i64 {size}) cold", v[0]));
+                    self.jump(&put);
+                    self.open(&put);
+                }
                 let p = self.elem_at(&v[0], &len, t);
                 self.store(t, &val, &p, Self::tag(t));
                 self.set_len(&v[0], &len, 1);
@@ -3041,7 +3055,7 @@ impl<'a> Gen<'a> {
                 let out = self.slot(&self.mem(&e.ty));
                 let other = v.get(2).map_or("zeroinitializer", |v| v);
                 self.store(&e.ty, other, &out, "");
-                let entry = self.find(&v[0], hash, &v[1]);
+                let entry = self.look(&v[0], &args[0], &v[1], &args[1]);
                 let there = self.tmp(&format!("icmp ne ptr {entry}, null"));
                 let (found, end) = (self.label("found"), self.label("end"));
                 self.branch(&there, &found, &end);
@@ -3480,57 +3494,6 @@ fn start(s: &TStmt) -> Option<Span> {
     })
 }
 
-/// What a loop can check before its first turn.
-struct Steady<'a> {
-    /// The number that it counts.
-    var: usize,
-    /// No array changes its length.
-    lengths: bool,
-    /// The variables that a turn sets once, and to what.
-    defs: HashMap<usize, &'a TExpr>,
-    /// Arrays, and an index in each.
-    items: Vec<(&'a TExpr, &'a TExpr)>,
-}
-
-impl Steady<'_> {
-    /// None for a number that can change in any way from a turn to the next.
-    /// Otherwise, does it change? It then goes up or down by the same step, as
-    /// every number that it is computed from. With how many they are. `sets`
-    /// tells how many times a turn sets a variable.
-    fn advance(&self, e: &TExpr, sets: &HashMap<usize, usize>) -> Option<(bool, usize)> {
-        match &e.kind {
-            TKind::Int(_) => Some((false, 1)),
-            TKind::Var(v) if *v == self.var => Some((true, 1)),
-            TKind::Var(v) if self.defs.contains_key(v) => self.advance(self.defs[v], sets),
-            TKind::Var(_) | TKind::Field(..) if e.ty == Ty::Int && stays(e, sets) => Some((false, 1)),
-            TKind::Builtin(Builtin::ArrayLen, a) if self.lengths && stays(&a[0], sets) => Some((false, 1)),
-            TKind::Bin(op @ (BinOp::Add | BinOp::Sub | BinOp::Mul), l, r) if e.ty == Ty::Int => {
-                let ((a, m), (b, n)) = (self.advance(l, sets)?, self.advance(r, sets)?);
-                (*op != BinOp::Mul || !a || !b).then_some((a || b, m + n))
-            }
-            _ => None,
-        }
-    }
-}
-
-/// Is it a variable, or a field in one, that no turn sets?
-fn stays(e: &TExpr, sets: &HashMap<usize, usize>) -> bool {
-    match &e.kind {
-        TKind::Var(v) => !sets.contains_key(v),
-        TKind::Field(e, _) => stays(e, sets),
-        _ => false,
-    }
-}
-
-/// The array and the index of an element that is read or written.
-fn indexes<'a>(n: Node<'a>, see: &mut dyn FnMut(&'a TExpr, &'a TExpr)) {
-    match n {
-        Node::Store(arr, idx) => see(arr, idx),
-        Node::Expr(TExpr { kind: TKind::Index(arr, idx), .. }) => see(arr, idx),
-        _ => {}
-    }
-}
-
 /// Can it leave the turn of a loop before its end?
 fn exits(b: &[TStmt]) -> bool {
     b.iter().any(|s| match s {
@@ -3558,6 +3521,48 @@ fn has_loop(b: &[TStmt]) -> bool {
         TStmt::Try(t) => has_loop(&t.body) || has_loop(t.after()),
         _ => false,
     })
+}
+
+/// A number and by how much it turns to the right, in `(x >> n | x << 32 - n)`
+/// with a mask of 32 bits. The two sides can be in any order.
+fn rotation<'a>(l: &'a TExpr, mask: &TExpr) -> Option<(&'a TExpr, &'a TExpr)> {
+    let TKind::Int(0xffff_ffff) = mask.kind else { return None };
+    let TKind::Bin(BinOp::BitOr | BinOp::BitXor | BinOp::Add, a, b) = &l.kind else { return None };
+    let (TKind::Bin(p, x, n), TKind::Bin(q, y, m)) = (&a.kind, &b.kind) else { return None };
+    let (n, m) = match (p, q) {
+        (BinOp::Shr, BinOp::Shl) => (n, m),
+        (BinOp::Shl, BinOp::Shr) => (m, n),
+        _ => return None,
+    };
+    let rest = |all: &TExpr, part: &TExpr| matches!(&all.kind, TKind::Bin(BinOp::Sub, w, k) if matches!(w.kind, TKind::Int(32)) && same(k, part));
+    let whole = match (&n.kind, &m.kind) {
+        (TKind::Int(a), TKind::Int(b)) => a + b == 32 && *a > 0 && *b > 0,
+        _ => rest(m, n) || rest(n, m),
+    };
+    (whole && matches!(x.kind, TKind::Var(_)) && same(x, y)).then_some((x, n))
+}
+
+/// A hash, a key, and the pair or null.
+type Looked = (TExpr, TExpr, String);
+
+/// Does the new value of `h[k]` depend on the one that is there, and on nothing
+/// that could change the hash or the key meanwhile?
+fn looks_again(hash: &TExpr, key: &TExpr, value: &TExpr) -> bool {
+    use Builtin as B;
+    let (mut found, mut quiet) = (false, same(hash, hash) && same(key, key));
+    walk_expr(value, &mut |n| match n {
+        Node::Expr(e) => match &e.kind {
+            TKind::Index(h, k) => found |= same(h, hash) && same(k, key),
+            TKind::Builtin(B::HashGet, a) => found |= same(&a[0], hash) && same(&a[1], key),
+            TKind::Builtin(B::HashDelete | B::Append | B::Push | B::PushCopy | B::Pop | B::SetLen | B::Swap, _) => {
+                quiet = false
+            }
+            TKind::Call(..) | TKind::CallBlock(..) | TKind::Do(..) | TKind::Block(_) => quiet = false,
+            _ => {}
+        },
+        _ => quiet = false,
+    });
+    found && quiet
 }
 
 /// Is this value known before the program runs?

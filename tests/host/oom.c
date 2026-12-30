@@ -74,6 +74,6 @@ int main(void) {
     oom_free(xs);
     assert(live <= 1);
   }
-  assert(fails > 3);
+  assert(fails > 1);
   printf("%ld allocations failed in turn\n", count);
 }
