@@ -428,12 +428,13 @@ def source(r, work: Work, name):
 
 def one(r, work: Work):
     source(r, work, "program.zs")
+    ways = ("off", r.choice(["wait,say", "wait,apart,say"]))
     if r.random() < 0.2:
         made = watched.build(work, "program.zs", watched.MEMORY, watched.kept(watched.MEMORY), "program")
-        cores, card = (watched.run(work, made, ZEUS_CARD=how) for how in ("off", "wait,say"))
+        cores, card = (watched.run(work, made, ZEUS_CARD=how) for how in ways)
     else:
         made = work.build("program.zs", *r.choice(OPTIONS))
-        cores, card = (work.run(made, env={"ZEUS_CARD": how}) for how in ("off", "wait,say"))
+        cores, card = (work.run(made, env={"ZEUS_CARD": how}) for how in ways)
     said = re.search(r"^graphics card: (.*), loops: \d+, .*\n", card.stderr, re.M)
     if not said or said[1] == "none":
         raise Missing("a graphics card that Vulkan has")

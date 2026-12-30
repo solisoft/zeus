@@ -767,10 +767,11 @@ fn runs_on_a_graphics_card() {
     let program = tmp.file("gpu");
     assert_eq!(text(&zeus(&["build", "tests/run/gpu.zs", "-o", &program]).stderr), "");
     let run = |how: &str| Command::new(&program).env("ZEUS_CARD", how).output().unwrap();
-    let (out, cores) = (run("soft,say"), run("off"));
+    let (out, apart, cores) = (run("soft,say"), run("soft,apart"), run("off"));
     assert_eq!(text(&cores.stderr), "");
     same("the cores", &text(&cores.stdout), &read(root("tests/run/gpu.out"))).unwrap();
     same("the card", &text(&out.stdout), &text(&cores.stdout)).unwrap();
+    same("a card with its own memory", &text(&apart.stdout), &text(&cores.stdout)).unwrap();
     let said = text(&out.stderr);
     if said == "graphics card: none, loops: 0, given back to the cores: 0\n" {
         eprintln!("Vulkan has no card here: a program without a browser is not tested on one");

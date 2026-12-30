@@ -274,9 +274,13 @@ fn turns_of(turn: usize, lines: &[TStmt]) -> Option<&[TStmt]> {
     })
 }
 
-/// The arithmetic of whole numbers, where what does not fit is `bad`.
+/// The arithmetic of whole numbers, where what does not fit is `bad`. A `while`
+/// that turns more than 20 million times goes to the cores: a system resets a card
+/// that does not answer, and the screen with it.
 const HELP: &str = "var<private> bad: bool;
+var<private> times: i32;
 fn fail() { bad = true; }
+fn endless() -> bool { times++; if (times > 20000000) { fail(); } return bad; }
 fn add(a: i32, b: i32) -> i32 { let r = a + b; if (((a ^ r) & (b ^ r)) < 0) { fail(); } return r; }
 fn sub(a: i32, b: i32) -> i32 { let r = a - b; if (((a ^ b) & (a ^ r)) < 0) { fail(); } return r; }
 fn mul(a: i32, b: i32) -> i32 { if (abs(f32(a) * f32(b)) > 2147482600.0) { fail(); } return a * b; }
@@ -888,7 +892,7 @@ impl<'a> Shader<'a> {
             TStmt::While { cond, body, .. } => {
                 b.line("loop {");
                 b.depth += 1;
-                b.line("if (bad) { break; }");
+                b.line("if (bad || endless()) { break; }");
                 let x = self.expr(b, cond);
                 b.line(&format!("if (!{x}) {{ break; }}"));
                 self.turns(b, body);

@@ -94,6 +94,8 @@ typedef struct { int32_t type; const void *next; uint32_t waits; const VkHandle 
   F(void, vkGetPhysicalDeviceMemoryProperties, VkPhysicalDevice, VkPhysicalDeviceMemoryProperties *) \
   F(void, vkGetPhysicalDeviceQueueFamilyProperties, VkPhysicalDevice, uint32_t *, VkQueueFamilyProperties *) \
   F(int32_t, vkCreateDevice, VkPhysicalDevice, const VkDeviceCreateInfo *, const void *, VkDevice *) \
+  F(void, vkDestroyDevice, VkDevice, const void *) \
+  F(void, vkDestroyInstance, VkInstance, const void *) \
   F(void, vkGetDeviceQueue, VkDevice, uint32_t, uint32_t, VkQueue *) \
   F(int32_t, vkCreateBuffer, VkDevice, const VkBufferCreateInfo *, const void *, VkHandle *) \
   F(void, vkDestroyBuffer, VkDevice, VkHandle, const void *) \
@@ -145,6 +147,7 @@ typedef struct { _Atomic int made; VkHandle pipeline; double pace; } ZMade;
 enum { WAITS, GOOD, BAD };
 
 static struct {
+  VkInstance instance;
   VkDevice device;
   VkQueue queue;
   VkPhysicalDeviceProperties about;
@@ -169,7 +172,7 @@ static _Atomic int z_taken;      // a thread has the card
 static _Thread_local int z_mine; // and it is this one
 static ZThread z_opener;
 static int z_opens; // it was started
-static int z_waits, z_software, z_says; // what ZEUS_CARD asks for
+static int z_waits, z_software, z_apart, z_says; // what ZEUS_CARD asks for
 
 // ---- its memory ------------------------------------------------------------
 
@@ -224,7 +227,9 @@ static int buffer_there(ZRoom *r, uint64_t size) {
   // same bytes, and nothing has to come back.
   static const uint32_t far_nice[] = {ON_CARD | SEEN | COHERENT, ON_CARD, 0}, near_nice[] = {SEEN | COHERENT | CACHED, 0};
   uint32_t kind = z_vk.about.kind;
-  return buffer(r, size, 0, kind == INTEGRATED || kind == SOFTWARE ? near_nice : far_nice);
+  int made = buffer(r, size, 0, kind == INTEGRATED || kind == SOFTWARE ? near_nice : far_nice);
+  if (z_apart) r->seen = NULL, r->cached = 0; // to test here what other cards do
+  return made;
 }
 static int buffer_here(ZRoom *r, uint64_t size) {
   static const uint32_t nice[] = {CACHED, 0};
@@ -269,16 +274,15 @@ static int open_card(void) {
   if (!(name = (answer(VK_CALL *)(__VA_ARGS__))find_function(library, #name))) return 0;
   VULKAN(LOOK)
   uint32_t version = 0, family = 0;
-  VkInstance instance;
   VkPhysicalDevice card = NULL;
   VkApplicationInfo program = {APPLICATION_INFO, .engine = "zeus", .api = VK_1_1};
   VkInstanceCreateInfo start = {INSTANCE_CREATE_INFO, .program = &program};
-  if (vkEnumerateInstanceVersion(&version) || version < VK_1_1 || vkCreateInstance(&start, NULL, &instance)) return 0;
-  if (!find_card(instance, &card) || !find_queue(card, &family)) return 0;
+  if (vkEnumerateInstanceVersion(&version) || version < VK_1_1 || vkCreateInstance(&start, NULL, &z_vk.instance)) return 0;
+  if (!find_card(z_vk.instance, &card) || !find_queue(card, &family)) return 0;
   vkGetPhysicalDeviceMemoryProperties(card, &z_vk.memory);
 
-  // An index out of an array then reads or writes nothing else, and every card
-  // can do it.
+  // An index out of an array then reads or writes nothing else. A card that
+  // cannot do it is refused here.
   VkPhysicalDeviceFeatures features = {.robust = 1};
   float first = 1;
   VkDeviceQueueCreateInfo queue = {DEVICE_QUEUE_CREATE_INFO, NULL, 0, family, 1, &first};
@@ -340,13 +344,23 @@ static int make(const ZKernel *k, VkHandle *to) {
 }
 
 // Before the program ends, or this library: the thread must not be at work then.
-// The rest goes with the process.
 static void end_card(void) {
   atomic_store(&z_leaving, 1);
   if (z_opens) end_thread(z_opener);
   z_opens = 0;
+#ifdef ZS_LIB
+  // The process may go on, and load the library again. A loop that still runs in
+  // another thread keeps the card.
+  if (z_vk.device && !atomic_exchange(&z_taken, 1)) {
+    for (int32_t i = 0; i < PLACES; i++) drop(&z_vk.held[i]), drop(&z_vk.spare[i]);
+    drop(&z_vk.numbers), drop(&z_vk.flag), drop(&z_vk.go), drop(&z_vk.come);
+    vkDestroyDevice(z_vk.device, NULL);
+    vkDestroyInstance(z_vk.instance, NULL);
+    z_vk.lost = 1, z_vk.device = NULL;
+  }
+#endif
   if (z_says) {
-    const char *name = z_vk.device ? z_vk.about.name : "none";
+    const char *name = *z_vk.about.name ? z_vk.about.name : "none";
     int refused = 0;
     for (int32_t i = 0; i < z_kernel_count; i++) refused += atomic_load(&z_made[i].made) == BAD;
     fprintf(stderr, "graphics card: %s, loops: %d, given back to the cores: %d", name, z_card.ran, z_card.given_back);
@@ -386,6 +400,7 @@ void zs_card_start(const ZKernel *all, int32_t count) {
   if (!asked) asked = "";
   z_says = strstr(asked, "say") != NULL;
   z_software = strstr(asked, "soft") != NULL;
+  z_apart = strstr(asked, "apart") != NULL;
   z_waits = z_software || strstr(asked, "wait");
   z_kernels = all, z_kernel_count = count < KERNELS ? count : KERNELS;
   z_at_end = end_card;
@@ -489,8 +504,10 @@ static int turns(int32_t kernel, void (*last)(void)) {
     size[0] = groups < 65535 ? groups : 65535, size[1] = over(groups, 65535);
     u[2] = size[0] * GROUP;
   }
+  if (size[0] > 65535 || size[1] > 65535) return 0; // more than what every card takes
   int along = size[1] > 1; // which of the two is cut
   uint32_t all = size[along], across = size[!along];
+  if (!all || !across) return last(), finish(); // the arrays still go there
   for (uint32_t from = 0; from < all;) {
     double most = made->pace > 0 ? (double)LONG / made->pace / across : over(all, 64);
     uint32_t count = all - from;

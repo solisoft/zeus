@@ -29,6 +29,10 @@ static uint32_t z_time;
 // The arrays that the cores read after a loop each time: they come with it.
 static uint32_t z_soon[KERNELS];
 
+// A loop that comes back to the cores each time is not worth another try soon:
+// how many times in a row it did, and how many turns of the program it waits.
+static struct { uint8_t wrong, waits; } z_tries[KERNELS];
+
 // Is there a card for this thread, that has the code of the loop? It keeps the
 // card until `free_card`.
 static int32_t take_card(int32_t kernel);
@@ -114,7 +118,8 @@ static ZThere *place_for(uintptr_t at, uintptr_t size) {
 // Each array has its address, its size in bytes, and 1 if the loop writes it, or
 // 3 if it writes all of it and does not read it.
 int32_t zs_card(int32_t kernel, uint32_t *numbers, int64_t (*arrays)[3], int32_t count) {
-  if (z_inside || count > PLACES / 2 || !take_card(kernel)) return 0;
+  if (z_inside || count > PLACES / 2 || kernel >= KERNELS || !take_card(kernel)) return 0;
+  if (z_tries[kernel].waits) return z_tries[kernel].waits--, 0;
   // Two names for the same numbers would be two copies there.
   for (int32_t i = 0; i < count; i++)
     for (int32_t j = 0; j < count; j++)
@@ -157,7 +162,13 @@ int32_t zs_card(int32_t kernel, uint32_t *numbers, int64_t (*arrays)[3], int32_t
     // What was only there is as it was before the loop, the rest is not sure.
     if (!p->size || (!ran && how & (SEND | WRITE) && !(how & SAVE))) forget(p);
   }
-  if (ran) z_card.ran++;
-  else z_card.given_back++;
+  if (ran) {
+    z_card.ran++;
+    z_tries[kernel].wrong = 0;
+  } else {
+    z_card.given_back++;
+    if (++z_tries[kernel].wrong > 7) z_tries[kernel].wrong = 7;
+    z_tries[kernel].waits = (uint8_t)((1 << z_tries[kernel].wrong) - 2);
+  }
   return ran;
 }

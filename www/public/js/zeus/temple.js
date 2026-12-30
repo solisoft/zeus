@@ -186,7 +186,7 @@ function $start() {
     };
     listen("message", answer(1));
     listen("error", answer(0));
-    const room = $wasm.room(5728), stack = room + 1048576;
+    const room = $wasm.room(6256), stack = room + 1048576;
     const about = { module: $made.module, memory: $memory, room, stack, own: stack - 160 };
     worker.postMessage(about);
   });
@@ -370,7 +370,9 @@ struct U {
 fn put0(i: i32, x: i32) { a0[i] = x; }
 fn set0(i: i32, x: i32) { if (u32(i) >= u.len0) { fail(); return; } put0(i, x); }
 var<private> bad: bool;
+var<private> times: i32;
 fn fail() { bad = true; }
+fn endless() -> bool { times++; if (times > 20000000) { fail(); } return bad; }
 fn add(a: i32, b: i32) -> i32 { let r = a + b; if (((a ^ r) & (b ^ r)) < 0) { fail(); } return r; }
 fn sub(a: i32, b: i32) -> i32 { let r = a - b; if (((a ^ b) & (a ^ r)) < 0) { fail(); } return r; }
 fn mul(a: i32, b: i32) -> i32 { if (abs(f32(a) * f32(b)) > 2147482600.0) { fail(); } return a * b; }
@@ -993,7 +995,7 @@ fn f11(p0: S0, p1: S0) -> f32 {
   v3 = v2.f0;
   v4 = 0;
   loop {
-    if (bad) { break; }
+    if (bad || endless()) { break; }
     if (!((v3 < v2.f1) && (v4 < 90))) { break; }
     v5 = f10(f0(v0, v1, v3));
     if ((v5 < (0.0004f * v3))) {
@@ -1114,7 +1116,7 @@ fn f15(p0: S0, p1: S0) -> f32 {
   v7 = 1.0f;
   v8 = 0;
   loop {
-    if (bad) { break; }
+    if (bad || endless()) { break; }
     if (!((v6 < v2.f1) && (v8 < 48))) { break; }
     v9 = f10(f0(v0, v1, v6));
     if ((v9 < 0.0008f)) {
@@ -1338,7 +1340,9 @@ fn get0(i: i32) -> i32 { if (u32(i) >= u.len0) { fail(); return 0; } return at0(
 fn put1(i: i32, x: i32) { let s = (u32(i) % 4u) * 8u; let w = u32(i) / 4u; atomicAnd(&a1[w], ~(0xffu << s)); atomicOr(&a1[w], (bitcast<u32>(x) & 0xffu) << s); }
 fn set1(i: i32, x: i32) { if (u32(i) >= u.len1) { fail(); return; } put1(i, x); }
 var<private> bad: bool;
+var<private> times: i32;
 fn fail() { bad = true; }
+fn endless() -> bool { times++; if (times > 20000000) { fail(); } return bad; }
 fn add(a: i32, b: i32) -> i32 { let r = a + b; if (((a ^ r) & (b ^ r)) < 0) { fail(); } return r; }
 fn sub(a: i32, b: i32) -> i32 { let r = a - b; if (((a ^ b) & (a ^ r)) < 0) { fail(); } return r; }
 fn mul(a: i32, b: i32) -> i32 { if (abs(f32(a) * f32(b)) > 2147482600.0) { fail(); } return a * b; }
@@ -1990,7 +1994,7 @@ fn f12(p0: S0, p1: S0) -> f32 {
   v3 = v2.f0;
   v4 = 0;
   loop {
-    if (bad) { break; }
+    if (bad || endless()) { break; }
     if (!((v3 < v2.f1) && (v4 < 90))) { break; }
     v5 = f11(f1(v0, v1, v3));
     if ((v5 < (0.0004f * v3))) {
@@ -2111,7 +2115,7 @@ fn f16(p0: S0, p1: S0) -> f32 {
   v7 = 1.0f;
   v8 = 0;
   loop {
-    if (bad) { break; }
+    if (bad || endless()) { break; }
     if (!((v6 < v2.f1) && (v8 < 48))) { break; }
     v9 = f11(f1(v0, v1, v6));
     if ((v9 < 0.0008f)) {
