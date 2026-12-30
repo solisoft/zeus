@@ -71,7 +71,7 @@ declare nonnull ptr @zs_hash_add_int(ptr, i64, i64) nounwind
 declare nonnull ptr @zs_hash_add_str(ptr, ptr, i64, i1 zeroext) nounwind
 declare void @zs_hash_delete(ptr, ptr) nounwind
 declare void @llvm.memcpy.p0.p0.i64(ptr nocapture writeonly, ptr nocapture readonly, i64, i1)
-declare zeroext i1 @zs_overlap(ptr, ptr, i64) nounwind memory(read)
+declare i1 @zs_overlap(ptr, ptr, i64) nounwind memory(read)
 declare i32 @zs_try(ptr, ptr, ptr, ptr, i32) nounwind
 declare void @zs_fail_again(ptr) cold noreturn nounwind
 declare void @zs_parallel(ptr, ptr, i64, i64, i32) nounwind
@@ -836,8 +836,7 @@ impl<'a> Gen<'a> {
         if f.kind == FnKind::Extern {
             let params: Vec<String> =
                 f.params.iter().zip(&types).map(|((_, t), r)| format!("{r}{}", extended(t))).collect();
-            let lead = format!("{} ", extended(&f.ret));
-            return (format!("declare {lead}{ret} @{}({}) nounwind\n", f.name, params.join(", ")), String::new());
+            return (format!("declare {ret} @{}({}) nounwind\n", f.name, params.join(", ")), String::new());
         }
         self.body.clear();
         self.slots.clear();
@@ -1215,11 +1214,11 @@ impl<'a> Gen<'a> {
                     let _ = writeln!(code, "  %v{i} = load %str, ptr %a{i}");
                 }
                 Ty::Bool => {
-                    let _ = write!(p, ", i8 zeroext %a{i}");
+                    let _ = write!(p, ", i8 %a{i}");
                     let _ = writeln!(code, "  %v{i} = icmp ne i8 %a{i}, 0");
                 }
                 _ => {
-                    let _ = write!(p, ", {r}{} %a{i}", extended(t));
+                    let _ = write!(p, ", {r} %a{i}");
                 }
             }
             let loaded = matches!(t, Ty::Str | Ty::Bool);
@@ -1893,12 +1892,8 @@ impl<'a> Gen<'a> {
                     list.push(format!("{}{} {v}", self.reg(&a.ty), if c { extended(&a.ty) } else { "" }));
                 }
                 let name = if c { f.name.clone() } else { format!("\"z.{}\"", f.symbol) };
-                let conv = match (c, &f.ret) {
-                    (true, t) => extended(t).trim_start(),
-                    (false, _) => "fastcc ",
-                };
-                let space = if conv.is_empty() || conv.ends_with(' ') { "" } else { " " };
-                let call = format!("call {conv}{space}{} @{name}({})", self.reg(&f.ret), list.join(", "));
+                let conv = if c { "" } else { "fastcc " };
+                let call = format!("call {conv}{} @{name}({})", self.reg(&f.ret), list.join(", "));
                 if f.ret == Ty::Void {
                     self.line(&call);
                     return String::new();
@@ -2176,7 +2171,7 @@ impl<'a> Gen<'a> {
                 self.line(&call("void"));
                 String::new()
             }
-            None => self.tmp(&call(if n.ret == Kind::Bool { "zeroext i1" } else { n.ret.reg() })),
+            None => self.tmp(&call(if n.ret == Kind::Bool { "i1" } else { n.ret.reg() })),
         }
     }
 
@@ -2735,7 +2730,9 @@ impl<'a> Gen<'a> {
     }
 }
 
-/// How C passes a small value: the rest of its register is filled.
+/// How a small value is given to C: the rest of its register is filled, since
+/// some systems ask for it. Others, as Linux on ARM, do not. So nothing is said
+/// of the small values that come from C: what reads them fills the rest itself.
 fn extended(t: &Ty) -> &'static str {
     match t {
         Ty::Bool | Ty::Byte => " zeroext",

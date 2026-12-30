@@ -86,7 +86,7 @@ impl Native {
         }
         let ret = match self.ret {
             Str | Perhaps | Nothing => "void",
-            Bool => "zeroext i1",
+            Bool => "i1",
             Array | Items => "noalias nonnull ptr",
             k => k.reg(),
         };
