@@ -857,7 +857,8 @@ fn calls_a_library_with_a_card(name: &str) -> String {
             .output()
             .unwrap();
         assert!(out.status.success(), "{how}: {}", text(&out.stderr));
-        text(&out.stdout)
+        // Python ends its lines as the system does.
+        text(&out.stdout).replace("\r\n", "\n")
     };
     let cores = run("off");
     for how in ["soft", "soft,apart"] {
