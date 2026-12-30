@@ -45,6 +45,7 @@ static int32_t run_part(void *env) {
 // Every part before one that failed runs to its end, so the error is always the
 // first one, the same as without `parallel`.
 static void take_parts(ZLoop *l) {
+  see_memory(); // the loop uses what the first thread made
   ZFailure failure, *before = z_failure;
   z_failure = &failure;
   z_inside = 1;

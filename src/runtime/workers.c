@@ -23,6 +23,15 @@ static void lock(ZLock *l) {
 static void unlock(ZLock *l) { atomic_store(l, 0); }
 static ZLock z_shared; // for the free memory
 
+// How large the memory is. When a thread makes it grow, an engine tells the
+// others a little later, and refuses until then what they do in the new part.
+// To make it grow by nothing tells this one at once.
+static _Atomic size_t z_pages;
+static void see_memory(void) {
+  while (__builtin_wasm_memory_size(0) < atomic_load(&z_pages)) __builtin_wasm_memory_grow(0, 0);
+}
+static void tell_memory(size_t pages) { atomic_store(&z_pages, pages); }
+
 // How many times it rang.
 typedef _Atomic int ZBell;
 #define BELL_READY 0

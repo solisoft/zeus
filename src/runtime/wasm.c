@@ -30,7 +30,8 @@ typedef int ZLock;
 static ZLock z_shared;
 static void lock(ZLock *l) { (void)l; }
 static void unlock(ZLock *l) { (void)l; }
-static void breathe(void) {}
+static void see_memory(void) {}
+static void tell_memory(size_t pages) { (void)pages; }
 // The engine has a stack of its own, and stops when it is full. The one in this
 // memory is at its start: past its end, the engine stops too.
 static char *stack_limit(void) { return NULL; }
@@ -74,6 +75,7 @@ enum { PAGE = 1 << 16, LEAST = 16 };
 
 static void free(void *p) {
   lock(&z_shared);
+  see_memory();
   give_back(p);
   unlock(&z_shared);
 }
@@ -95,6 +97,7 @@ static void *find_piece(size_t size) {
     if (pages < LEAST) pages = LEAST;
     size_t from = __builtin_wasm_memory_grow(0, pages);
     if (from == (size_t)-1) return NULL;
+    tell_memory(from + pages);
     ZPiece *more = (ZPiece *)(from * PAGE);
     more->size = pages * PAGE;
     give_back(more + 1);
@@ -102,13 +105,10 @@ static void *find_piece(size_t size) {
 }
 void *zs_memory(size_t size) {
   lock(&z_shared);
+  see_memory();
   void *p = find_piece(((size + 15) & ~(size_t)15) + sizeof(ZPiece));
   unlock(&z_shared);
   if (!p) zs_fail(0, "out of memory");
-  // When another thread has made the memory grow, an engine tells this one a
-  // little later. It would refuse to copy anything there before that.
-  size_t last = ((size_t)p + size - 1) / PAGE;
-  while (__builtin_wasm_memory_size(0) <= last) breathe();
   return p;
 }
 

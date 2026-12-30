@@ -18,7 +18,8 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 /// The compiler, with a cache that is not the user's.
 fn compiler() -> Command {
@@ -772,8 +773,23 @@ fn runs_in_webassembly() {
         );
         same("build", &text(&out.stderr), "")
     };
-    let node = |script: &str, args: &[String], cores: &str| {
-        let out = Command::new("node").arg(script).args(args).env("ZEUS_THREADS", cores).output().unwrap();
+    // Without the traps of the processor, as on some systems, an engine refuses
+    // what is past the end of the memory that it knows.
+    let bounds = "--wasm-enforce-bounds-checks";
+    let node = |script: &str, args: &[String], cores: &str, how: &[&str]| {
+        let mut node = Command::new("node");
+        node.args(how).arg(script).args(args).env("ZEUS_THREADS", cores);
+        let mut child = node.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        // Threads that wait for each other would never end.
+        let start = Instant::now();
+        while child.try_wait().unwrap().is_none() {
+            if start.elapsed() > Duration::from_secs(120) {
+                child.kill().unwrap();
+                panic!("{script} does not end on {cores} cores, {how:?}");
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let out = child.wait_with_output().unwrap();
         assert!(out.status.success(), "{}", text(&out.stderr));
         text(&out.stdout)
     };
@@ -792,8 +808,8 @@ fn runs_in_webassembly() {
     // Those that have a parallel loop, on several cores too.
     let several: Vec<String> = made.iter().filter(|js| read(js).contains("get cores()")).cloned().collect();
     assert!(several.len() > 20, "{}", several.len());
-    for (made, cores) in [(made, "1"), (several, "3")] {
-        node("tests/wasm/run.mjs", &made, cores);
+    for (made, cores, how) in [(made, "1", &[][..]), (several.clone(), "3", &[]), (several, "3", &[bounds])] {
+        node("tests/wasm/run.mjs", &made, cores, how);
         for folder in folders {
             each(folder, |f| {
                 for extra in ["", "-O0"].into_iter().filter(|extra| made.contains(&copy(f, extra))) {
@@ -823,8 +839,8 @@ fn runs_in_webassembly() {
         build(&format!("tests/lib/{name}.zs"), &tmp.file(&format!("{name}.js")), "").unwrap();
     }
     std::fs::copy(root("tests/wasm/calls.mjs"), tmp.file("calls.mjs")).unwrap();
-    for cores in ["1", "4"] {
-        assert_eq!(node(&tmp.file("calls.mjs"), &[], cores), "calls ok\n");
+    for (cores, how) in [("1", &[][..]), ("4", &[]), ("4", &[bounds])] {
+        assert_eq!(node(&tmp.file("calls.mjs"), &[], cores, how), "calls ok\n");
     }
 
     // The demos of the site are what this compiler makes, and work as they are there.
@@ -839,7 +855,7 @@ fn runs_in_webassembly() {
     }
     for folder in [kept, fresh] {
         let both = [folder, root("www/public/js/plain")].map(|f| f.to_string_lossy().into_owned());
-        assert_eq!(node("tests/wasm/demos.mjs", &both, "2"), "demos ok\n");
+        assert_eq!(node("tests/wasm/demos.mjs", &both, "2", &[]), "demos ok\n");
     }
 
     // A file that zeus did not write stays.

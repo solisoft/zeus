@@ -25,6 +25,7 @@ static void breathe(void) {
   __asm__ volatile("yield");
 #endif
 }
+static void see_memory(void) {}
 enum { TICK = 0 }; // the clock is exact
 
 static void put(const char *text, size_t size) { fwrite(text, 1, size, stdout); }

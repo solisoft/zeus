@@ -186,11 +186,17 @@ def close(a, b):
 
 
 def in_node(work, source, threads):
-    """What the program prints and its error, in WebAssembly and on workers."""
+    """What the program prints and its error, in WebAssembly and on workers.
+
+    Every other time an engine without the traps of the processor runs it, which
+    refuses what is past the end of the memory that a thread knows.
+    """
     done = work.zeus("build", source, "--wasm", "-o", "page.js")
     if done.returncode:
         raise AssertionError(f"{source} does not build for WebAssembly:\n{done.stderr[:900]}")
-    done = work.run("node", ROOT / "tests/wasm/run.mjs", work.folder / "page.js", limit=False, env={"ZEUS_THREADS": threads})
+    how = ["--wasm-enforce-bounds-checks"] if threads in ("2", "7") else []
+    page = [ROOT / "tests/wasm/run.mjs", work.folder / "page.js"]
+    done = work.run("node", *how, *page, limit=False, env={"ZEUS_THREADS": threads})
     if done.returncode:
         raise AssertionError(f"node: {done.stderr[:900]}")
     return (work.folder / "page.js.out").read_text(encoding="utf-8")
