@@ -1,0 +1,10 @@
+<figure class="demo island" data-island="<%= public_path("js/zeus/island.js") %>" data-race="/rain">
+  <canvas width="840" height="520" role="img" aria-label="The same island twice: hardly touched by the rain on the left, carved by it on the right"></canvas>
+  <figcaption>
+    <label>Soli alone <input type="range" min="0" max="840" value="420" aria-label="Share of the picture for Soli alone"> Soli and Zeus</label>
+    <dl aria-live="polite">
+      <div><dt>Soli alone</dt><dd></dd></div>
+      <div><dt>Soli and Zeus</dt><dd></dd></div>
+    </dl>
+  </figcaption>
+</figure>

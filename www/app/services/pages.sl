@@ -8,6 +8,7 @@ const DOC_GROUPS = [
     ["language", "Language"],
     ["memory", "Memory"],
     ["demos", "Demos"],
+    ["island", "An island and its rain"],
     ["workshop", "Soli workshop"],
     ["model", "A language model"]
   ]},
@@ -40,6 +41,7 @@ const DIVINE_NAMES = {
   "language": ["ΟΡΚΙΟΣ", "Horkios", "who holds you to your oath"],
   "memory": ["ΕΡΚΕΙΟΣ", "Herkeios", "who guards the walled courtyard"],
   "demos": ["ΣΗΜΑΛΕΟΣ", "Semaleos", "who gives signs"],
+  "island": ["ΥΕΤΙΟΣ", "Hyetios", "who sends the rain"],
   "workshop": ["ΜΗΤΙΕΤΑ", "Metieta", "of wise counsel"],
   "model": ["ΜΟΙΡΑΓΕΤΗΣ", "Moiragetes", "who leads the Fates, and knows what comes next"],
   "soli": ["ΟΜΟΓΝΙΟΣ", "Homognios", "who watches over kin"],

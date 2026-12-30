@@ -1,0 +1,10 @@
+<figure class="demo island" data-island="<%= public_path("js/zeus/island.js") %>">
+  <canvas width="840" height="520" role="img" aria-label="An island in the sea, in three dimensions. Rain carves its mountains"></canvas>
+  <figcaption>
+    <label>Hour <input type="range" min="6.4" max="19.6" step="0.05" value="18.5"></label>
+    <label><input type="checkbox" checked> Rain</label>
+    <output></output>
+    <button type="button" class="other">New island</button>
+    <button type="button">Strike</button>
+  </figcaption>
+</figure>

@@ -15,6 +15,33 @@ const width = 90, size = width * 60;
   assert.deepEqual(engrave(light, width, true), ink);
   assert.deepEqual(engrave(Uint8Array.of(255), 1, false), Uint8Array.of(255));
 }
+{
+  const zeusIsland = await import(pathToFileURL(zeus + "/island.js"));
+  const { rise, pull, rain, dry, gather, shade, view, find } = zeusIsland;
+  const side = 128, high = 60, eye = [1.2, 36, 150];
+  const [land, wet, clouds] = [side, side, 128].map((n) => new Float32Array(n * n));
+  const look = new Float32Array(side * side * 4), pixels = new Uint8ClampedArray(width * high * 4);
+  rise(land, side, 8);
+  gather(clouds, 128, 21);
+  const [before, top] = [land.slice(), Math.max(...land)];
+  assert(top > 0.2 && land[0] < 0);
+  rain(land, wet, side, 5000, 1);
+  assert(land.every(Number.isFinite) && Math.max(...land) <= top);
+  assert(land.filter((h, i) => h !== before[i]).length > 1000);
+  assert(wet.some((w) => w > 0));
+  dry(wet, 1);
+  assert(wet.every((w) => w === 0));
+  shade(land, wet, clouds, look, side, 18.5, 1);
+  view(land, look, clouds, pixels, side, width, high, ...eye, 18.5, 1);
+  assert(pixels.every((x, i) => i % 4 !== 3 || x === 255));
+  assert(new Set(pixels).size > 100);
+  // The horizon is over the land, and the land is in the middle.
+  assert.equal(find(land, side, width, high, ...eye, 45, 2).length, 0);
+  const [x, y] = find(land, side, width, high, ...eye, 45, 30), at = Math.floor(y) * side + Math.floor(x);
+  const was = land[at];
+  pull(land, side, x, y, 9, 0.2);
+  assert(land[at] > was + 0.1, `${was} became ${land[at]}`);
+}
 
 {
   const lab = await import(pathToFileURL(zeus + "/workshop.js"));

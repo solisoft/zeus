@@ -90,7 +90,9 @@ for _ in $(seq 1 30); do
 done
 if [ "$answer" != 200 ] || [ "$(code "http://127.0.0.1:$try_port/")" != 200 ] ||
     { [ -f "$stage/site/native/engraving.json" ] && ! curl -fsS -m 10 "http://127.0.0.1:$try_port/engraving" |
-        grep -E '"available"[[:space:]]*:[[:space:]]*true' >/dev/null; }; then
+        grep -E '"available"[[:space:]]*:[[:space:]]*true' >/dev/null; } ||
+    { [ -f "$stage/site/native/island.json" ] && ! curl -fsS -m 10 "http://127.0.0.1:$try_port/rain" |
+        grep '"zeus"' >/dev/null; }; then
     tail -30 "$stage/log" >&2
     die "$sha does not start on this server; the site was not touched"
 fi

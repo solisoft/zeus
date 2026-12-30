@@ -9,6 +9,9 @@ if @page["slug"] == "workshop"
     html = html.replace(Demos.mark(kind), partial("docs/workshop", {"kind": kind}))
   end
 end
+for name in ["island", "rain"]
+  html = html.replace(Demos.mark(name), partial("docs/#{name}", {})) if html.includes?(Demos.mark(name))
+end
 for name in Demos.names()
   next unless html.includes?(Demos.mark(name))
 
@@ -16,6 +19,9 @@ for name in Demos.names()
 end
 %>
 <%- html %>
+<% if html.includes?("data-island") %>
+  <script src="<%= public_path("js/island.js") %>" defer></script>
+<% end %>
 <% if html.includes?("data-demo") %>
   <script src="<%= public_path("js/demos.js") %>" defer></script>
 <% end %>

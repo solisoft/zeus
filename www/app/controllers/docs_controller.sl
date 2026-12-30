@@ -29,6 +29,11 @@ class DocsController < Controller
     })
   end
 
+  # GET /rain
+  def rain
+    render_json(Rain.race() ?? {})
+  end
+
   # GET /docs/:page
   def show
     return redirect("/") if req["params"]["page"] == "overview"

@@ -143,6 +143,46 @@ describe("the documentation") do
     assert_eq(Workshop.inputs("sheet", {"percent": "-10"})[3], 10)
   end
 
+  test("shows the island, and the rain of a quarter of a second") do
+    body = res_body(get("/docs/island"))
+    assert_eq(body.scan("data-island=").length, 2)
+    assert_eq(body.scan("js/island\\.js").length, 1)
+    assert_not(body.includes?("<!-- demo"))
+    assert_eq(res_header(get("/js/zeus/island.wasm"), "content-type"), "application/wasm")
+    response = get("/rain")
+    assert_eq(res_status(response), 200)
+    result = JSON.parse(res_body(response))
+    assert_eq(result.has_key("zeus"), File.exists("native/island.json"))
+    if result.has_key("zeus")
+      assert(result["soli"]["times"] > 0)
+      assert(result["zeus"]["times"] > 0)
+    end
+  end
+
+  test("lets the same rain fall in Soli and in Zeus") do
+    if File.exists("native/island.json")
+      island = Zeus.load("island")
+      side = 128
+      lands = [0, 1].map { |i| Floats.new(side * side) }
+      wets = [0, 1].map { |i| Floats.new(side * side) }
+      island.rise(lands[0], side, 8)
+      island.rise(lands[1], side, 8)
+      Rain.fall(lands[0], wets[0], side, 300, 5)
+      island.rain(lands[1], wets[1], side, 300, 5)
+      far = 0.0
+      changed = 0
+      fresh = Floats.new(side * side)
+      island.rise(fresh, side, 8)
+      for i in 0 ... side * side
+        gap = (lands[0][i] - lands[1][i]).abs
+        far = gap if gap > far
+        changed += 1 if lands[0][i] != fresh[i]
+      end
+      assert(far < 0.0001)
+      assert(changed > 1000)
+    end
+  end
+
   test("gives the overview one address") do
     response = get("/docs/overview")
     assert_eq(res_status(response), 302)

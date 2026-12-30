@@ -4,6 +4,6 @@ set -euo pipefail
 src=${1:-examples}
 out=${2:-www/native}
 mkdir -p "$out"
-for name in engraving temple network storm writer/letter dust ripples workshop; do
+for name in engraving island temple network storm writer/letter dust ripples workshop; do
     "${ZEUS:-zeus}" build "$src/$name.zs" --lib -o "$out/lib${name##*/}.so"
 done
