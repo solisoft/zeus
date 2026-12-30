@@ -165,7 +165,7 @@ impl<'a> Checker<'a> {
             }
         };
         let known = types.iter().find(|(n, known)| known.is_some() && mentions(t, n)).cloned();
-        if let (Some((n, Some(ty))), Some(i)) = (known, (self.diags.len() > before).then_some(self.diags.len() - 1)) {
+        if let (Some((n, Some(ty))), Some(i)) = (known, (before < self.diags.len()).then(|| self.diags.len() - 1)) {
             let help = format!("`{n}` is {} in this call", self.name(&ty));
             self.diags[i].help.get_or_insert(help);
         }

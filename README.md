@@ -49,8 +49,7 @@ zeus lsp                          # the language server, for an editor
 
 It is tested on Linux, macOS and Windows. From version 1.0 on, a program keeps its meaning:
 the [specification](www/content/specification.md) says what will not change.
-`Zeus.load`, which opens a library from Soli, is not in a released version of
-Soli yet.
+`Zeus.load`, which opens a library from Soli, is in Soli 3.12 and later.
 
 ## Read more
 

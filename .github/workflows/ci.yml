@@ -44,3 +44,15 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -qq -y gdb mesa-vulkan-drivers
       - run: clang --version && (python3 --version || python --version)
       - run: cargo test --release
+
+  # The same tests on a compiler that stops when a number overflows, which the
+  # optimised one does not see. One system is enough: it is the same compiler.
+  debug:
+    name: test in debug
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: sudo apt-get update -qq && sudo apt-get install -qq -y gdb mesa-vulkan-drivers
+      - run: cargo test
