@@ -18,11 +18,17 @@ pub struct File {
     pub start: usize,
     pub line: usize,
     pub imports: Vec<usize>,
-    /// It is `prelude.zs`, which comes with the compiler.
+    /// It comes with the compiler, as `prelude.zs`.
     pub own: bool,
 }
 
 const PRELUDE: &str = include_str!("prelude.zs");
+/// What `JSON.parse` and `JSON.stringify` call, and the type `Json`.
+const JSON: &str = include_str!("json.zs");
+const ANY_JSON: &str = include_str!("any_json.zs");
+/// The type that a function of the compiler leaves open when it needs none. So
+/// it is compiled only for the programs that call it.
+pub const USED: &str = "(used)";
 
 #[derive(Default)]
 pub struct Sources {
@@ -86,9 +92,24 @@ pub fn load(root: &str, edited: &Edited) -> Result<(Sources, Program, Vec<Diag>)
     let mut all = Program::default();
     let mut parsed: Vec<Option<Program>> = parsed.into_iter().map(Some).collect();
     s.gather(0, &mut parsed, &mut all);
-    let file = s.add("zeus".into(), PathBuf::new(), PRELUDE, true);
-    let own = lexer::lex(&s.text, s.range(file)).and_then(parser::parse).map_err(|d| d.message)?;
-    all.fns.extend(own.fns.into_iter().map(|f| FnDecl { name: format!("({})", f.name), ..f }));
+    // Reading these files takes time, so most programs do without. One that has
+    // its own `Json` has no other.
+    let json = ["JSON", "Json"].iter().any(|n| s.text.contains(n));
+    let any = json && all.structs.iter().all(|d| d.name != "Json");
+    for text in [PRELUDE, JSON, ANY_JSON].into_iter().take(1 + json as usize + any as usize) {
+        let file = s.add("zeus".into(), PathBuf::new(), text, true);
+        let own = lexer::lex(&s.text, s.range(file)).and_then(parser::parse).map_err(|d| d.message)?;
+        all.fns.extend(own.fns.into_iter().map(|mut f| {
+            if f.generics.is_empty() {
+                f.generics.push((USED.into(), f.name_span));
+            }
+            FnDecl { name: format!("({})", f.name), ..f }
+        }));
+        if !own.structs.is_empty() {
+            all.structs.extend(own.structs);
+            s.files[..file].iter_mut().filter(|f| !f.own).for_each(|f| f.imports.push(file));
+        }
+    }
     Ok((s, all, diags))
 }
 

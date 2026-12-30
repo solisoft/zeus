@@ -117,6 +117,19 @@ const FILES: &[(&str, &str)] = &[
     ("list", "glob"),
 ];
 
+/// The same for `JSON`.
+const JSON: &[(&str, &str)] = &[
+    ("load", "parse"),
+    ("loads", "parse"),
+    ("decode", "parse"),
+    ("deserialize", "parse"),
+    ("dump", "stringify"),
+    ("dumps", "stringify"),
+    ("encode", "stringify"),
+    ("generate", "stringify"),
+    ("serialize", "stringify"),
+];
+
 /// All the methods of a type that has no fields, for a message.
 pub fn known(t: &Ty) -> Vec<&'static str> {
     let own: &[&str] = match t {
@@ -180,7 +193,8 @@ pub fn packed(name: &str) -> Option<Ty> {
 /// The method that is meant by a name that none has.
 pub fn meant(name: &str, all: &[&'static str]) -> Option<String> {
     let there = |n: &&str| all.contains(n);
-    let usual = ELSEWHERE.iter().chain(FILES).filter(|(_, m)| there(m)).find(|(n, _)| *n == name).map(|(_, m)| *m);
+    let usual =
+        ELSEWHERE.iter().chain(FILES).chain(JSON).filter(|(_, m)| there(m)).find(|(n, _)| *n == name).map(|(_, m)| *m);
     usual.map(str::to_string).or_else(|| nearest(name, all.iter().map(|s| s.to_string())))
 }
 

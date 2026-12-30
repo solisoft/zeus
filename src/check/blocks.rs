@@ -442,7 +442,7 @@ fn resizes(b: &[TStmt]) -> bool {
             e.kind,
             TKind::Call(..)
                 | TKind::CallBlock(..)
-                | TKind::Builtin(Builtin::Push | Builtin::PushCopy | Builtin::Pop | Builtin::SetLen, _)
+                | TKind::Builtin(Builtin::Push | Builtin::PushCopy | Builtin::Append | Builtin::Pop | Builtin::SetLen, _)
         ));
     });
     found

@@ -117,6 +117,12 @@ _Noreturn __attribute__((cold)) static void fail(ZFailure f) {
 _Noreturn __attribute__((cold)) void zs_fail(ZAt at, const char *msg) {
   fail((ZFailure){{msg, (int64_t)length(msg)}, at, 0});
 }
+// For the functions of the compiler that are written in Zeus.
+_Noreturn __attribute__((cold)) void zs_fail_text(const ZStr *s, ZAt at) {
+  ZMessage m = {.len = 0};
+  say(&m, s->ptr, (size_t)s->len);
+  zs_fail(at, m.text);
+}
 _Noreturn __attribute__((cold)) void zs_fail_user(const ZStr *s, ZAt at) {
   fail((ZFailure){*s, at, 1});
 }

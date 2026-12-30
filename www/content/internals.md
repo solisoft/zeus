@@ -19,6 +19,12 @@ The compiler is about 19,000 lines of Rust without dependencies, and a runtime i
 zeus build file.zs --emit-ir | less
 ```
 
+## What is written in Zeus
+
+Some of the language is made in Zeus, in files that come with the compiler. `src/prelude.zs` compares and shows arrays and hashes, and `src/json.zs` reads and writes JSON. A program contains only the functions that it calls, in a version for its types, and LLVM compiles them with the rest of it. A function of the runtime in C is always a call.
+
+[JSON](/docs/language#json) was first written in C, then again in Zeus. Both read an array of 200,000 structs at the same speed, and Zeus writes it 30% faster. These files can use five operations that a program cannot: the place in the program that asks for a value, an error at that place, how many of 16 bytes need no care in a JSON text, the bytes of a text added to an array, and an array seen as a text. `src/check/json.rs` writes the part that depends on the fields of a type. A struct first compares each key with the one that should come next, in one go, and searches only when it is another.
+
 ## Why a build is quick
 
 Almost all the time of a build goes into clang, so Zeus gives it less to do and more processors to do it on:
@@ -181,6 +187,7 @@ Tests written by hand only find what their author thinks of. `tests/random` writ
 | `nil` | variables that may be `nil`, tested in every way | Soli |
 | `errors` | `try`, `catch`, `finally`, `rescue` | Python |
 | `shown` | values of any type, printed and compared | Python |
+| `parsed` | JSON texts, right or damaged, read in types made at random | Python, also for the place of an error |
 | `small` | compact numbers and vectors | Python |
 | `indexes` | indexes near the ends of arrays | the program that checks them all |
 | `extreme` | every function, with the values where a mistake would hide: the largest numbers, `nan`, places past the end | the program without optimisation, and the one with AddressSanitizer |

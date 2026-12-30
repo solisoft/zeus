@@ -21,6 +21,7 @@ mod attempt;
 mod blocks;
 mod choose;
 mod generics;
+mod json;
 mod keeps;
 mod kept;
 mod lanes;
@@ -691,13 +692,15 @@ impl Checker<'_> {
         self.receive(i);
         self.keeps.here = Some(i);
         self.bind_kept(f);
-        let mut src = f.body.clone();
+        // One of the compiler has no error to find before a call decides its types.
+        let later = self.current.is_none() && self.is_own(f.span);
+        let mut src = if later { Vec::new() } else { f.body.clone() };
         if ret != Ty::Void {
             return_last(&mut src);
         }
         let mut body = self.block(&src);
         self.pack_at_end(&mut body, f.span);
-        if f.kind != FnKind::Extern && ret != Ty::Void && ret != Ty::Error && !returns(&body) {
+        if !later && f.kind != FnKind::Extern && ret != Ty::Void && ret != Ty::Error && !returns(&body) {
             let msg = format!("`{}` can end without returning its {}", f.name, self.name(&ret));
             self.err(
                 Diag::new("E0205", self.sigs[i].name_span, msg)
@@ -836,7 +839,7 @@ impl Checker<'_> {
                 let t = self.expr(e, None);
                 let runs = matches!(t.kind, TKind::Call(..) | TKind::CallBlock(..) | TKind::Builtin(..) | TKind::Error);
                 let asserts = matches!(&e.kind, ExprKind::Call { name, .. } if asserts::is_assert(name));
-                let runs = runs || asserts || self.changes_something(&t);
+                let runs = runs || asserts || self.changes_something(&t) || self.is_own(e.span);
                 if !runs {
                     let mut d = Diag::new("E0208", e.span, "this value is never used");
                     d = d.help(if self.in_test {
@@ -894,7 +897,8 @@ impl Checker<'_> {
                         "`for` goes over a range, an array, a hash or a String, and this is {}",
                         self.name(&over.ty)
                     );
-                    self.err(Diag::new("E0202", iter.span, msg).help("a range is written `0...n`"));
+                    let d = Diag::new("E0202", iter.span, msg).help("a range is written `0...n`");
+                    self.err(self.say_json(d, &over.ty));
                 }
                 let stmt = self.each(over, std::slice::from_ref(var), false, body);
                 out.push(stmt);
@@ -1441,7 +1445,7 @@ impl Checker<'_> {
             _ => {}
         }
         let msg = format!("{} is needed here, and this is {}", self.name(want), self.name(&e.ty));
-        let mut d = Diag::new("E0202", span, msg);
+        let mut d = self.say_json(Diag::new("E0202", span, msg), &e.ty);
         let how = match (&e.ty, want) {
             (Ty::Float | Ty::Float32 | Ty::Float16, Ty::Int) => Some((".to_i", "`.to_i` drops the decimals")),
             (Ty::Float, Ty::Float32) => Some((".to_f32", "`.to_f32` keeps about 7 digits")),
@@ -1569,6 +1573,8 @@ impl Checker<'_> {
         // Only these care whether nil is accepted.
         let want = match (&e.kind, want) {
             (ExprKind::Nil | ExprKind::OrElse(..) | ExprKind::Choice(_), _) => want,
+            // `null` is one of the values that it reads.
+            (ExprKind::Method { recv, .. }, _) if self.is_json(recv) => want,
             (_, Some(Ty::Opt(t))) => Some(&**t),
             _ => want,
         };
@@ -1672,6 +1678,7 @@ impl Checker<'_> {
                                 "`for c in s` goes over the characters, and `s.substring(i, i + 1)` is one of them",
                             );
                         }
+                        d = self.say_json(d, &t);
                         self.err(d);
                         self.bad(span)
                     }
@@ -1851,7 +1858,7 @@ impl Checker<'_> {
             };
         if !ok {
             let msg = format!("`{}` does not go with {} and {}", op.text(), self.name(&l.ty), self.name(&r.ty));
-            let mut d = Diag::new("E0202", span, msg);
+            let mut d = self.say_json(self.say_json(Diag::new("E0202", span, msg), &l.ty), &r.ty);
             if op == BinOp::Add && (l.ty == Ty::Str || r.ty == Ty::Str) {
                 d = d.help("put the value in the text: \"total: #{n}\"");
             }
@@ -2295,8 +2302,11 @@ impl Checker<'_> {
         if known.is_none() && matches!(ty, "File" | "System" | "GPU") {
             return self.system(ty, (method, method_span), args, span);
         }
+        if known.is_none() && ty == "JSON" {
+            return self.json((method, method_span), args, hint, span);
+        }
         if known.is_none() && ty != "Array" {
-            self.no_type(ty, &["Array", "File", "Float32x8", "Floatx4", "GPU", "Math", "System"], ty_span);
+            self.no_type(ty, &["Array", "File", "Float32x8", "Floatx4", "GPU", "JSON", "Math", "System"], ty_span);
             return self.bad(span);
         }
         if let Some(s) = known {

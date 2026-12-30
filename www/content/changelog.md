@@ -8,6 +8,8 @@ A real language model runs on the graphics card, and what it asked for is in the
 
 - [The graphics card](/docs/language#the-graphics-card) is faster: a product of two matrices of 1024 by 1024 takes 1.5 ms instead of 2.7, and 2.4 instead of 3.1 in a browser. The program gives it the next loops before it ends the ones it has, sends an array again only after a change, and `gpu for` on tables of rows and columns is one piece of work. Loops that need nothing from each other run side by side, small tables have a version of their own, and numbers of 8 and 16 bits go through the memory by whole words.
 - A line can mix the card and the cores, as `best(model.scores(x))`. Only what the cores look at comes back. All the arrays used to, and [a language model](/docs/performance#a-language-model) wrote 6 words a second in place of 86.
+- [`JSON.parse` and `JSON.stringify`](/docs/language#json) read and write JSON in the types of the program, without another form between, and an error says which value is wrong: `items[0].count is 300, which does not fit in a Byte`. They are written in Zeus, and as fast as the same in C: 880 MB a second to read an array of structs, and 1.1 GB to write it.
+- `byteslice` is a few instructions in place of a call.
 - [`keep`](/docs/language#what-a-library-keeps) makes a value that stays from one call of a library to the next: a table, a file, the weights of a model.
 - [`File.read_part`](/docs/language#files-input-and-arguments) reads a part of a file. With it, the language model takes 1.2 GB of memory instead of 2.1.
 - [An application](/docs/model#in-a-web-page) made with Soli, where you ask the model a question and read its answer while it is written.

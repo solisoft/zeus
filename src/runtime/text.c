@@ -31,11 +31,10 @@ int32_t zs_str_cmp(const ZStr *a, const ZStr *b) {
   return c ? c : (a->len > b->len) - (a->len < b->len);
 }
 
-void zs_str_slice(ZStr *out, const ZStr *s, int64_t from, int64_t count, ZAt at) {
-  if (from < 0 || from > s->len) zs_fail_index(from, s->len, at);
-  if (count < 0) zs_fail(at, "`byteslice` needs a count of 0 or more");
-  int64_t left = s->len - from;
-  *out = (ZStr){s->ptr + from, count < left ? count : left};
+// `byteslice` with an index or a count that is wrong.
+_Noreturn __attribute__((cold)) void zs_fail_slice(int64_t from, int64_t len, ZAt at) {
+  if (from < 0 || from > len) zs_fail_index(from, len, at);
+  zs_fail(at, "`byteslice` needs a count of 0 or more");
 }
 
 ZArray *zs_str_bytes(ZArena *a, const ZStr *s) {

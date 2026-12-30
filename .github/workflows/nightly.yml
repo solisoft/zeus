@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        kinds: [programs texts, nil errors shown, small indexes generic, extreme, cores arenas damaged, card]
+        kinds: [programs texts, nil errors shown parsed, small indexes generic, extreme, cores arenas damaged, card]
     steps:
       - uses: actions/checkout@v5
       - run: rustup toolchain install stable --profile minimal && rustup default stable

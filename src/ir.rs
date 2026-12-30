@@ -143,6 +143,18 @@ pub enum Builtin {
     ArrayLen,
     Push,
     PushCopy,
+    /// Adds the bytes of a text to an array of them. This one and the four after
+    /// it are for the functions of the compiler that are written in Zeus.
+    Append,
+    /// The text that the bytes of an array are, without a copy: nothing changes
+    /// the array after that.
+    AsText,
+    /// How many of the 16 bytes of a text from an index stand for themselves
+    /// between the quotes of a JSON text.
+    Plain,
+    /// Where the program is, as a number, and an error at such a place.
+    Here,
+    FailAt,
     Pop,
     StrLen,
     StrByteSize,

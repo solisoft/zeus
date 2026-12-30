@@ -138,6 +138,10 @@ impl Checker<'_> {
         let of = decl.variants.iter().find(|v| v.fields.iter().any(|(n, _)| n == name));
         let Some(v) = of else {
             let msg = format!("{} has no method `{name}`", decl.name);
+            if near.is_none() {
+                let d = self.say_json(Diag::new("E0204", at, msg), &Ty::Struct(s));
+                return self.err(d);
+            }
             return self.unknown("E0204", at, msg, near);
         };
         let names: Vec<&str> = v.fields.iter().map(|(n, _)| n.as_str()).collect();

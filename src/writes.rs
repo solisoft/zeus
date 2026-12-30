@@ -337,7 +337,7 @@ impl<'a> Walk<'a> {
                     r = roots.iter().flatten().copied().collect();
                 }
                 use Builtin::*;
-                if matches!(b, Push | PushCopy | Pop | Swap | HashDelete | SetLen) {
+                if matches!(b, Push | PushCopy | Append | Pop | Swap | HashDelete | SetLen) {
                     roots.iter().for_each(|x| self.write(x.clone(), e.span, How::Other));
                     r = roots.into_iter().next().unwrap_or_default();
                 }

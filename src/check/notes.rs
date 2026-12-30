@@ -65,6 +65,11 @@ impl Checker<'_> {
 
     pub fn note_struct(&self, s: usize, at: Span) {
         let decl = &self.decls[self.origin(s)];
+        // `Json` is in a file that nobody can open.
+        if self.is_own(decl.span) {
+            self.known_type(&decl.name, at);
+            return;
+        }
         let kind = if decl.variants.is_some() { Kind::Enum } else { Kind::Struct };
         self.note(at, &decl.name, kind, decl.name_span);
     }
@@ -79,8 +84,11 @@ impl Checker<'_> {
     }
 
     pub fn note_variant(&self, s: usize, k: usize, at: Span) {
-        let list = self.decls[self.origin(s)].variants.as_deref().unwrap_or_default();
-        if let Some(v) = list.get(k) {
+        let decl = &self.decls[self.origin(s)];
+        let list = decl.variants.as_deref().unwrap_or_default();
+        if self.is_own(decl.span) {
+            list.get(k).iter().for_each(|v| self.note_known(at, &v.name, builtins::ANY_JSON));
+        } else if let Some(v) = list.get(k) {
             self.note(at, &v.name, Kind::Variant, v.name_span);
         }
     }
@@ -88,6 +96,9 @@ impl Checker<'_> {
     /// The names in `Point.new(x: 1)`, `p.with(x: 2)` and `Shape.Circle(r: 1)`.
     pub fn note_arguments(&self, s: usize, maker: &str, args: &[Arg]) {
         let decl = &self.decls[self.origin(s)];
+        if self.is_own(decl.span) {
+            return;
+        }
         let variant = decl.variants.iter().flatten().find(|v| v.name == maker);
         let fields = variant.map_or(&decl.fields, |v| &v.fields);
         for (name, at) in args.iter().filter_map(|a| a.name.as_ref()) {
@@ -224,6 +235,9 @@ impl Checker<'_> {
             Some(s) => {
                 let decl = &self.decls[self.origin(s)];
                 match &decl.variants {
+                    Some(_) if self.is_own(decl.span) => {
+                        builtins::ANY_JSON.iter().map(|d| known(d, Kind::Known(d))).collect()
+                    }
                     Some(list) => list
                         .iter()
                         .map(|v| Item {
@@ -264,11 +278,14 @@ impl Checker<'_> {
             .keys()
             .map(|n| Item { name: n.clone(), kind: Kind::Type, shows: n.clone(), to: Span::default() })
             .collect();
-        for d in self.decls.iter().filter(|d| self.sees(from, d.span, false)) {
+        for d in self.decls.iter().filter(|d| self.sees(from, d.span, false) && !self.is_own(d.span)) {
             let (kind, word) = if d.variants.is_some() { (Kind::Enum, "enum") } else { (Kind::Struct, "struct") };
             items.push(Item { name: d.name.clone(), kind, shows: format!("{word} {}", d.name), to: d.name_span });
         }
-        items.extend(builtins::TYPES.iter().map(|d| known(d, Kind::KnownType(d))));
+        // A program can have a `Json` of its own.
+        let own = self.decls.iter().any(|d| d.name == "Json" && !self.is_own(d.span));
+        let there = |d: &&Doc| d.name() != "Json" || !own;
+        items.extend(builtins::TYPES.iter().filter(there).map(|d| known(d, Kind::KnownType(d))));
         items
     }
 

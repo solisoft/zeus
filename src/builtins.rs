@@ -260,6 +260,20 @@ static FILE: &[Doc] = &[
 static SYSTEM: &[Doc] = &[Doc("argv -> String[]", "The arguments of the program.")];
 static GPU: &[Doc] =
     &[Doc("ready? -> Bool", "Is there a graphics card for the next `gpu for`? If not, the cores will do it.")];
+static JSON: &[Doc] = &[
+    Doc("parse(text: String) -> T", "The value that a JSON text is, in the type that is needed there, or a `Json`."),
+    Doc("stringify(x) -> String", "The value as a JSON text, without spaces."),
+];
+/// The variants of the enum in `any_json.zs`.
+pub static ANY_JSON: &[Doc] = &[
+    Doc("Null", "`null`."),
+    Doc("Bool(value: Bool)", "`true` or `false`."),
+    Doc("Int(value: Int)", "A number without a point or an exponent, which fits in an `Int`."),
+    Doc("Float(value: Float)", "Any other number."),
+    Doc("String(value: String)", "A text."),
+    Doc("Array(items: Json[])", "`[…]`."),
+    Doc("Hash(pairs: Hash<String, Json>)", "`{…}`."),
+];
 static NEW_ARRAY: &[Doc] = &[Doc("new(count: Int, value: T) -> T[]", "An array with `count` times the same value.")];
 static NEW_LANES: &[Doc] = &[Doc("new(x)", "The same number in every lane, or one number for each lane.")];
 static PACKED: &[Doc] =
@@ -273,6 +287,7 @@ pub static TYPES: &[Doc] = &[
     Doc("String", "A text in UTF-8, which cannot change."),
     Doc("Byte", "An integer from 0 to 255."),
     Doc("Hash", "`Hash<String, Int>`: a value for each key."),
+    Doc("Json", "A JSON value of any shape, to read in a `match`."),
     Doc("Float32", "A number of 32 bits, with about 7 digits."),
     Doc("Int8", "An integer of 8 bits, to store many of them."),
     Doc("Int16", "An integer of 16 bits, to store many of them."),
@@ -290,6 +305,7 @@ pub static OWNERS: &[Doc] = &[
     Doc("File", "Reads and writes files."),
     Doc("System", "What is around the program."),
     Doc("GPU", "The graphics card, for `gpu for`."),
+    Doc("JSON", "Reads and writes JSON texts."),
 ];
 
 /// What can be written after `name.`, where `name` is one of these types.
@@ -299,6 +315,7 @@ pub fn of_name(name: &str) -> &'static [Doc] {
         "File" => FILE,
         "System" => SYSTEM,
         "GPU" => GPU,
+        "JSON" => JSON,
         "Array" => NEW_ARRAY,
         "Float32x8" | "Floatx4" => NEW_LANES,
         _ if crate::check::packed(name).is_some() => PACKED,
@@ -387,6 +404,8 @@ mod tests {
             ("`Math`", &[MATH]),
             ("`File`", &[FILE]),
             ("`System`", &[SYSTEM]),
+            ("`JSON`", &[JSON]),
+            ("The variants of `Json`", &[ANY_JSON]),
         ];
         let mut out = String::new();
         for (title, docs) in parts {
@@ -400,6 +419,14 @@ mod tests {
             out += "\n";
         }
         out
+    }
+
+    #[test]
+    fn the_variants_of_json_are_those_of_its_file() {
+        let file = include_str!("any_json.zs");
+        let list = file.split("enum Json\n").nth(1).unwrap().split("\nend").next().unwrap();
+        let named: Vec<&str> = ANY_JSON.iter().map(|d| d.0).collect();
+        assert_eq!(list.lines().map(str::trim).collect::<Vec<_>>(), named);
     }
 
     /// `ZEUS_WRITE=1 cargo test names` writes the list again.

@@ -982,6 +982,103 @@ The low byte of a number comes first, as in the files of nearly all programs.
 
 Files, input and arguments need a system around the program, so [WebAssembly](/docs/browser) has none of them. A library can read and write files; its `System.argv` is empty and `exit` is an error there.
 
+## JSON
+
+`JSON.parse` reads a text straight into the type that is needed, and `JSON.stringify` writes any value.
+
+```zeus run
+struct User
+  name: String
+  age: Int
+  mail: String?
+end
+
+text = "[{\"name\": \"Ada\", \"age\": 36, \"id\": 7}, {\"name\": \"Bob\", \"age\": 41, \"mail\": \"bob@example.org\"}]"
+let users: User[] = JSON.parse(text)
+for u in users
+  print(u.name, u.age, u.mail ?? "no mail")
+end
+print(JSON.stringify(users))
+```
+
+```output
+Ada 36 no mail
+Bob 41 bob@example.org
+[{"name":"Ada","age":36,"mail":null},{"name":"Bob","age":41,"mail":"bob@example.org"}]
+```
+
+The type can come from a `let`, as here, from the parameter or the field that takes the value, or from what the function returns.
+
+| Type | In JSON |
+|---|---|
+| a struct | an object. The fields can come in any order, and those that it does not have are left out |
+| `T?` | `null`. A field that is not there is `nil` too |
+| `T[]` | an array |
+| `Hash<String, V>`, `Hash<Int, V>` | an object |
+| an enum | `"Empty"` for a variant without values, `{"Circle":{"radius":2.0}}` for one that has some |
+| `Int` and the other whole numbers | a number without a point or an exponent |
+| `Float`, `Float32`, `Float16` | a number, or `null` for `nan` and `inf`, which JSON does not have |
+| `Bool`, `String` | the same |
+
+An `Int` keeps its 64 bits. What does not go is an [error](#errors) that says where:
+
+```zeus run
+struct Item
+  name: String
+  count: Byte
+end
+
+struct Order
+  items: Item[]
+end
+
+def order(text: String)
+  try
+    let o: Order = JSON.parse(text)
+    print(o.items.length)
+  catch e
+    print(e)
+  end
+end
+
+order("{\"items\": [{\"name\": \"pear\", \"count\": 300}]}")
+order("{\"items\": [{\"name\": \"pear\"}]}")
+order("{\"items\": [}")
+```
+
+```output
+JSON: items[0].count is 300, which does not fit in a Byte at main.zs:12:20
+JSON: items[0] has no "count" at main.zs:12:20
+JSON, line 1, column 12: a value is needed here at main.zs:12:20
+```
+
+Without a type, the value is a `Json`. It is an enum of the language, to read in a `match`:
+
+```zeus run
+def names(j: Json) -> String[]
+  match j
+    Json.Hash(pairs) => pairs.keys
+    Json.Array(items) => ["#{items.length} items"]
+    Json.Null | Json.Bool(_) | Json.Int(_) | Json.Float(_) | Json.String(_) => []
+  end
+end
+
+any = JSON.parse("{\"id\": 7, \"tags\": [\"a\", 2.5, null]}")
+print(names(any))
+print(any)
+print(JSON.stringify(Json.Array([Json.Int(1), Json.Null])))
+```
+
+```output
+[id, tags]
+Json.Hash({"id": Json.Int(7), "tags": Json.Array([Json.String("a"), Json.Float(2.5), Json.Null])})
+[1,null]
+```
+
+A field can be a `Json` too, for the part of a text whose shape can change.
+
+A text that is read shares its memory with the whole one, as [a part of it](#cutting-and-searching) does, unless it has escapes such as `\n`. Reading 30 MB of objects into an array of structs takes 35 ms, and writing them 25.
+
 ## Vectors
 
 A processor has instructions that compute with several floats at once. The compiler uses them by itself in a loop such as `ys[i] = xs[i] * 2.0`. It cannot when the loop adds up floats: the additions would come in another order, and the last digits would change. `Float32x8` holds 8 `Float32`, `Floatx4` holds 4 `Float`, and the program says what to do with them:
@@ -1445,6 +1542,7 @@ A program that uses only what the two languages share prints the same thing in b
 - A variable keeps its type, and one made in a block ends with it.
 - The fields of a struct can be assigned, and a struct can have methods and types such as `<T>`. In Soli, only classes have them.
 - `File.glob` sorts the names and gives them as they were asked, without `./`. `File.read` accepts any bytes. `File.write` and the others that change a file give no value.
+- `JSON.parse` gives the type that is needed, or a `Json`. In Soli it gives hashes and arrays that hold anything.
 - `Array.new(n, value)`, `File.read_part`, `exit`, `swap`, `push_copy`, `keep` and `parallel for` exist only in Zeus.
 - An enum is shown as the program writes it: `Shape.Circle(1.5)`.
 - `h[k]` is an error when the key is missing. `h.get(k)` gives `nil`, as in Soli. `delete` gives no value.

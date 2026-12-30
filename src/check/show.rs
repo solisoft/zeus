@@ -8,12 +8,13 @@ use crate::ir::*;
 use crate::natives;
 
 impl Checker<'_> {
-    /// Calls a function of `prelude.zs` with these types.
+    /// Calls a function of the compiler with these types.
     pub fn own(&mut self, name: &str, types: &[&Ty], args: Vec<TExpr>, ret: Ty, span: Span) -> TExpr {
         let unknown = TExpr { kind: TKind::Error, ty: ret.clone(), reg: Region::NONE, span };
         let Some(f) = self.fns.iter().rposition(|f| f.name == name) else { return unknown };
         let decl = &self.fns[f];
-        let types = decl.generics.iter().zip(types).map(|((n, _), t)| (n.clone(), Some((*t).clone()))).collect();
+        let types = types.iter().copied().chain([&Ty::Void]);
+        let types = decl.generics.iter().zip(types).map(|((n, _), t)| (n.clone(), Some(t.clone()))).collect();
         let Some(version) = self.version(f, decl, &types, span) else { return unknown };
         self.calls.push(version);
         self.mk(TKind::Call(version, args), ret, self.fresh(), span)
@@ -97,11 +98,12 @@ impl Checker<'_> {
         (s.ret == Ty::Str && s.params.is_empty() && self.changes_of(f, Some(ty)).is_empty()).then_some(f)
     }
 
-    fn is_own(&self, span: Span) -> bool {
+    /// Is it in one of the files that come with the compiler?
+    pub fn is_own(&self, span: Span) -> bool {
         self.src.files[self.src.file(span.start)].own
     }
 
-    fn literal(&self, s: &str, span: Span) -> TExpr {
+    pub fn literal(&self, s: &str, span: Span) -> TExpr {
         self.mk(TKind::Str(s.to_string()), Ty::Str, Region { lo: 0, hi: 0 }, span)
     }
 

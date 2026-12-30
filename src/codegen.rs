@@ -39,10 +39,10 @@ declare noalias nonnull ptr @zs_array_new(ptr, i64, i64, i64) nounwind
 declare void @zs_array_grow(ptr, i64) nounwind
 declare void @zs_concat(ptr, ptr, ptr, i64) nounwind
 declare i32 @zs_str_cmp(ptr, ptr) nounwind memory(read)
+declare i16 @llvm.cttz.i16(i16, i1)
 declare i32 @memcmp(ptr nocapture, ptr nocapture, i64) nounwind willreturn memory(argmem: read)
 declare i64 @zs_str_chars(ptr) nounwind memory(read)
 declare i64 @zs_char_end(ptr, i64) cold nounwind memory(read)
-declare void @zs_str_slice(ptr, ptr, i64, i64, i64) nounwind
 declare noalias nonnull ptr @zs_str_bytes(ptr, ptr) nounwind
 declare void @zs_bytes_str(ptr, ptr, ptr) nounwind
 declare void @zs_int_str(ptr, ptr, i64) nounwind
@@ -95,12 +95,14 @@ declare void @zs_fail_key_int(i64, i64) cold noreturn nounwind
 declare void @zs_fail_key_str(ptr, i64) cold noreturn nounwind
 declare void @zs_fail_walk(i64) cold noreturn nounwind
 declare void @zs_fail_index(i64, i64, i64) cold noreturn nounwind
+declare void @zs_fail_slice(i64, i64, i64) cold noreturn nounwind
 declare void @zs_fail_overflow(i64) cold noreturn nounwind
 declare void @zs_fail_zero(i64) cold noreturn nounwind
 declare void @zs_fail_empty(i64) cold noreturn nounwind
 declare preserve_mostcc void @zs_deep(i64) cold nounwind
 declare void @zs_fail_assert(i64) cold noreturn nounwind
 declare void @zs_fail_user(ptr, i64) cold noreturn nounwind
+declare void @zs_fail_text(ptr, i64) cold noreturn nounwind
 declare void @zs_exit(i64, i64) cold noreturn nounwind
 declare {i64, i1} @llvm.sadd.with.overflow.i64(i64, i64)
 declare {i64, i1} @llvm.ssub.with.overflow.i64(i64, i64)
@@ -1277,6 +1279,7 @@ impl<'a> Gen<'a> {
             }
             // The block of a call is then copied where the function calls it.
             None if takes_block(f) && !f.recursive => ("nounwind alwaysinline".into(), 0),
+            None if only_fails(m, f) => ("nounwind cold noinline".into(), 0),
             // V8 compiles in haste, then better, and a call that has begun ends in
             // the first code. So a long one has to call something.
             None if self.opts.wasm && takes_time(&f.body) => ("nounwind noinline".into(), 0),
@@ -1325,6 +1328,10 @@ impl<'a> Gen<'a> {
         let mut names: Vec<String> = (1..=copies).map(|i| format!("@\"z.{}.{i}\"(", f.symbol)).collect();
         names.push(me.clone());
         let slots = &self.slots;
+        // The steps of a reader are many and short. LLVM would copy them in one
+        // program and not in another.
+        let short = self.src.files[home].own && !f.recursive && !takes_time(&f.body) && body.lines().count() < 200;
+        let attrs = if short && attrs == "nounwind" { "nounwind alwaysinline" } else { &attrs };
         let mut out = format!(
             "\ndefine internal fastcc {ret} {me}ptr %arena{params}) {attrs} {{\nentry:\n\
              {slots}{check}{store_params}{}}}\n",
@@ -1766,6 +1773,7 @@ impl<'a> Gen<'a> {
                         b,
                         B::Push
                             | B::PushCopy
+                            | B::Append
                             | B::ToStr
                             | B::StrBytes
                             | B::BytesToStr
@@ -2202,7 +2210,7 @@ impl<'a> Gen<'a> {
                         simple = false
                     }
                     TKind::Call(f, _) if self.m.fns[*f].effects.shortens => simple = false,
-                    TKind::Call(..) | TKind::Builtin(B::Push | B::PushCopy, _) => found.lengths = false,
+                    TKind::Call(..) | TKind::Builtin(B::Push | B::PushCopy | B::Append, _) => found.lengths = false,
                     TKind::Var(_) if matches!(e.ty, Ty::Fn(..)) => simple = false,
                     TKind::And(_, b) | TKind::Or(_, b) => walk_expr(b, &mut |n| indexes(n, &mut |_, i| maybe.push(i))),
                     _ => {}
@@ -2942,6 +2950,61 @@ impl<'a> Gen<'a> {
                 self.set_len(&v[0], &len, 1);
                 String::new()
             }
+            B::Append => {
+                let bytes = Ty::Byte;
+                let (len, more) = (self.header(&v[0], 1), self.tmp(&format!("extractvalue %str {}, 1", v[1])));
+                let end = self.tmp(&format!("add nuw nsw i64 {len}, {more}"));
+                let (look, grow, put) = (self.label("room"), self.label("grow"), self.label("put"));
+                self.jump(&look);
+                self.open(&look);
+                let cap = self.header(&v[0], 2);
+                let fits = self.tmp(&format!("icmp ule i64 {end}, {cap}"));
+                self.branch(&fits, &put, &grow);
+                self.open(&grow);
+                self.line(&format!("call void @zs_array_grow(ptr {}, i64 1) cold", v[0]));
+                self.jump(&look);
+                self.open(&put);
+                let to = self.elem_at(&v[0], &len, &bytes);
+                let from = self.tmp(&format!("extractvalue %str {}, 0", v[1]));
+                self.line(&format!("call void @llvm.memcpy.p0.p0.i64(ptr {to}, ptr {from}, i64 {more}, i1 false)"));
+                self.set_len(&v[0], &end, 0);
+                String::new()
+            }
+            B::AsText => {
+                let (data, len) = (self.header(&v[0], 0), self.header(&v[0], 1));
+                let s = self.tmp(&format!("insertvalue %str undef, ptr {data}, 0"));
+                self.tmp(&format!("insertvalue %str {s}, i64 {len}, 1"))
+            }
+            B::Plain => {
+                let len = self.tmp(&format!("extractvalue %str {}, 1", v[0]));
+                let last = self.tmp(&format!("sub i64 {len}, 16"));
+                let (start, end) = (
+                    self.tmp(&format!("icmp sge i64 {}, 0", v[1])),
+                    self.tmp(&format!("icmp sle i64 {}, {last}", v[1])),
+                );
+                let ok = self.tmp(&format!("and i1 {start}, {end}"));
+                self.guard(&ok, &format!("@zs_fail_index(i64 {}, i64 {len}, {at})", v[1]));
+                let d = self.tmp(&format!("extractvalue %str {}, 0", v[0]));
+                let p = self.tmp(&format!("getelementptr inbounds i8, ptr {d}, i64 {}", v[1]));
+                let bytes = self.tmp(&format!("load <16 x i8>, ptr {p}, align 1{}", Self::tag(&Ty::Byte)));
+                let test = |c: &mut Self, how: &str, n: u8| {
+                    let all = vec![format!("i8 {n}"); 16].join(", ");
+                    c.tmp(&format!("icmp {how} <16 x i8> {bytes}, <{all}>"))
+                };
+                let found = [test(self, "eq", b'"'), test(self, "eq", b'\\'), test(self, "ult", b' ')];
+                let any = found.into_iter().reduce(|a, b| self.tmp(&format!("or <16 x i1> {a}, {b}")));
+                let bits = self.tmp(&format!("bitcast <16 x i1> {} to i16", any.unwrap_or_default()));
+                let n = self.tmp(&format!("call i16 @llvm.cttz.i16(i16 {bits}, i1 false)"));
+                self.tmp(&format!("zext i16 {n} to i64"))
+            }
+            B::Here => at["i64 ".len()..].to_string(),
+            B::FailAt => {
+                let p = self.spill(&v[0]);
+                self.line(&format!("call void @zs_fail_text(ptr {p}, i64 {})", v[1]));
+                self.line("unreachable");
+                self.done = true;
+                String::new()
+            }
             B::SameArray => {
                 let Ty::Array(t) = &args[0].ty else { return String::new() };
                 let size = self.size(t);
@@ -3031,9 +3094,19 @@ impl<'a> Gen<'a> {
                 self.tmp(&format!("zext i8 {c} to i64"))
             }
             B::StrByteSlice => {
-                let (p, out) = (self.spill(&v[0]), self.slot("%str"));
-                self.line(&format!("call void @zs_str_slice(ptr {out}, ptr {p}, i64 {}, i64 {}, {at})", v[1], v[2]));
-                self.tmp(&format!("load %str, ptr {out}"))
+                let (from, count) = (&v[1], &v[2]);
+                let d = self.tmp(&format!("extractvalue %str {}, 0", v[0]));
+                let len = self.tmp(&format!("extractvalue %str {}, 1", v[0]));
+                let inside = self.tmp(&format!("icmp ule i64 {from}, {len}"));
+                let some = self.tmp(&format!("icmp sge i64 {count}, 0"));
+                let ok = self.tmp(&format!("and i1 {inside}, {some}"));
+                self.guard(&ok, &format!("@zs_fail_slice(i64 {from}, i64 {len}, {at})"));
+                let left = self.tmp(&format!("sub nuw nsw i64 {len}, {from}"));
+                let less = self.tmp(&format!("icmp slt i64 {count}, {left}"));
+                let n = self.tmp(&format!("select i1 {less}, i64 {count}, i64 {left}"));
+                let p = self.tmp(&format!("getelementptr inbounds i8, ptr {d}, i64 {from}"));
+                let s = self.tmp(&format!("insertvalue %str undef, ptr {p}, 0"));
+                self.tmp(&format!("insertvalue %str {s}, i64 {n}, 1"))
             }
             B::StrBytes => {
                 let p = self.spill(&v[0]);
@@ -3531,6 +3604,31 @@ fn loops(b: &[TStmt], me: usize) -> bool {
         }
         _ => false,
     })
+}
+
+/// Does each call of this function end with an error?
+fn only_fails(m: &Module, f: &Func) -> bool {
+    fn returns(b: &[TStmt]) -> bool {
+        b.iter().any(|s| match s {
+            TStmt::Return(_) | TStmt::Try(_) => true,
+            TStmt::If { then, els, .. } => returns(then) || returns(els),
+            TStmt::Arena(body)
+            | TStmt::While { body, .. }
+            | TStmt::ForRange { body, .. }
+            | TStmt::ForEach { body, .. }
+            | TStmt::ForHash { body, .. } => returns(body),
+            _ => false,
+        })
+    }
+    let fails = match f.body.last() {
+        Some(TStmt::Expr(e)) => match e.kind {
+            TKind::Builtin(Builtin::Panic | Builtin::FailAt, _) => true,
+            TKind::Call(g, _) => !f.recursive && only_fails(m, &m.fns[g]),
+            _ => false,
+        },
+        _ => false,
+    };
+    fails && !returns(&f.body)
 }
 
 /// Is there a loop in it? One of a few turns, always the same, does not count:

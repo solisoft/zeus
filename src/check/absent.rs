@@ -129,7 +129,13 @@ impl Checker<'_> {
 
     /// `a ?? b`
     pub fn or_else(&mut self, a: &Expr, b: &Expr, want: Option<&Ty>, span: Span) -> TExpr {
-        let first = self.whole(a);
+        let first = match (&a.kind, want) {
+            // What it reads can be `null`, as a value was expected after it.
+            (ExprKind::Method { recv, .. }, Some(t)) if self.is_json(recv) && *t != Ty::Error => {
+                self.expr(a, Some(&Ty::opt(t.clone())))
+            }
+            _ => self.whole(a),
+        };
         let Ty::Opt(t) = first.ty.clone() else {
             if first.ty != Ty::Error {
                 let msg = format!("`??` replaces nil, and {} is never nil", self.name(&first.ty));

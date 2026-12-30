@@ -63,8 +63,13 @@ impl<'a> Checker<'a> {
         for (i, one) in all.iter().enumerate().skip(outer) {
             let (name, span) = one;
             // The compiler's own functions do not know the structs of the program.
-            let own = self.src.files[self.src.file(span.start)].own;
-            let taken = TYPES.contains(&name.as_str()) || !own && self.structs.iter().any(|s| s.name == *name);
+            if self.is_own(*span) {
+                good.push(one);
+                continue;
+            }
+            // A program can give another meaning to `Json`.
+            let by_program = |s: &Struct| s.name == *name && !self.is_own(s.span);
+            let taken = TYPES.contains(&name.as_str()) || self.structs.iter().any(by_program);
             if taken || all[..i].iter().any(|(n, _)| n == name) {
                 self.err(Diag::new("E0207", *span, format!("the type `{name}` already exists")));
             } else if !name.starts_with(|c: char| c.is_ascii_uppercase()) {

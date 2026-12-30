@@ -492,6 +492,41 @@ finally
 9 8
 ```
 
+## JSON
+
+`JSON.parse(text)` gives a value of the type that is needed where it is written. When none is, it gives a `Json`. `JSON.stringify(x)` gives a text without spaces.
+
+- A text is what [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259) describes, and nothing more: no comment, no comma at the end, no `NaN`. All of it is checked, also what the type has no place for. Arrays and objects go up to 200 levels, one inside another.
+- A number without a point or an exponent that fits is an `Int` in a `Json`. Any other is a `Float`, the nearest one. A `Float32` is the nearest to this `Float`. A whole number is never read from `1.0` or `1e3`.
+- `\ud83c\udf89` is one character, and half of one is an error. Bytes that are not UTF-8 stay as they are.
+- When a key comes twice, the last value stays.
+- A struct needs all its fields but those that can be absent. A key that it does not have is left out.
+- The keys of a `Hash<Int, V>` are whole numbers between quotes.
+- A variant with values is an object with one key, its name, whose value is an object with its fields. A variant without values is its name, or an object with its name and any value.
+- A type that has a vector in it cannot be read or written.
+- `JSON.stringify` writes the fields in the order of the struct, those that are `nil` as `null`, and the pairs of a hash in their order. A `to_s` of the program changes nothing.
+- A float has the shortest digits that give it back, with a point or an exponent: `2.0`, `1e16`, `0.00001`, `1e-6`. `nan` and the infinities are `null`.
+- `"`, `\` and the characters before the space are written with a `\`. The others are as they are.
+
+`Json` is an enum like another, that every file sees. A program that declares a type `Json` has no other one, and has to say what `JSON.parse` reads.
+
+```zeus run
+enum Shape
+  Circle(radius: Float)
+  Empty
+end
+
+let shapes: Shape[] = JSON.parse("[{\"Circle\": {\"radius\": 2}}, \"Empty\", {\"Empty\": null}]")
+print(JSON.stringify(shapes))
+let last: Hash<Int, Int?> = JSON.parse("{\"7\": 1, \"8\": null, \"7\": 2}")
+print(JSON.stringify(last), JSON.stringify([1.0, 1e16, 0.0 / 0.0]))
+```
+
+```output
+[{"Circle":{"radius":2.0}},"Empty","Empty"]
+{"7":2,"8":null} [1.0,1e16,null]
+```
+
 ## Arenas
 
 What a program makes lives in an arena: that of the program, or that of the closest `arena` block that runs, including in the functions it calls. An `arena` block gives all of it back when it ends, however it ends.
@@ -563,6 +598,7 @@ In what follows, `T`, `U`, `K` and `V` stand for any type, `acc` for what a bloc
 | `String` | A text in UTF-8, which cannot change. |
 | `Byte` | An integer from 0 to 255. |
 | `Hash` | `Hash<String, Int>`: a value for each key. |
+| `Json` | A JSON value of any shape, to read in a `match`. |
 | `Float32` | A number of 32 bits, with about 7 digits. |
 | `Int8` | An integer of 8 bits, to store many of them. |
 | `Int16` | An integer of 16 bits, to store many of them. |
@@ -823,3 +859,22 @@ In what follows, `T`, `U`, `K` and `V` stand for any type, `acc` for what a bloc
 | Name | Is |
 |---|---|
 | `argv -> String[]` | The arguments of the program. |
+
+### `JSON`
+
+| Name | Is |
+|---|---|
+| `parse(text: String) -> T` | The value that a JSON text is, in the type that is needed there, or a `Json`. |
+| `stringify(x) -> String` | The value as a JSON text, without spaces. |
+
+### The variants of `Json`
+
+| Name | Is |
+|---|---|
+| `Null` | `null`. |
+| `Bool(value: Bool)` | `true` or `false`. |
+| `Int(value: Int)` | A number without a point or an exponent, which fits in an `Int`. |
+| `Float(value: Float)` | Any other number. |
+| `String(value: String)` | A text. |
+| `Array(items: Json[])` | `[…]`. |
+| `Hash(pairs: Hash<String, Json>)` | `{…}`. |

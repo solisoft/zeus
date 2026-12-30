@@ -1,0 +1,37 @@
+User(name: "Ada", age: 36, score: 1.5, tags: ["a", "b"], home: Address(city: "Paris", zip: 75001))
+User(name: "B", age: 255, score: 2, tags: [], home: null)
+User(name: "C", age: 0, score: -100, tags: [], home: null)
+[, "\/
+	, é€🎉, é€🎉, a text that is longer than 16 bytes
+] true
+[Shape.Circle(2), Shape.Empty, Shape.Empty, Shape.Rect(3, 1.5)]
+[{"Circle":{"radius":2.0}},"Empty","Empty",{"Rect":{"width":3.0,"height":1.5}}]
+{"name":"root","children":[{"name":"a","children":[]},{"name":"b","children":[]}]}
+Box(item: null, more: [1, null]) {"item":null,"more":[1,null]}
+{} 4 none
+All(a: -128, b: null, c: 0.1, d: {"x": [1], "y": []}, e: {-3: true}, f: Json.Array([Json.Int(1), Json.Float(2), Json.Hash({"k": Json.String("v")})]))
+{"a":-128,"b":null,"c":0.1,"d":{"x":[1],"y":[]},"e":{"-3":true},"f":[1,2.0,{"k":"v"}]}
+true
+(nothing, bool true, int 12, float 12, float 100, float 9223372036854776000, text é, a: ; b: (()), int 0)
+Json.Array([Json.Null, Json.Bool(true), Json.Int(12), Json.Float(12), Json.Float(100), Json.Float(9223372036854776000), Json.String("é"), Json.Hash({"a": Json.Hash({}), "b": Json.Array([Json.Array([])])}), Json.Int(0)])
+[null,true,12,12.0,100.0,9.223372036854776e18,"é",{"a":{},"b":[[]]},0]
+{"a":1,"b":null}
+true 5 7 null 5
+42 [1, 2] {a => 0.25} Address(city: "Rome", zip: null)
+[9223372036854775807, -9223372036854775808, 0] [9223372036854775807,-9223372036854775808,0] [null,null]
+[0.1,100.0,-0.0,5e-324,null,1.2345678901234568e29] [0.1,16777216.0,null]
+true
+0 users
+JSON: [0].name is 3, and a String is needed at tests/run/json.zs:124:21
+JSON: [0] has no "age" at tests/run/json.zs:124:21
+JSON: [0].age is 256, which does not fit in a Byte at tests/run/json.zs:124:21
+JSON: [0].age is 1.0, and an Int is needed: it has no point and no exponent at tests/run/json.zs:124:21
+JSON: [0].home.zip is "75", and an Int is needed at tests/run/json.zs:124:21
+JSON: [0].home has no "city" at tests/run/json.zs:124:21
+JSON: [0].tags[2] is null, and a String is needed at tests/run/json.zs:124:21
+JSON: [0].score is an array, and a Float is needed at tests/run/json.zs:124:21
+JSON: the value is an object, and an array is needed at tests/run/json.zs:124:21
+JSON, line 3, column 8: `:` is needed here at tests/run/json.zs:124:21
+JSON, line 1, column 2: a value is needed here at tests/run/json.zs:124:21
+true Json.Int(1)
+[3, 3, 0, 15]

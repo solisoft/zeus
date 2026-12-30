@@ -6,6 +6,7 @@ use super::{Checker, Sig};
 use crate::ast::*;
 use crate::diag::{Diag, Span};
 use crate::ir::*;
+use crate::source::USED;
 
 /// A generic function with its types.
 pub struct Version {
@@ -29,7 +30,8 @@ pub type Types = Vec<(String, Option<Ty>)>;
 impl<'a> Checker<'a> {
     pub fn generic_names(&mut self, f: &FnDecl) {
         for (name, span) in self.type_names(&f.generics, f.outer) {
-            if !f.params.iter().any(|p| mentions(&p.ty, name)) {
+            // The checker itself decides the types of its own functions.
+            if !f.params.iter().any(|p| mentions(&p.ty, name)) && !self.is_own(*span) {
                 let msg = format!("no parameter has the type `{name}`, so a call cannot tell what it is");
                 self.err(Diag::new("E0213", *span, msg));
             }
@@ -75,7 +77,9 @@ impl<'a> Checker<'a> {
     /// `me` is the value that a method runs on.
     pub fn call_function(&mut self, f: usize, name: &str, args: &[&Expr], me: Option<TExpr>, span: Span) -> TExpr {
         let decl = self.fns.get(f).filter(|f| !f.generics.is_empty());
-        let mut types: Types = decl.map_or(Vec::new(), |f| f.generics.iter().map(|(n, _)| (n.clone(), None)).collect());
+        let mut types: Types = decl.map_or(Vec::new(), |f| {
+            f.generics.iter().map(|(n, _)| (n.clone(), (n == USED).then_some(Ty::Void))).collect()
+        });
         // `Stack<Int>` tells what `T` is in its methods.
         if let Some(Ty::Struct(s)) = me.as_ref().map(|me| &me.ty)
             && let Some((_, of)) = &self.structs[*s].of
