@@ -1,10 +1,12 @@
 # The steps of the model for one piece alone, on a graphics card. All the weights
 # go through it for each piece that the model writes: what counts is how fast the
 # card reads its memory, and how few times a loop has to wait for another one.
+import "card.zs"
 
 # A row of a table is cut in parts of `EACH` blocks of 32 numbers, that the card
-# reads side by side.
-const EACH = 4
+# reads side by side. Its memory likes this size best: a turn that reads 256 bytes
+# that follow gets them faster than two turns that read half of them.
+const EACH = 8
 
 # The squares of each block of `x`.
 def squares_of(squares: Float32[], x: Float32[], blocks: Int)
@@ -49,25 +51,30 @@ def level_one(out: Float32[], x: Float32[], squares: Float32[], by: Float32[], s
   end
 end
 
-# What each part of a row gives. The four blocks are read together: the memory of
-# a card gives 64 or 128 bytes at a time.
-def parts_of(sums: Float32[], small: Int8[], scales: Float16[], near: Int8[], steps: Float32[], rows: Int, parts: Int)
+# What each part of a row gives.
+def parts_of(
+  sums: Float32[],
+  small: Int8[],
+  scales: Float16[],
+  near: Int8[],
+  steps: Float32[],
+  rows: Int,
+  parts: Int,
+  wide: Int
+)
   gpu for row in 0...rows
     for p in 0...parts
-      q = row * parts + p
-      at = q * 128
-      from = p * 128
-      one = 0
-      two = 0
-      three = 0
-      four = 0
-      for i in 0...32
-        one += small[at + i] * near[from + i]
-        two += small[at + 32 + i] * near[from + 32 + i]
-        three += small[at + 64 + i] * near[from + 64 + i]
-        four += small[at + 96 + i] * near[from + 96 + i]
+      let sum: Float32 = 0
+      for s in 0...EACH
+        b = p * EACH + s
+        at = (row * wide + b) * 32
+        part = 0
+        for i in 0...32
+          part += small[at + i] * near[b * 32 + i]
+        end
+        sum += part.to_f32 * scales[row * wide + b] * steps[b]
       end
-      sums[q] = one.to_f32 * scales[q * 4] * steps[p * 4] + two.to_f32 * scales[q * 4 + 1] * steps[p * 4 + 1] + three.to_f32 * scales[q * 4 + 2] * steps[p * 4 + 2] + four.to_f32 * scales[q * 4 + 3] * steps[p * 4 + 3]
+      sums[row * parts + p] = sum
     end
   end
 end
@@ -152,51 +159,105 @@ def keep(kept: Float16[], room: Int, seen: Int, x: Float32[], groups: Int, part:
   end
 end
 
-# How well what each head asks goes with the answer of each piece so far. The
-# heads are by groups of `shared`, which have the same answers.
-def match_one(rows: Float32[], asked: Float32[], answered: Float16[], shared: Int, groups: Int, part: Int, room: Int, past: Int)
+# How well what each head asks goes with the answer of each piece so far, of which
+# there are `past`, and far below for the others up to `wide`. The heads are by
+# groups of `shared`, which have the same answers.
+def match_one(
+  rows: Float32[],
+  asked: Float32[],
+  answered: Float16[],
+  shared: Int,
+  groups: Int,
+  part: Int,
+  room: Int,
+  past: Int,
+  wide: Int
+)
   scale = 1 / part.to_f32.sqrt
   gpu for g in 0...groups
-    for u in 0...past
+    for u in 0...wide
       for h in 0...shared
         let sum: Float32 = 0
         for i in 0...part
           sum += asked[(g * shared + h) * part + i] * answered[(g * room + u) * part + i]
         end
-        rows[(g * shared + h) * past + u] = sum * scale
+        let score: Float32 = -1000000
+        score = sum * scale if u < past
+        rows[(g * shared + h) * wide + u] = score
       end
     end
   end
 end
 
-# From scores to parts that add up to 1, for each head.
-def chances_one(out: Float32[], rows: Float32[], past: Int, heads: Int)
-  gpu for h in 0...heads
+# From scores to parts that add up to 1, for each head. The pieces go by `BLOCK`,
+# that the card takes side by side: first the best score of each block.
+def bests_one(bests: Float32[], rows: Float32[], blocks: Int)
+  gpu for b in 0...blocks
     let best: Float32 = -1000000
-    for u in 0...past
-      best = [best, rows[h * past + u]].max
+    for i in 0...BLOCK
+      best = [best, rows[b * BLOCK + i]].max
     end
-    let sum: Float32 = 0
-    for u in 0...past
-      sum += Math.exp(rows[h * past + u] - best)
-    end
-    by = 1 / sum
-    for u in 0...past
-      out[h * past + u] = Math.exp(rows[h * past + u] - best) * by
+    bests[b] = best
+  end
+end
+
+# Then how likely each score is, next to the best one, and the sum of each block.
+def chances_one(rows: Float32[], sums: Float32[], bests: Float32[], blocks: Int, heads: Int)
+  gpu for h in 0...heads
+    for b in 0...blocks
+      let best: Float32 = -1000000
+      for i in 0...blocks
+        best = [best, bests[h * blocks + i]].max
+      end
+      let sum: Float32 = 0
+      for i in 0...BLOCK
+        chance = Math.exp(rows[(h * blocks + b) * BLOCK + i] - best)
+        rows[(h * blocks + b) * BLOCK + i] = chance
+        sum += chance
+      end
+      sums[h * blocks + b] = sum
     end
   end
 end
 
-# What the heads take from the pieces so far.
-def take_one(taken: Float32[], rows: Float32[], carried: Float16[], shared: Int, groups: Int, part: Int, room: Int, past: Int)
+# What the heads take from the pieces so far: first from each block of them.
+def take_one(
+  parts: Float32[],
+  rows: Float32[],
+  carried: Float16[],
+  shared: Int,
+  groups: Int,
+  part: Int,
+  room: Int,
+  blocks: Int
+)
+  gpu for g in 0...groups
+    for i in 0...part
+      for b in 0...blocks
+        for h in 0...shared
+          let sum: Float32 = 0
+          for u in 0...BLOCK
+            sum += rows[((g * shared + h) * blocks + b) * BLOCK + u] * carried[(g * room + b * BLOCK + u) * part + i]
+          end
+          parts[((g * part + i) * blocks + b) * shared + h] = sum
+        end
+      end
+    end
+  end
+end
+
+# Then from all of them, for chances that add up to 1.
+def taken_one(taken: Float32[], parts: Float32[], sums: Float32[], shared: Int, groups: Int, part: Int, blocks: Int)
   gpu for g in 0...groups
     for i in 0...part
       for h in 0...shared
         let sum: Float32 = 0
-        for u in 0...past
-          sum += rows[(g * shared + h) * past + u] * carried[(g * room + u) * part + i]
+        let all: Float32 = 0
+        for b in 0...blocks
+          sum += parts[((g * part + i) * blocks + b) * shared + h]
+          all += sums[(g * shared + h) * blocks + b]
         end
-        taken[(g * shared + h) * part + i] = sum
+        taken[(g * shared + h) * part + i] = sum / all
       end
     end
   end

@@ -1392,6 +1392,8 @@ It does the same for three loops, one in the other, when each turn of the first 
 
 Some cards multiply matrices of 16 by 16 numbers in one instruction. The product above takes it by itself when `a` and `b` are `Float16[]`, and so do numbers of 8 bits in blocks that each have a scale, as in [a language model](/docs/performance#a-language-model). These instructions round in their own way: a sum of products of `Float16` can have other last digits, even when all the numbers are whole.
 
+Leave a gap after each row of a large table when the rows are 1,024 bytes long, or another power of two above. The memory of a card is in several parts, which take turns every few hundred bytes, and rows that are so far apart all start in the same one. A table of 3,072 rows of 1,024 numbers of 8 bits, times 32 rows, takes 168 µs, and 85 when 128 bytes stay empty after each row: `xs[row * (1024 + 128) + j]`.
+
 To start a loop there and wait for it takes about 0.05 ms in a program and 0.2 in a browser, and the first trip of an array more. A loop that the cores do in less stays faster with `parallel for`.
 
 A program with many loops in a row does not wait for each one. When nothing in a loop can fail but an index at one of its ends, the cores look at these ends first, then the program sends the loop to the card and goes on. The next one takes about 0.01 ms to leave. The program waits when it reads an array that a loop has written. For this, keep to `Float32` numbers, to indexes that are sums and products of the counters, and to inner loops whose ends are not in an array. Read the arrays in the loop itself, and not in a function that it calls.

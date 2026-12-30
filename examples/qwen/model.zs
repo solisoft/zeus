@@ -7,10 +7,12 @@ import "gguf.zs"
 # How many pieces go through the model at a time.
 const TOGETHER = 256
 
-# A table of weights in 8 bits, with a scale for each 32 of them.
+# A table of weights in 8 bits, with a scale for each 32 of them: a block. `wide`
+# blocks go from a row to the next one, which is more than a row has: see `GAP`.
 struct Weights
   rows: Int
   columns: Int
+  wide: Int
   small: Int8[]
   scales: Float16[]
 
@@ -19,51 +21,60 @@ struct Weights
   def times(x: Float32[]) -> Float32[]
     count = x.length / @columns
     let out: Float32[] = Array.new(count * @rows, 0)
-    _on_cores(out, @small, @scales, x, @rows, @columns / 32, count)
+    _on_cores(out, @small, @scales, x, @rows, @columns / 32, @wide, count)
     out
   end
 
   # The same on the card, with what `shrink` gives.
   def multiplied(out: Float16[], near: Int8[], steps: Float32[], count: Int)
-    multiply(out, @small, @scales, near, steps, 1, @rows, @columns / 32, count, 0, count)
+    multiply(out, @small, @scales, near, steps, 1, @rows, @columns / 32, @wide, count, 0, count)
   end
 
   # The same for `groups` tables that have some rows already, and `room` for more.
   def carried(out: Float16[], near: Int8[], steps: Float32[], groups: Int, room: Int, start: Int, count: Int)
-    multiply(out, @small, @scales, near, steps, groups, @rows / groups, @columns / 32, room, start, count)
+    multiply(out, @small, @scales, near, steps, groups, @rows / groups, @columns / 32, @wide, room, start, count)
   end
 
   # And added to `out`.
   def added(out: Float32[], near: Int8[], steps: Float32[], count: Int)
-    multiply_more(out, @small, @scales, near, steps, @rows, @columns / 32, count)
+    multiply_more(out, @small, @scales, near, steps, @rows, @columns / 32, @wide, count)
   end
 
   # What each part of a row gives, for one piece alone.
   def parts(sums: Float32[], near: Int8[], steps: Float32[])
-    parts_of(sums, @small, @scales, near, steps, @rows, @columns / 32 / EACH)
+    parts_of(sums, @small, @scales, near, steps, @rows, @columns / 32 / EACH, @wide)
   end
 
   # One row, as it was before it was made small.
   def row(out: Float32[], to: Int, n: Int)
     for i in 0...@columns
-      at = n * @columns + i
+      at = n * @wide * 32 + i
       out[to + i] = @small[at] * @scales[at / 32]
     end
   end
 end
 
 # The cores are at their best with whole numbers.
-def _on_cores(out: Float32[], small: Int8[], scales: Float16[], x: Float32[], rows: Int, blocks: Int, count: Int)
+def _on_cores(
+  out: Float32[],
+  small: Int8[],
+  scales: Float16[],
+  x: Float32[],
+  rows: Int,
+  blocks: Int,
+  wide: Int,
+  count: Int
+)
   let near: Int8[] = Array.new(x.length, 0)
   let steps: Float32[] = Array.new(x.length / 32, 0)
   _shrink(x, near, steps)
   parallel for row in 0...rows
     let by: Float32[] = Array.new(blocks, 0)
     for b in 0...blocks
-      by[b] = scales[row * blocks + b]
+      by[b] = scales[row * wide + b]
     end
     for t in 0...count
-      out[t * rows + row] = _dot(small, row * blocks, by, near, steps, t * blocks, blocks)
+      out[t * rows + row] = _dot(small, row * wide, by, near, steps, t * blocks, blocks)
     end
   end
 end
@@ -134,7 +145,9 @@ struct Desk
   turned: Float32[]
   taken: Float32[]
   rows: Float32[]
-  chances: Float32[]
+  bests: Float32[]
+  totals: Float32[]
+  parts: Float32[]
   scores: Float32[]
 end
 
@@ -247,6 +260,7 @@ struct Model
   # One layer for one piece, after `seen` others.
   def _step(layer: Layer, seen: Int)
     past = seen + 1
+    spans = (past + BLOCK - 1) / BLOCK
     heads = @heads
     groups = @groups
     part = @part
@@ -265,9 +279,11 @@ struct Model
     turn_one(d.keep, d.answer, layer.answers_level, @small, @across, @along, part / 2, seen, groups)
     keep(layer.carried, @lines, seen, d.carry, groups, part)
     keep(layer.answered, @lines, seen, d.keep, groups, part)
-    match_one(d.rows, d.turned, layer.answered, heads / groups, groups, part, @lines, past)
-    chances_one(d.chances, d.rows, past, heads)
-    take_one(d.taken, d.chances, layer.carried, heads / groups, groups, part, @lines, past)
+    match_one(d.rows, d.turned, layer.answered, heads / groups, groups, part, @lines, past, spans * BLOCK)
+    bests_one(d.bests, d.rows, heads * spans)
+    chances_one(d.rows, d.totals, d.bests, spans, heads)
+    take_one(d.parts, d.rows, layer.carried, heads / groups, groups, part, @lines, spans)
+    taken_one(d.taken, d.parts, d.totals, heads / groups, groups, part, spans)
     shrink(d.near, d.steps, d.taken, heads * part / 32)
     layer.joins.parts(d.sums, d.near, d.steps)
     add_rows(x, d.sums, @width, heads * part / 32 / EACH)
@@ -288,7 +304,7 @@ struct Model
     count = pieces.length
     seen = @seen
     # The card multiplies matrices of 16 by 16: a table has some more at its ends.
-    across = [(count + BLOCK - 1) / BLOCK * BLOCK, 64].max
+    across = (count + BLOCK - 1) / BLOCK * BLOCK
     heads = @heads
     groups = @groups
     shared = heads / groups
@@ -499,24 +515,37 @@ def _chances(row: Float32[], scale: Float32)
   end
 end
 
-def _weights(file: Gguf, name: String) -> Weights
+# How many blocks to leave empty after a row. The memory of a card is in several
+# parts, that take turns every few hundred bytes: when the rows are 1,024 bytes
+# apart, all the ones that the card reads together are in the same part, and the
+# others wait. Four blocks more, 128 bytes, are enough to spread them; the widest
+# table goes better with eight.
+const GAP = 4
+
+def _weights(file: Gguf, name: String, gap: Int) -> Weights
   t = file.table(name)
   assert(t.kind == 8, "#{name} is not in 8 bits (Q8_0)")
   assert(t.sizes[0] % (32 * EACH) == 0, "#{name} has rows of #{t.sizes[0]} numbers: a multiple of #{32 * EACH} is needed")
-  count = t.count
-  let small: Int8[] = Array.new(count, 0)
-  let scales: Float16[] = Array.new(count / 32, 0)
+  rows = t.sizes[1]
+  blocks = t.sizes[0] / 32
+  wide = blocks + gap
+  let small: Int8[] = Array.new(rows * wide * 32, 0)
+  let scales: Float16[] = Array.new(rows * wide, 0)
   arena
-    bytes = file.bytes(t, count / 32 * 34)
-    parallel for b in 0...scales.length
-      at = b * 34
-      scales[b] = Float16.from_bytes([bytes[at], bytes[at + 1]])[0].to_f16
-      for i in 0...32
-        small[b * 32 + i] = ((bytes[at + 2 + i] ^ 128) - 128).to_i8
+    bytes = file.bytes(t, rows * blocks * 34)
+    parallel for row in 0...rows
+      for b in 0...wide
+        next if b >= blocks
+
+        at = (row * blocks + b) * 34
+        scales[row * wide + b] = Float16.from_bytes([bytes[at], bytes[at + 1]])[0].to_f16
+        for i in 0...32
+          small[(row * wide + b) * 32 + i] = ((bytes[at + 2 + i] ^ 128) - 128).to_i8
+        end
       end
     end
   end
-  Weights.new(rows: t.sizes[1], columns: t.sizes[0], small: small, scales: scales)
+  Weights.new(rows: rows, columns: t.sizes[0], wide: wide, small: small, scales: scales)
 end
 
 const CHUNK = 128
@@ -549,25 +578,26 @@ def model_of(file: Gguf, most: Int) -> Model
     layers.push(
       Layer.new(
         before: file.floats(at + "attn_norm.weight"),
-        asks: _weights(file, at + "attn_q.weight"),
-        answers: _weights(file, at + "attn_k.weight"),
-        carries: _weights(file, at + "attn_v.weight"),
+        asks: _weights(file, at + "attn_q.weight", GAP),
+        answers: _weights(file, at + "attn_k.weight", GAP),
+        carries: _weights(file, at + "attn_v.weight", GAP),
         asks_level: file.floats(at + "attn_q_norm.weight"),
         answers_level: file.floats(at + "attn_k_norm.weight"),
-        joins: _weights(file, at + "attn_output.weight"),
+        joins: _weights(file, at + "attn_output.weight", GAP),
         middle: file.floats(at + "ffn_norm.weight"),
-        gate: _weights(file, at + "ffn_gate.weight"),
-        up: _weights(file, at + "ffn_up.weight"),
-        down: _weights(file, at + "ffn_down.weight"),
+        gate: _weights(file, at + "ffn_gate.weight", GAP),
+        up: _weights(file, at + "ffn_up.weight", GAP),
+        down: _weights(file, at + "ffn_down.weight", 2 * GAP),
         answered: Array.new(lines * groups * part, 0),
         carried: Array.new(lines * groups * part, 0)
     )
     )
   end
-  pieces = _weights(file, "token_embd.weight")
+  # The card reads this one all at once, for one piece at a time.
+  pieces = _weights(file, "token_embd.weight", 0)
   # Small models use one table for both ways.
   out = pieces
-  out = _weights(file, "output.weight") if file.tables.has_key("output.weight")
+  out = _weights(file, "output.weight", 0) if file.tables.has_key("output.weight")
   width = file.int("qwen3.embedding_length")
   heads = file.int("qwen3.attention.head_count")
   # The widest row of numbers that a table takes, and the most sums of parts.
@@ -589,7 +619,9 @@ def model_of(file: Gguf, most: Int) -> Model
     turned: Array.new(heads * part, 0),
     taken: Array.new(wide, 0),
     rows: Array.new(heads * room, 0),
-    chances: Array.new(heads * room, 0),
+    bests: Array.new(heads * room / BLOCK, 0),
+    totals: Array.new(heads * room / BLOCK, 0),
+    parts: Array.new(heads * part * room / BLOCK, 0),
     scores: Array.new(out.rows, 0)
   )
   bench = Bench.new(

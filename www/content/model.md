@@ -83,12 +83,12 @@ zeus build examples/qwen/write.zs --native -o write
 ```
 
 ```text
-open: 0.49 s
+open: 0.6 s
 The capital of France is **Paris**.
-read 19 pieces, 403 a second; wrote 9, 83 a second
+read 19 pieces, 467 a second; wrote 9, 83 a second
 ```
 
-A piece is a word, or a part of one. The program is 1,700 lines of Zeus, and an executable of 1.2 MB, and takes 1.2 GB of memory. With a graphics card the model runs there, and on the cores without one.
+A piece is a word, or a part of one. The program is 1,900 lines of Zeus, and an executable of 1.2 MB, and takes 1.2 GB of memory. With a graphics card the model runs there, and on the cores without one.
 
 | File | |
 |---|---|

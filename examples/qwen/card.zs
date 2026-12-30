@@ -87,8 +87,8 @@ def shrink_gated(near: Int8[], steps: Float32[], x: Float16[], gate: Float16[], 
   end
 end
 
-# A table of weights times each row of `near`: `blocks` blocks of 32 numbers. What
-# comes out is `groups` tables of `room` rows, and these answers go after the `start`
+# A table of weights times each row of `near`: `blocks` blocks of 32 numbers, and
+# `wide` from one row of the weights to the next. What comes out is `groups` tables of `room` rows, and these answers go after the `start`
 # first rows of each.
 def multiply(
   out: Float16[],
@@ -99,6 +99,7 @@ def multiply(
   groups: Int,
   rows: Int,
   blocks: Int,
+  wide: Int,
   room: Int,
   start: Int,
   count: Int
@@ -108,13 +109,13 @@ def multiply(
       for t in 0...count
         let sum: Float32 = 0
         for b in 0...blocks
-          at = ((g * rows + row) * blocks + b) * 32
+          at = ((g * rows + row) * wide + b) * 32
           from = (t * blocks + b) * 32
           part = 0
           for i in 0...32
             part += small[at + i] * near[from + i]
           end
-          sum += part.to_f32 * scales[(g * rows + row) * blocks + b] * steps[t * blocks + b]
+          sum += part.to_f32 * scales[(g * rows + row) * wide + b] * steps[t * blocks + b]
         end
         out[(g * room + start + t) * rows + row] = sum.to_f16
       end
@@ -131,19 +132,20 @@ def multiply_more(
   steps: Float32[],
   rows: Int,
   blocks: Int,
+  wide: Int,
   count: Int
 )
   gpu for row in 0...rows
     for t in 0...count
       let sum: Float32 = 0
       for b in 0...blocks
-        at = (row * blocks + b) * 32
+        at = (row * wide + b) * 32
         from = (t * blocks + b) * 32
         part = 0
         for i in 0...32
           part += small[at + i] * near[from + i]
         end
-        sum += part.to_f32 * scales[row * blocks + b] * steps[t * blocks + b]
+        sum += part.to_f32 * scales[row * wide + b] * steps[t * blocks + b]
       end
       out[t * rows + row] += sum
     end
