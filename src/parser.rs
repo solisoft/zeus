@@ -642,13 +642,7 @@ impl<'a> Parser<'a> {
                 );
                 StmtKind::Return(if bare { None } else { Some(self.expr()?) })
             }
-            Tok::Kw("throw") => {
-                self.i += 1;
-                let name_span = self.prev();
-                let args = vec![self.expr()?];
-                let call = ExprKind::Call { name: "throw".into(), name_span, args };
-                StmtKind::Expr(Expr { kind: call, span: start.to(self.prev()) })
-            }
+            Tok::Kw("throw") => self.throw(Self::expr)?,
             Tok::Kw("break") => {
                 self.i += 1;
                 StmtKind::Break
@@ -674,6 +668,14 @@ impl<'a> Parser<'a> {
             _ => kind,
         };
         self.finish(kind, start)
+    }
+
+    fn throw(&mut self, text: fn(&mut Self) -> Res<Expr>) -> Res<StmtKind> {
+        self.i += 1;
+        let name_span = self.prev();
+        let args = vec![text(self)?];
+        let call = ExprKind::Call { name: "throw".into(), name_span, args };
+        Ok(StmtKind::Expr(Expr { kind: call, span: name_span.to(self.prev()) }))
     }
 
     fn finish(&mut self, kind: StmtKind, start: Span) -> Res<Stmt> {
@@ -754,7 +756,11 @@ impl<'a> Parser<'a> {
             self.or_skip(|p| {
                 // What is not a pattern may be the second line of the arm above.
                 let lines = |d: Diag| if arms.is_empty() || d.help.is_some() { d } else { d.help(LINES) };
-                let pat = p.pattern().map_err(lines)?;
+                let mut pats = vec![p.pattern().map_err(lines)?];
+                while p.eat_op("|") {
+                    p.newlines();
+                    pats.push(p.pattern()?);
+                }
                 let guard = if p.eat_kw("if") { Some(p.expr()?) } else { None };
                 p.op("=>").map_err(lines)?;
                 p.newlines();
@@ -769,7 +775,7 @@ impl<'a> Parser<'a> {
                     let braces = |d: Diag| if first == Tok::Op("{") { d.help(LINES) } else { d };
                     vec![p.open_stmt().map_err(braces)?]
                 };
-                arms.push(Arm { pat, guard, body });
+                arms.push(Arm { pats, guard, body });
                 if !p.eat_op(",") && !matches!(p.peek(), Tok::Newline | Tok::Kw("end")) {
                     return p.unexpected("`,` or the end of the line");
                 }
@@ -793,6 +799,10 @@ impl<'a> Parser<'a> {
                     let mut list = Vec::new();
                     while !self.eat_op(")") {
                         list.push(self.pattern()?);
+                        if self.peek() == &Tok::Op("|") {
+                            let d = Diag::new("E0101", self.span(), "`|` goes between two whole patterns");
+                            return Err(d.help("write `Shape.Circle(1) | Shape.Circle(2)`"));
+                        }
                         if self.peek() != &Tok::Op(")") {
                             self.op(",")?;
                         }
@@ -920,6 +930,9 @@ impl<'a> Parser<'a> {
             Tok::Op("*=") => Some(BinOp::Mul),
             Tok::Op("/=") => Some(BinOp::Div),
             Tok::Op("%=") => Some(BinOp::Rem),
+            Tok::Op("&=") => Some(BinOp::BitAnd),
+            Tok::Op("|=") => Some(BinOp::BitOr),
+            Tok::Op("^=") => Some(BinOp::BitXor),
             Tok::Op("<<=") => Some(BinOp::Shl),
             Tok::Op(">>=") => Some(BinOp::Shr),
             Tok::Op("??=") => {
@@ -1023,7 +1036,15 @@ impl<'a> Parser<'a> {
             chain += 1;
             self.room(chain)?;
             self.newlines();
-            let other = self.binary(0)?;
+            let other = if self.peek() == &Tok::Kw("throw") {
+                let start = self.span();
+                // A `rescue` after it is for the whole expression.
+                let kind = self.throw(|p| p.binary(0))?;
+                let s = self.finish(kind, start)?;
+                Expr { span: s.span, kind: ExprKind::Choice(Box::new(s)) }
+            } else {
+                self.binary(0)?
+            };
             let span = e.span.to(other.span);
             e = Expr { kind: ExprKind::OrElse(Box::new(e), Box::new(other)), span };
         }

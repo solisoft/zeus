@@ -99,7 +99,7 @@ statement   = block | simple [ ( "if" | "unless" ) expression ]
 simple      = "let" NAME [ ":" type ] "=" expression
             | "return" [ expression ] | "throw" expression | "break" | "next"
             | expression [ assign [ NEWLINE ] expression ]
-assign      = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "<<=" | ">>=" | "??="
+assign      = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" | "??="
 block       = choice
             | "while" expression NEWLINE lines "end"
             | "for" NAME "in" expression [ ( ".." | "..." ) expression ] NEWLINE lines "end"
@@ -116,14 +116,14 @@ when        = "when" test { "," [ NEWLINE ] test }
               ( "then" statement NEWLINE | NEWLINE lines )
 way         = statement NEWLINE | NEWLINE lines
 test        = expression [ ( ".." | "..." ) expression ]
-arm         = pattern [ "if" expression ] "=>" [ NEWLINE ]
+arm         = pattern { "|" [ NEWLINE ] pattern } [ "if" expression ] "=>" [ NEWLINE ]
               ( "begin" NEWLINE lines "end" | statement )
 pattern     = NAME "." NAME [ "(" [ pattern { "," pattern } [ "," ] ] ")" ]
             | VARIABLE | "nil" | "true" | "false" | TEXT | [ "-" ] ( INT | FLOAT )
 catch       = "catch" [ NAME | "(" NAME ")" ] NEWLINE lines
 finally     = "finally" NEWLINE lines
 
-expression  = or { "??" [ NEWLINE ] or } [ "rescue" [ NEWLINE ] expression ]
+expression  = or { "??" [ NEWLINE ] [ "throw" ] or } [ "rescue" [ NEWLINE ] expression ]
 or          = and { ( "or" | "||" ) [ NEWLINE ] and }
 and         = equality { ( "and" | "&&" ) [ NEWLINE ] equality }
 equality    = comparison { ( "==" | "!=" ) [ NEWLINE ] comparison }
@@ -374,7 +374,7 @@ lo lo true
 - `for c in text` gives the characters. `for k in h` gives the keys, in the order in which they came. The loop can delete keys, and fails when one is added.
 - `each`, `map` and the others that take a block do not visit what is added after they start. They stop earlier if the array becomes shorter. `next` and `break` work in the block of `each` and of `each_with_index`.
 - `case x` computes `x` once, and compares it with `==` to each value, in order, until one is equal. `a..b` and `a...b` test that `x` is between.
-- `match x` computes `x` once, and tries the patterns in order, then the `if` of the first that fits. All the values of the type must be covered, and no arm can be useless.
+- `match x` computes `x` once, and tries the patterns in order, then the `if` of the first that fits. An arm with several, as in `0 | 7`, fits when one of them does, and they name nothing. All the values of the type must be covered, and no arm can be useless.
 - An expression alone on its line is a call, or an error. What the call gives is lost.
 
 `if`, `unless`, `case`, `match` and `try` have a value where one is needed: that of the last expression of the way they take. Every way then gives a value of one type, or leaves.
@@ -454,7 +454,7 @@ A `T?` is used as a `T` only where the compiler knows that it is there. It knows
 
 A loop that assigns `nil` to `x`, or a block that does, makes it forget.
 
-`a ?? b` is a `T`, or a `T?` when `b` can be absent too.
+`a ?? b` is a `T`, or a `T?` when `b` can be absent too. `a ?? throw "…"` is a `T`.
 
 ## Errors
 

@@ -35,7 +35,7 @@
         { "name": "variable.other.constant.zeus", "match": "\\b[A-Z][A-Z0-9_]+\\b" },
         { "name": "entity.name.type.zeus", "match": "\\b[A-Z]\\w*" },
         { "name": "entity.name.function.zeus", "match": "\\b[a-z_]\\w*[?!]?(?=\\()" },
-        { "name": "keyword.operator.zeus", "match": "->|=>|\\?\\?=?|&&|\\|\\||<<=?|>>=?|[-+*/%<>=!]=?|[&|^]|\\.\\.\\.?" }
+        { "name": "keyword.operator.zeus", "match": "->|=>|\\?\\?=?|&&|\\|\\||<<=?|>>=?|[-+*/%<>=!&|^]=?|\\.\\.\\.?" }
       ]
     },
     "string": {

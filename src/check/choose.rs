@@ -233,22 +233,48 @@ impl Checker<'_> {
         for arm in arms {
             let mut found = Found::default();
             let value = if no_nil { self.inner(value.clone()) } else { value.clone() };
-            let mut shape = self.pattern(&arm.pat, value, &mut found);
-            if no_nil {
-                shape = shape.map(|s| Shape::Is(Case::Some, vec![s]));
-            }
-            no_nil |= arm.guard.is_none() && matches!(arm.pat.kind, PatKind::Nil) && matches!(ty, Ty::Opt(_));
-            match shape {
-                None => sound = false,
-                Some(shape) if sound => {
-                    if self.left(&above, std::slice::from_ref(&shape), std::slice::from_ref(&ty)).is_none() {
-                        let msg = "this arm never runs: the ones above take all its values";
-                        self.err(Diag::new("E0216", arm.pat.span, msg).help("remove it, or put it first"));
-                    } else if arm.guard.is_none() {
-                        above.push(vec![shape]);
-                    }
+            let mut shapes = Vec::new();
+            for pat in &arm.pats {
+                let mut one = Found::default();
+                let shape = self.pattern(pat, value.clone(), &mut one);
+                shapes.push((pat, shape.map(|s| if no_nil { Shape::Is(Case::Some, vec![s]) } else { s })));
+                if arm.pats.len() == 1 {
+                    found = one;
+                    break;
                 }
-                Some(_) => {}
+                if let Some((name, at, _)) = one.names.first() {
+                    let msg = format!("`{name}` would have no value when it is another pattern of this arm");
+                    self.err(Diag::new("E0216", *at, msg).help("write `_`, or an arm for each pattern"));
+                    sound = false;
+                }
+                // Nothing to test: this one takes all.
+                let test = one.tests.into_iter().fold(None, |all, t| Some(self.logic(true, all, t)));
+                let test = test.unwrap_or_else(|| self.plain(TKind::Bool(true), Ty::Bool, pat.span));
+                found.tests = vec![self.logic(false, found.tests.pop(), test)];
+            }
+            let nil = arm.pats.iter().any(|p| matches!(p.kind, PatKind::Nil));
+            no_nil |= arm.guard.is_none() && nil && matches!(ty, Ty::Opt(_));
+            let own = above.len();
+            for (pat, shape) in shapes {
+                match shape {
+                    None => sound = false,
+                    Some(shape) if sound => {
+                        if self.left(&above, std::slice::from_ref(&shape), std::slice::from_ref(&ty)).is_none() {
+                            let msg = if arm.pats.len() == 1 {
+                                "this arm never runs: the ones above take all its values"
+                            } else {
+                                "this pattern takes nothing: the ones before take all its values"
+                            };
+                            self.err(Diag::new("E0216", pat.span, msg).help("remove it, or put it first"));
+                        } else {
+                            above.push(vec![shape]);
+                        }
+                    }
+                    Some(_) => {}
+                }
+            }
+            if arm.guard.is_some() {
+                above.truncate(own);
             }
 
             self.scopes.push(HashMap::new());

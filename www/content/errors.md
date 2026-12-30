@@ -342,7 +342,7 @@ error[E0216]: this `match` forgets `Light.Orange`
   = help: add an arm, `Light.Orange => …`, or `_ => …` for all the others
 ```
 
-The names of the variants are better than `_`: when the enum gets a new one, the compiler shows each `match` that has to change. The same code reports an arm that never runs because the ones above it take all its values.
+The names of the variants are better than `_`: when the enum gets a new one, the compiler shows each `match` that has to change. The same code reports an arm that never runs because the ones above it take all its values, and a name in an arm with several patterns, `Light.Red | other => …`, which would not always have a value.
 
 ### E0217: what the graphics card does not have
 

@@ -288,18 +288,20 @@ impl Checker<'_> {
         })
     }
 
+    /// Is it a method of the struct whose method this is?
+    pub fn own_method(&self, name: &str) -> bool {
+        self.lookup("self").is_some_and(|v| self.method_of(&self.vars[v].ty, name).is_some())
+    }
+
     /// A function that does not exist, but a method has its name.
     pub fn method_named(&mut self, name: &str, at: Span) -> bool {
-        let Some(owner) = self.methods.iter().find(|(_, m)| m.contains_key(name)).map(|(t, _)| t.clone()) else {
-            return false;
-        };
-        let mine = match self.lookup("self").map(|v| &self.vars[v].ty) {
-            Some(Ty::Struct(s)) => Ty::Struct(self.origin(*s)) == owner,
-            _ => false,
-        };
+        let own = self.own_method(name).then(|| self.lookup("self").map(|v| self.vars[v].ty.clone())).flatten();
+        let owner = own.or_else(|| self.methods.iter().find(|(_, m)| m.contains_key(name)).map(|(t, _)| t.clone()));
+        let Some(owner) = owner else { return false };
+        let mine = self.own_method(name);
         let d = Diag::new("E0201", at, format!("`{name}` is a method of {}", self.name(&owner)));
         self.err(if mine {
-            d.help(format!("write `@{name}`")).fix(at, format!("@{name}"), false)
+            d.help(format!("write `@{name}`")).fix(at, format!("@{name}"), true)
         } else {
             d.help(format!("call it on a value: `x.{name}`"))
         });

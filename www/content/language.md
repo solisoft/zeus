@@ -341,6 +341,7 @@ A `match` tries its arms in order and runs the first that fits. The compiler ref
 | `n` | everything, with a name |
 | `_` | everything |
 
+- Several patterns can share an arm: `0 | 7 => "end"`, or `Shape.Circle | Shape.Empty => …`. They name nothing, since the value could be any of them.
 - After a pattern, `if` adds a condition: `n if n < 18 => …`. An arm with one does not count for the cases that are covered.
 - An arm runs one statement, on its line or on the next one. For several, write `=> begin`, the lines, and `end`.
 - A name in a pattern is a new variable, a copy that cannot be assigned. It cannot be a name that exists already: to compare with a variable, write `n if n == x`.
@@ -658,6 +659,7 @@ It knows it of variables only. Give a name to a field or to an element, then tes
 |---|---|
 | `x == nil`, `x.nil?`, `x != nil` | is it there? |
 | `x ?? other` | the value, or `other` in place of `nil` |
+| `x ?? throw "…"` | the value, or an error in place of `nil` |
 | `x ??= other` | assigns `other` when `x` is `nil` |
 | `x == 3` | `false` when `x` is `nil`: no test is needed to compare |
 

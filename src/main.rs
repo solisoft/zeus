@@ -173,6 +173,9 @@ fn run() -> Result<ExitCode, String> {
         Ok(Some(value))
     };
     let out = option("-o", "a file name")?.map(PathBuf::from);
+    if let Some(folder) = out.as_ref().filter(|out| out.is_dir()) {
+        return Err(format!("`{}` is a folder: `-o` needs the name of a file", folder.display()));
+    }
     let filter = option("--filter", "a text")?;
     let jobs = option("--jobs", "a number")?;
     if let Some(a) = args.iter().find(|a| a.starts_with('-') && !matches!(a.as_str(), "--help" | "-h" | "--version")) {

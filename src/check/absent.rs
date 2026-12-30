@@ -141,11 +141,24 @@ impl Checker<'_> {
                 };
                 self.err(Diag::new("E0215", a.span, msg).help(help));
             }
-            self.value(b, want);
+            if self.thrown(b).is_none() {
+                self.value(b, want);
+            }
             return self.bad(span);
         };
         let before = self.known.clone();
-        let second = self.value(b, Some(want.filter(|w| matches!(w, Ty::Opt(_))).unwrap_or(&t)));
+        let want = want.filter(|w| matches!(w, Ty::Opt(_))).unwrap_or(&t);
+        if let Some(els) = self.thrown(b) {
+            self.known = before;
+            let mut out = Vec::new();
+            let first = self.hold(first, &mut out);
+            let cond = self.is_there(&first, span);
+            out.push(TStmt::If { cond, then: Vec::new(), els });
+            let value = self.inner(first);
+            let (ty, reg) = (value.ty.clone(), value.reg);
+            return self.mk(TKind::Do(out, Box::new(value)), ty, reg, span);
+        }
+        let second = self.value(b, Some(want));
         self.known.retain(|v| before.contains(v));
         let ty = if matches!(second.ty, Ty::Opt(_)) { first.ty.clone() } else { *t };
         let second = self.coerce(second, &ty);
@@ -163,6 +176,14 @@ impl Checker<'_> {
         let result = self.read(var, span);
         let (ty, reg) = (result.ty.clone(), result.reg);
         self.mk(TKind::Do(out, Box::new(result)), ty, reg, span)
+    }
+
+    /// `throw …`, after a `??`.
+    fn thrown(&mut self, e: &Expr) -> Option<Vec<TStmt>> {
+        match &e.kind {
+            ExprKind::Choice(s) if matches!(s.kind, StmtKind::Expr(_)) => Some(self.block(std::slice::from_ref(s))),
+            _ => None,
+        }
     }
 
     // ---- what the tests have shown ------------------------------------------

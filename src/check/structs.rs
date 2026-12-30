@@ -62,7 +62,9 @@ impl<'a> Checker<'a> {
         let mut good = Vec::new();
         for (i, one) in all.iter().enumerate().skip(outer) {
             let (name, span) = one;
-            let taken = TYPES.contains(&name.as_str()) || self.structs.iter().any(|s| s.name == *name);
+            // The compiler's own functions do not know the structs of the program.
+            let own = self.src.files[self.src.file(span.start)].own;
+            let taken = TYPES.contains(&name.as_str()) || !own && self.structs.iter().any(|s| s.name == *name);
             if taken || all[..i].iter().any(|(n, _)| n == name) {
                 self.err(Diag::new("E0207", *span, format!("the type `{name}` already exists")));
             } else if !name.starts_with(|c: char| c.is_ascii_uppercase()) {

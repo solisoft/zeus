@@ -31,7 +31,7 @@ MEANING = re.compile("only `Struct.new` and `with` take named|takes a name, and 
 
 WORDS = """def end return if elsif else unless while for in break next let const struct arena import export extern
 true false nil and or not do self enum match case when try catch finally rescue throw""".split()
-SIGNS = """??= ... <<= >>= -> => .. ?? == != <= >= && || += -= *= /= %= << >> + - * / % < > = ! & | ^ ( ) [ ] { } , : . ?""".split()
+SIGNS = """??= ... <<= >>= -> => .. ?? == != <= >= && || += -= *= /= %= &= |= ^= << >> + - * / % < > = ! & | ^ ( ) [ ] { } , : . ?""".split()
 NUMBER = re.compile(r"0[xb][0-9A-Za-z_]+|[0-9][0-9_]*(\.[0-9][0-9_]*)?([eE][+-]?[0-9][0-9_]*)?")
 NAME = re.compile(r"@?[A-Za-z_][A-Za-z0-9_]*")
 VALUE = ("NAME", "INT", "FLOAT", "STRING", ")", "]", "}", "true", "false", "nil", "self", "return", "break", "next", "end")

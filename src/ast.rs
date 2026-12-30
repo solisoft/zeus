@@ -166,7 +166,8 @@ pub enum PatKind {
 
 #[derive(Debug, Clone)]
 pub struct Arm {
-    pub pat: Pat,
+    /// One of them is enough: `0 | 7 => …`.
+    pub pats: Vec<Pat>,
     pub guard: Option<Expr>,
     pub body: Vec<Stmt>,
 }

@@ -1447,7 +1447,11 @@ impl Checker<'_> {
         {
             let msg = format!("there is no variable `{n}` here");
             let d = Diag::new("E0201", span, msg).help(format!("the field is `@{n}`"));
-            return self.err(d.fix(span, format!("@{n}"), false));
+            return self.err(d.fix(span, format!("@{n}"), true));
+        }
+        if self.own_method(n) {
+            self.method_named(n, span);
+            return;
         }
         if let Some((decl, _)) = self.consts.get(n).and_then(|c| c.first()) {
             return self.out_of_sight(n, span, *decl, n.starts_with('_'));
