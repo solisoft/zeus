@@ -889,8 +889,9 @@ impl<'a> Gen<'a> {
                 turns = self.tmp(&format!("mul i64 {turns}, {count}"));
             }
         }
-        for (v, t) in &k.scalars {
-            let slot = self.vars[*v].clone();
+        for card::Scalar { var, path, ty: t } in &k.scalars {
+            let whole = self.m.fns[self.id].vars[*var].ty.clone();
+            let (_, slot) = self.field_ptr(whole, self.vars[*var].clone(), path);
             let x = self.load(t, &slot, "");
             numbers.push(match t {
                 Ty::Float32 => self.tmp(&format!("bitcast float {x} to i32")),

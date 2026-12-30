@@ -22,7 +22,7 @@ class Turn:
         self.r, self.names, self.writes, self.scalars, self.wrong = r, names, writes, scalars, wrong
         self.ints, self.floats, self.count = ["i", *scalars], [], 0
         if len(scalars) > 1:
-            self.floats = ["u", "v"]
+            self.floats = ["u", "v", "spot.x", "near(spot)"]
 
     def at(self, name):
         if name in self.writes:
@@ -356,6 +356,7 @@ def program(r):
         f"n = {n}",
         f"p = {r.randint(-5, 30)}",
         "let u: Float32 = 1.5",
+        "spot = Place.new(x: 2.75, y: -6)",
         "let v: Float16 = -2.25",
         "let k: Byte = 200",
         "let m: Int16 = -300",

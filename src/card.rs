@@ -38,9 +38,23 @@ impl Shared {
 /// then the length of each array.
 pub struct Kernel {
     pub code: String,
-    pub scalars: Vec<(usize, Ty)>,
+    pub scalars: Vec<Scalar>,
     pub arrays: Vec<Shared>,
     pub across: Option<Across>,
+}
+
+/// A number from outside: a variable, or a field of one.
+#[derive(PartialEq)]
+pub struct Scalar {
+    pub var: usize,
+    pub path: Vec<usize>,
+    pub ty: Ty,
+}
+
+impl Scalar {
+    fn name(&self) -> String {
+        self.path.iter().fold(format!("v{}", self.var), |name, n| format!("{name}_{n}"))
+    }
 }
 
 /// The loop inside a turn whose turns run at the same time too, by tiles of
@@ -180,8 +194,9 @@ pub fn kernel(m: &Module, f: &Func, p: &Parallel) -> Result<Kernel, Vec<Diag>> {
     }
     let mut code =
         String::from("struct U {\n  start: i32,\n  turns: u32,\n  wide: u32,\n  start2: i32,\n  turns2: u32,\n");
-    for (v, t) in &s.scalars {
-        let _ = writeln!(code, "  v{v}: {},", if matches!(t, Ty::Float32 | Ty::Float16) { "f32" } else { "i32" });
+    for x in &s.scalars {
+        let kind = if matches!(x.ty, Ty::Float32 | Ty::Float16) { "f32" } else { "i32" };
+        let _ = writeln!(code, "  {}: {kind},", x.name());
     }
     for i in 0..s.arrays.len() {
         let _ = writeln!(code, "  len{i}: u32,");
@@ -327,7 +342,7 @@ type Made = (usize, Vec<Option<usize>>);
 struct Shader<'a> {
     m: &'a Module,
     errors: Vec<Diag>,
-    scalars: Vec<(usize, Ty)>,
+    scalars: Vec<Scalar>,
     arrays: Vec<Shared>,
     structs: Vec<(usize, String)>,
     fns: Vec<(Made, String)>,
@@ -927,9 +942,27 @@ impl<'a> Shader<'a> {
         }
     }
 
+    /// A value from outside. The numbers of a struct come one by one.
+    fn given(&mut self, var: usize, path: Vec<usize>, ty: &Ty) -> String {
+        if let Ty::Struct(i) = ty {
+            let fields = self.m.structs[*i].fields.iter().enumerate();
+            let list: Vec<String> = fields.map(|(n, (_, t))| self.given(var, [&path[..], &[n]].concat(), t)).collect();
+            return format!("{}({})", self.name(ty), list.join(", "));
+        }
+        let x = Scalar { var, path, ty: ty.clone() };
+        let name = format!("u.{}", x.name());
+        if !self.scalars.contains(&x) {
+            self.scalars.push(x);
+        }
+        if *ty == Ty::Bool { format!("({name} != 0)") } else { name }
+    }
+
     fn expr(&mut self, b: &mut Body<'a>, e: &'a TExpr) -> String {
         if !matches!(e.ty, Ty::Array(_)) && !self.has(&e.ty, e.span) {
             return "0".into();
+        }
+        if let Some((var, path)) = from_outside(b, e) {
+            return self.given(var, path, &e.ty);
         }
         match &e.kind {
             TKind::Int(n) => match i32::try_from(*n) {
@@ -944,22 +977,7 @@ impl<'a> Shader<'a> {
                 if x.is_finite() { format!("{x:?}f") } else { format!("bitcast<f32>({}u + u.turns * 0u)", x.to_bits()) }
             }
             TKind::Bool(x) => x.to_string(),
-            TKind::Var(v) => match b.outside {
-                Some(own) if !own.contains(v) => {
-                    if !self.scalars.iter().any(|(s, _)| s == v) {
-                        if let Ty::Struct(_) = e.ty {
-                            return self.no(
-                                e.span,
-                                "the graphics card cannot see a struct from outside",
-                                "give the loop each number in a variable of its own",
-                            );
-                        }
-                        self.scalars.push((*v, e.ty.clone()));
-                    }
-                    if e.ty == Ty::Bool { format!("(u.v{v} != 0)") } else { format!("u.v{v}") }
-                }
-                _ => b.var(*v),
-            },
+            TKind::Var(v) => b.var(*v),
             TKind::Bin(op, l, r) => {
                 let v = self.list(b, &[l, r]);
                 let simple = match (op, &r.kind) {
@@ -1302,6 +1320,19 @@ fn returns(lines: &[TStmt]) -> bool {
     })
 }
 
+/// The variable from outside that this reads, or the field of one.
+fn from_outside(b: &Body, e: &TExpr) -> Option<(usize, Vec<usize>)> {
+    match &e.kind {
+        TKind::Var(v) => b.outside.is_some_and(|own| !own.contains(v)).then(|| (*v, Vec::new())),
+        TKind::Field(x, n) => {
+            let (v, mut path) = from_outside(b, x)?;
+            path.push(*n);
+            Some((v, path))
+        }
+        _ => None,
+    }
+}
+
 /// Does it go by equal steps when a variable counts? Not when it changes in
 /// another way, as with a variable of `set`.
 fn step(e: &TExpr, var: usize, set: &HashSet<usize>) -> Option<bool> {
@@ -1313,6 +1344,7 @@ fn step(e: &TExpr, var: usize, set: &HashSet<usize>) -> Option<bool> {
         TKind::Var(v) if *v == var => Some(true),
         TKind::Var(v) => (!set.contains(v)).then_some(false),
         TKind::Builtin(Builtin::ArrayLen, _) => Some(false),
+        TKind::Field(x, _) => matches!(x.kind, TKind::Var(v) if !set.contains(&v)).then_some(false),
         TKind::Bin(op @ (BinOp::Add | BinOp::Sub | BinOp::Mul), l, r) => {
             match (step(l, var, set)?, step(r, var, set)?) {
                 (true, true) if *op == BinOp::Mul => None,

@@ -1,6 +1,13 @@
 # The demos of the site. `<!-- demo water -->` in a page puts one there. Each has a
 # scene, public/js/demos/NAME.js, and a program in Zeus and in JavaScript.
 const DEMOS = {
+  "temple": {
+    "program": "temple",
+    "picture": "temple",
+    "unit": "frame",
+    "button": "Another day",
+    "label": "A Greek temple of marble, in the light of a sun that follows the pointer"
+  },
   "water": {
     "program": "ripples",
     "picture": "water",

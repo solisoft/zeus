@@ -777,7 +777,7 @@ fn runs_on_a_graphics_card() {
     }
     assert!(out.status.success(), "{}", text(&out.stderr));
     // The loops that it cannot compute come back, and only those.
-    assert_eq!(text(&out.stdout), "gpu.js: 14 on the card, 3 given back\n");
+    assert_eq!(text(&out.stdout), "gpu.js: 15 on the card, 3 given back\n");
     same("the card", &read(js + ".out"), &read(root("tests/run/gpu.out"))).unwrap();
 }
 
@@ -868,7 +868,7 @@ fn runs_in_webassembly() {
     // The demos of the site are what this compiler makes, and work as they are there.
     let (kept, fresh) = (root("www/public/js/zeus"), PathBuf::from(tmp.file("demos")));
     std::fs::create_dir(&fresh).unwrap();
-    for file in ["dust", "network", "ripples", "storm", "writer/scribe"] {
+    for file in ["dust", "network", "ripples", "storm", "temple", "writer/scribe"] {
         let name = file.rsplit('/').next().unwrap();
         let js = fresh.join(format!("{name}.js"));
         build(&format!("examples/{file}.zs"), &js.to_string_lossy(), "").unwrap();

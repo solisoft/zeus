@@ -2,6 +2,16 @@
 
 Zeus computes each picture here, in your browser, from a program compiled [to WebAssembly](/docs/browser). Choose JavaScript to run the same loops there. The time beside each name is measured on your machine.
 
+## A temple in the sun
+
+<!-- demo temple -->
+
+Move over the picture: the sun goes there. There is no model of this temple and no image of its stone. A function says how far a point is from the marble, and rays of light follow it: from your eye to the stone, then from there to the sun, to know what is in the shade. A second pass sends three more rays where an edge shows.
+
+The loop is `gpu for row in 0...height`, so [your graphics card](/docs/browser#the-graphics-card) computes the pixels, thousands at a time. Without one, all the cores do it with the same program. JavaScript has one core, and needs about a second for each picture.
+
+[`examples/temple.zs`](https://github.com/solisoft/zeus/blob/main/examples/temple.zs), and [the same in JavaScript](/js/plain/temple.js).
+
 ## A network that learns
 
 <!-- demo network -->

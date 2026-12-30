@@ -31,12 +31,14 @@
 
     const code = { zeus: ofZeus, plain: ofPlain };
     const still = window.matchMedia("(prefers-reduced-motion: reduce)");
-    let times = [], frame = 0, last = 0, told = 0, visible = false, begun = false;
+    let times = [], noted, frame = 0, last = 0, told = 0, visible = false, begun = false;
     const chosen = () => figure.querySelector("input:checked");
     const now = open({ canvas, pen, width, height, picture, code: () => code[chosen().value], wake, pointer });
 
     function tell(time, note) {
-      if (time - told < 300 || times.length < 15) return;
+      // The first ones are slower. Not when each takes a second.
+      const enough = times.length >= 15 || times.reduce((a, b) => a + b, 0) > 2000;
+      if (time - told < 300 || !enough) return;
       told = time;
       const sorted = times.toSorted((a, b) => a - b);
       const shown = figure.querySelector("input:checked ~ output");
@@ -50,6 +52,8 @@
         last = time;
         const [taken, note] = now.frame() ?? [];
         if (taken === undefined) return;
+        if (note !== noted) times = [];
+        noted = note;
         times.push(taken);
         if (times.length > 60) times.shift();
         tell(time, note);

@@ -376,26 +376,20 @@ print(xs)
 [0, 0.5, 1, 1.5]
 ```
 
-A struct from outside is refused as well: take its numbers before the loop. For an array of structs, use one array for each field.
+An array of structs is refused as well. Use one array for each field:
 
 ```zeus run
-struct Light
-  power: Float32
-  height: Float32
-end
-
-light = Light.new(power: 8, height: 2)
-let seen: Float32[] = Array.new(3, 0)
-power = light.power
-height = light.height
+let powers: Float32[] = [8, 6]
+let heights: Float32[] = [2, 1]
+let seen: Float32[] = Array.new(2, 0)
 gpu for i in 0...seen.length
-  seen[i] = power / (height * height + i.to_f32 * i)
+  seen[i] = powers[i] / (heights[i] * heights[i])
 end
 print(seen)
 ```
 
 ```output
-[2, 1.6, 1]
+[2, 6]
 ```
 
 A turn that builds a text or an array, that calls a function which calls itself, or that has a `try`, needs the cores: write `parallel for`.

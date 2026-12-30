@@ -90,4 +90,15 @@ const chance = (n, of) => Float32Array.from({ length: n }, (_, i) => ((i * 7919)
   assert.deepEqual(a.pixels, b.pixels);
   assert.equal(await a.cores, Number(process.env.ZEUS_THREADS));
 }
+{
+  const [a, b] = (await both("temple")).map(({ draw }) => {
+    const pixels = new Uint8ClampedArray(size * 4);
+    draw(pixels, width, 0.6, 0.8, 0.45, 0.3);
+    return pixels;
+  });
+  // A ray that touches an edge for one can miss it for the other.
+  const other = a.filter((x, i) => Math.abs(x - b[i]) > 3).length;
+  assert(new Set(a).size > 150);
+  assert(other < a.length / 50, `${other} of ${a.length} are not the same`);
+}
 console.log("demos ok");

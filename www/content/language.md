@@ -1180,7 +1180,7 @@ The card is there [in a browser](/docs/browser#the-graphics-card). Everywhere el
 A card is made for simple turns, all alike. In one, the compiler accepts:
 
 - `Float32`, `Bool`, `Int` and the [compact numbers](#compact-numbers), and structs of them made by the turn. There is no `Float`: write `i.to_f32 * 0.5`, or give a type to the variable.
-- Arrays of these numbers from outside, by the name of a variable. A turn makes no array, text or hash.
+- What is outside of the loop: these numbers, structs of them, and arrays of these numbers by the name of a variable. A turn makes no array, text or hash.
 - `if`, `while`, `for`, and calls of functions that follow the same rules. A function that calls itself is refused, and so is a `try`.
 - `sqrt`, `abs`, `floor`, `ceil`, `round`, `pow`, `min`, `max`, and the functions of `Math` but `cbrt`.
 

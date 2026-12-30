@@ -35,7 +35,7 @@ others = Array.new(n, 0)
 words = Array.new(n, "")
 pairs = Array.new(n, Pair.new(a: 1, b: 2))
 rows = [[1, 2], [3, 4], [5, 6], [7, 8]]
-pair = Pair.new(a: 1, b: 2)
+pair = Named.new(name: "a", x: 1)
 gpu for i in 0...n
   wide[i] = 1.0  #! E0217
 end
@@ -64,7 +64,7 @@ gpu for i in 0...n
   ints[i] = rows[i][0]  #! E0217
 end
 gpu for i in 0...n
-  xs[i] = pair.a  #! E0217
+  xs[i] = pair.name.length.to_f32  #! E0217
 end
 gpu for i in 0...n
   ints[i] = i + 3_000_000_000  #! E0217

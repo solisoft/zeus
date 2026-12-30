@@ -161,6 +161,7 @@ td:first-child { min-width: 11ch }
 /* ---- the demos ---- */
 .demo { margin: 0 0 26px }
 .demo canvas { display: block; width: 100%; height: auto; aspect-ratio: 840 / 520; border-radius: 4px; background: #1b2342 url(/images/water.webp) center / cover; touch-action: pan-y }
+.demo[data-demo="temple"] canvas { background-image: url(/images/temple.webp) }
 .demo figcaption { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 24px; min-height: 52px; padding-top: 10px }
 .demo:not(.live) figcaption { visibility: hidden }
 .demo fieldset { display: flex; flex-wrap: wrap; gap: 4px 24px; margin: 0; padding: 0; border: 0 }

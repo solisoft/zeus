@@ -99,6 +99,22 @@ def smooth(b: Float32[], out: Float32[], n: Int)
   end
 end
 
+# The numbers of a struct from outside go there one by one.
+struct Lamp
+  name: String
+  at: Point
+  on: Bool
+  steps: Int
+end
+
+def lit(lamp: Lamp, from: Point, out: Float32[])
+  gpu for i in 0...out.length
+    p = from.with(x: i.to_f32)
+    out[i] = far(lamp.at) + far(p) * lamp.at.y + lamp.steps
+    out[i] = 0 if i == 2 and lamp.on
+  end
+end
+
 let xs: Float32[] = Array.new(1000, 1)
 scale(xs, 2)
 scale(xs, 3)
@@ -119,6 +135,8 @@ near([1, 2, 3, 4, 5, 6, 7, 8, 10], table, out, 3)
 print(out)
 smooth(table, out, 3)
 print(out)
+lit(Lamp.new(name: "sun", at: Point.new(x: 3, y: 4), on: true, steps: 7), Point.new(x: 9, y: 0), table)
+print(table)
 
 # Every kind of array.
 let bytes: Byte[] = Array.new(10, 250)
