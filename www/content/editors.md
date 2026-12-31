@@ -14,13 +14,31 @@ It works while a file is not finished: a missing `end`, a quote that is still op
 
 ## Neovim
 
-`editors/nvim` of the [repository](https://github.com/solisoft/zeus) is a plugin for Neovim 0.11 and later. Give its folder in `init.lua`:
+`editors/nvim` of the [repository](https://github.com/solisoft/zeus) is a plugin for Neovim 0.11 and later.
+
+With LazyVim, which is the Neovim of Omarchy, or with lazy.nvim alone, put this in `~/.config/nvim/lua/plugins/zeus.lua` and start Neovim again:
+
+```text
+return {
+  {
+    "solisoft/zeus",
+    lazy = false,
+    config = function(plugin)
+      local dir = plugin.dir .. "/editors/nvim"
+      vim.opt.rtp:append(dir)
+      require("lazy.core.loader").packadd(dir)
+    end,
+  },
+}
+```
+
+Without a plugin manager, give the folder in `init.lua`. This line does nothing with lazy.nvim, which has loaded the plugins before:
 
 ```text
 vim.opt.runtimepath:append("~/zeus/editors/nvim")
 ```
 
-It starts the server when `zeus` is on the `PATH`. The keys are those of Neovim: `K` says what a name is, `grn` gives it another one, `grr` finds its uses, `gra` corrects.
+It starts the server when `zeus` is on the `PATH`. When nothing happens, `:checkhealth zeus` says what is missing: Neovim alone takes `.zs` files for another language. The keys are those of Neovim: `K` says what a name is, `grn` gives it another one, `grr` finds its uses, `gra` corrects.
 
 ## VS Code
 
@@ -30,7 +48,7 @@ The extension is in `editors/vscode`, and it is not in the Marketplace yet. To b
 cd zeus/editors/vscode
 npm install
 npm run package
-code --install-extension zeus-language-0.7.0.vsix
+code --install-extension zeus-language-*.vsix
 ```
 
 It looks for `zeus` on the `PATH`, then in `~/.local/bin` and `~/.cargo/bin`. The setting `zeus.path` names another one.

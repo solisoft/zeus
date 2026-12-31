@@ -611,3 +611,47 @@ fn survives_a_file_that_is_not_finished() {
     }
     e.quit();
 }
+
+/// Neovim takes `.zs` files for another language, unless the plugin is there.
+#[test]
+fn works_in_neovim() {
+    let version = Command::new("nvim").arg("--version").output().ok();
+    let version = version.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+    let minor = |v: &str| v.strip_prefix("NVIM v0.")?.split('.').next()?.parse::<u32>().ok();
+    if version.starts_with("NVIM v0.") && minor(&version).is_none_or(|n| n < 11) || !version.starts_with("NVIM") {
+        eprintln!("Neovim 0.11 is not here: the plugin is not tested");
+        return;
+    }
+    let folder = std::env::temp_dir().join(format!("zeus-nvim-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("a.zs"), "count = 3\ncount = 2.5\n").unwrap();
+    std::fs::write(
+        folder.join("ask.lua"),
+        "vim.wait(20000, function() return #vim.diagnostic.get(0) > 0 end, 20)
+        local d = vim.diagnostic.get(0)[1] or { lnum = -1, code = 'none' }
+        print(vim.bo.filetype, vim.b.current_syntax, d.lnum, d.code)
+        vim.cmd('checkhealth zeus')
+        print(table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), '\\n'))
+        vim.cmd('qa!')",
+    )
+    .unwrap();
+    let zeus = Path::new(env!("CARGO_BIN_EXE_zeus")).parent().unwrap();
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path = std::env::join_paths([zeus.to_path_buf()].into_iter().chain(std::env::split_paths(&path))).unwrap();
+    let plugin = Path::new(env!("CARGO_MANIFEST_DIR")).join("editors/nvim");
+    let out = Command::new("nvim")
+        .args(["--clean", "--headless", "--cmd"])
+        .arg(format!("lua vim.opt.rtp:append([[{}]])", plugin.display()))
+        .args(["a.zs", "-c", "luafile ask.lua"])
+        .current_dir(&folder)
+        .env("PATH", path)
+        .envs(["XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME"].map(|name| (name, folder.join(name))))
+        .output()
+        .unwrap();
+    // What a program without a screen says goes to its errors.
+    let said = String::from_utf8_lossy(&out.stderr).replace('\r', "");
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert!(said.starts_with("zeus zeus 1 E0202"), "{said}");
+    assert!(said.contains(&format!("zeus {}", env!("CARGO_PKG_VERSION"))) && said.contains("files are Zeus"), "{said}");
+    assert!(!said.contains("ERROR"), "{said}");
+}
