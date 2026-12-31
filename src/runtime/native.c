@@ -18,6 +18,22 @@ typedef struct { char *low, *high; } ZRange;
 #include "posix.c"
 #endif
 
+// Try a dot product without a branch on every multiply and add. The OR
+// checks all operands at once. With at most 2^21 terms below 2^42 each,
+// every partial sum fits in a signed Int. Unsigned arithmetic is defined
+// even when the guess fails. In that case the caller repeats the original
+// loop, so an overflow still reports the right operation and partial sum.
+int64_t zs_small_dot(const uint64_t *a, const uint64_t *b, uint64_t n, int64_t initial) {
+  const uint64_t limit = 1u << 21;
+  if (initial || n < 32 || n > limit || (a[0] | b[0]) >= limit) return -1;
+  uint64_t bits = 0, sum = 0;
+  for (uint64_t i = 0; i < n; i++) {
+    bits |= a[i] | b[i];
+    sum += (uint64_t)(uint32_t)a[i] * (uint32_t)b[i];
+  }
+  return bits < limit ? (int64_t)sum : -1;
+}
+
 static void breathe(void) {
 #if defined __x86_64__
   __builtin_ia32_pause();

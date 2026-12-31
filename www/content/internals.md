@@ -122,6 +122,10 @@ The same two copies of a loop serve for its numbers and for the arrays that it f
 - **Numbers with a bound.** `src/codegen/bounds.rs` finds the largest value of an expression from its operations: `(x * 31 + b) % 1000` always fits when `x` was less than 1000 before the loop, because each turn makes it so again.
 - **Pushes.** A loop that pushes at each turn asks for the room of all its elements before the first one. Then a `push` is a write and an addition. The loop first makes sure that two names are not those of the same array.
 
+For a native loop that only adds `a[i] * b[i]` to an `Int` starting at zero, `zs_small_dot` can check the operands while computing the sum. It combines their bits with OR. If the result is below 2²¹, every operand is nonnegative and below 2²¹. With at most 2²¹ products, even the largest partial sum is below 2⁶³. Otherwise Zeus discards the result and runs the checked loop.
+
+A strict comparison can prove a step safe even in a loop with another exit condition. In `while i < limit and x * x <= 4.0`, the single update `i += 1` fits because `i` is strictly below the largest integer when the body starts.
+
 None of this can change what a program does. A loop that hopes too much runs its careful copy, which stops at the right turn with the right line. The `turns` programs below are written to go wrong exactly there.
 
 ## How a short `if` is compiled

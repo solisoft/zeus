@@ -1,0 +1,8 @@
+268435328
+281474708275264
+268435339
+4194302 index 1 is out of bounds (length 1) at tests/turns/dot.zs:5:25
+264241008
+8854175620
+264241026 integer overflow: the result does not fit in an Int at tests/turns/dot.zs:5:16
+264241026 integer overflow: the result does not fit in an Int at tests/turns/dot.zs:5:7

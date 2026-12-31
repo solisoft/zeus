@@ -390,6 +390,44 @@ impl Gen<'_> {
         self.open(&go);
     }
 
+    /// Only speculate on a pure reduction, after both ranges have been
+    /// checked. No other statement may observe the speculative reads.
+    pub fn try_dot(&mut self, index: usize, n: &str, body: &[TStmt], stop: &str) {
+        if self.opts.wasm || self.opts.debug || !self.opts.overflow || self.held.is_some() || !self.apart.is_empty() {
+            return;
+        }
+        let [TStmt::Set { var, path, value }] = body else { return };
+        if !path.is_empty() || !matches!(value.kind, TKind::Bin(BinOp::Add, ..)) {
+            return;
+        }
+        let Some(product) = addend(*var, value) else { return };
+        let TKind::Bin(BinOp::Mul, l, r) = &product.kind else { return };
+        let array = |e: &TExpr| {
+            let TKind::Index(a, i) = &e.kind else { return None };
+            let TKind::Var(v) = a.kind else { return None };
+            (e.ty == Ty::Int
+                && matches!(a.ty, Ty::Array(_))
+                && matches!(i.kind, TKind::Var(k) if k == index)
+                && self.is_right(i))
+            .then_some(v)
+        };
+        let (Some(a), Some(b)) = (array(l), array(r)) else { return };
+        let [a, b] = [a, b].map(|v| {
+            let arr = self.tmp(&format!("load ptr, ptr {}", self.vars[v]));
+            self.header(&arr, 0)
+        });
+        let slot = self.vars[*var].clone();
+        let initial = self.tmp(&format!("load i64, ptr {slot}"));
+        let sum = self.tmp(&format!("call i64 @zs_small_dot(ptr {a}, ptr {b}, i64 {n}, i64 {initial})"));
+        let ok = self.tmp(&format!("icmp sge i64 {sum}, 0"));
+        let (done, retry) = (self.label("dot"), self.label("retry"));
+        self.branch(&ok, &done, &retry);
+        self.open(&done);
+        self.line(&format!("store i64 {sum}, ptr {slot}"));
+        self.jump(stop);
+        self.open(&retry);
+    }
+
     /// A `while`, twice when it can check once for all its turns.
     pub fn while_loop(&mut self, cond: &TExpr, body: &[TStmt]) {
         let stop = self.label("end");
@@ -457,7 +495,35 @@ impl Gen<'_> {
             self.sure = outer;
             self.open(&checked);
         }
+        // In `while i < limit and ...`, even an early exit leaves the
+        // unit step safe. Only use the guard when evaluating the other
+        // operand cannot change i. counted checks for writes in the body.
+        let mut proven = None;
+        if self.opts.fast
+            && let TKind::And(guard, rest) = &cond.kind
+            && let Some(c) = counted(guard, body)
+            && c.strict
+            && matches!(c.near.kind, TKind::Var(_))
+            && matches!(c.step.kind, TKind::Int(1))
+        {
+            let mut pure = true;
+            walk_expr(rest, &mut |node| {
+                pure &= matches!(
+                    node,
+                    Node::Expr(TExpr {
+                        kind: TKind::Var(_) | TKind::Int(_) | TKind::Float(_) | TKind::Bool(_) | TKind::Bin(..),
+                        ..
+                    })
+                );
+            });
+            if pure && self.sure.fits.insert(c.moves) {
+                proven = Some(c.moves);
+            }
+        }
         self.turns_of_while(cond, body, &stop);
+        if let Some(step) = proven {
+            self.sure.fits.remove(&(step as *const _));
+        }
         self.open(&stop);
     }
 

@@ -41,6 +41,7 @@ const HEADER: &str = "%str = type { ptr, i64 }
 declare void @zs_arena_open(ptr) nounwind
 declare void @zs_arena_close(ptr) nounwind
 declare noalias nonnull ptr @zs_array_new(ptr, i64, i64, i64) nounwind
+declare i64 @zs_small_dot(ptr, ptr, i64, i64) nounwind memory(argmem: read)
 declare void @zs_array_grow(ptr, i64) nounwind
 declare void @zs_array_room(ptr, i64, i64) nounwind
 declare void @zs_concat(ptr, ptr, ptr, i64) nounwind
@@ -1937,6 +1938,9 @@ impl<'a> Gen<'a> {
                     self.make_room(&once, &turns);
                     let outer = std::mem::replace(&mut self.sure, sure);
                     if totals.is_empty() {
+                        if a == "0" && !inclusive {
+                            self.try_dot(*var, &b, body, &stop);
+                        }
                         self.count(&slot, &last, &known, body, &stop);
                     } else {
                         self.totals(&totals, &slot, (&a, &last), &known, body, &stop);
