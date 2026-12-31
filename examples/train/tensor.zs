@@ -38,6 +38,10 @@ const OP_SOFTMAX_ROWS = 17
 const OP_CAUSAL_MASK = 18
 const OP_SLICE_COLS = 19
 const OP_CONCAT_COLS = 20
+const OP_MUL_ROW = 21
+const OP_GELU = 22
+const OP_ROPE = 23
+const OP_DROPOUT = 24
 
 # A single tensor node stored in a Tape.
 struct Node
@@ -195,7 +199,11 @@ struct Tape
     k = na.cols
     n = nb.cols
     let out: Float32[] = Array.new(m * n, 0)
-    _add_product(na.data, nb.data, out, m, k, n)
+    if m * k * n >= GPU_MATMUL_MIN and GPU.ready?
+      _set_product_gpu(na.data, nb.data, out, m, k, n)
+    else
+      _add_product(na.data, nb.data, out, m, k, n)
+    end
     @_push(OP_MATMUL, m, n, a, b, 0, [], out)
   end
 
@@ -376,6 +384,121 @@ struct Tape
     out
   end
 
+  # Multiply every row of `a` [rows, cols] elementwise by `b` [1, cols].
+  def mul_row(a: Int, b: Int) -> Int
+    na = @nodes[a]
+    nb = @nodes[b]
+    assert(nb.rows == 1 and nb.cols == na.cols)
+    rows = na.rows
+    cols = na.cols
+    let out: Float32[] = Array.new(na.data.length, 0)
+    for r in 0...rows
+      at = r * cols
+      for c in 0...cols
+        out[at + c] = na.data[at + c] * nb.data[c]
+      end
+    end
+    @_push(OP_MUL_ROW, rows, cols, a, b, 0, [], out)
+  end
+
+  # RMSNorm with learnable scale vector `gamma` [1, cols].
+  def rmsnorm_weighted(a: Int, gamma: Int, eps: Float) -> Int
+    @mul_row(@rmsnorm(a, eps), gamma)
+  end
+
+  # GELU activation (tanh approximation).
+  def gelu(a: Int) -> Int
+    na = @nodes[a]
+    let out: Float32[] = Array.new(na.data.length, 0)
+    c = 0.7978845608028654
+    for i in 0...out.length
+      x = na.data[i].to_f
+      u = c * (x + 0.044715 * x * x * x)
+      t = _safe_tanh(u)
+      out[i] = (0.5 * x * (1.0 + t)).to_f32
+    end
+    @_push(OP_GELU, na.rows, na.cols, a, -1, 0, [], out)
+  end
+
+  # Rotary Position Embeddings (RoPE) on [seq_len, dim] (`dim` must be even).
+  def rope(a: Int) -> Int
+    na = @nodes[a]
+    rows = na.rows
+    cols = na.cols
+    assert(cols % 2 == 0)
+    half = cols / 2
+    let out: Float32[] = Array.new(na.data.length, 0)
+    for r in 0...rows
+      at = r * cols
+      for p in 0...half
+        freq = 1.0 / 10000.0.pow((2 * p).to_f / cols.to_f)
+        angle = r.to_f * freq
+        cs = Math.cos(angle)
+        sn = Math.sin(angle)
+        x0 = na.data[at + p * 2].to_f
+        x1 = na.data[at + p * 2 + 1].to_f
+        out[at + p * 2] = (x0 * cs - x1 * sn).to_f32
+        out[at + p * 2 + 1] = (x0 * sn + x1 * cs).to_f32
+      end
+    end
+    @_push(OP_ROPE, rows, cols, a, -1, 0, [], out)
+  end
+
+  # Multi-head causal self-attention with per-head RoPE so every head gets all frequencies.
+  def multihead_causal_attention_rope(q: Int, k: Int, v: Int, heads: Int) -> Int
+    dim = @nodes[q].cols
+    assert(heads > 0 and dim % heads == 0)
+    width = dim / heads
+    assert(width % 2 == 0)
+    out = -1
+    for h in 0...heads
+      from = h * width
+      qh = @rope(@slice_cols(q, from, width))
+      kh = @rope(@slice_cols(k, from, width))
+      vh = @slice_cols(v, from, width)
+      part = @causal_attention(qh, kh, vh)
+      out = if h == 0
+        part
+      else
+        @concat_cols(out, part)
+      end
+    end
+    out
+  end
+
+  # Inverted dropout: returns `a` unchanged when `training` is false or `rate <= 0`.
+  def dropout(a: Int, rate: Float, seed: Int, training: Bool) -> Int
+    return a if not training or rate <= 0.0
+    assert(rate < 1.0)
+    na = @nodes[a]
+    scale = (1.0 / (1.0 - rate)).to_f32
+    let mask: Int[] = Array.new(na.data.length, 0)
+    let out: Float32[] = Array.new(na.data.length, 0)
+    s = _mix_seed(seed)
+    for i in 0...out.length
+      s = _lcg_next(s)
+      keep = s.to_f / 2_147_483_647.0 >= rate
+      if keep
+        mask[i] = 1
+        out[i] = na.data[i] * scale
+      end
+    end
+    @_push(OP_DROPOUT, na.rows, na.cols, a, -1, scale, mask, out)
+  end
+
+  # SwiGLU gated feed-forward block: silu(x @ w_gate) * (x @ w_up).
+  def swiglu(x: Int, w_gate: Int, w_up: Int) -> Int
+    @mul(@silu(@matmul(x, w_gate)), @matmul(x, w_up))
+  end
+
+  # LoRA linear layer: x @ w_frozen + scale * ((x @ a) @ b).
+  # Pass `w_frozen` via `tape.value(...)` so only low-rank `a` and `b` train.
+  def lora_linear(x: Int, w_frozen: Int, a: Int, b: Int, scale: Float) -> Int
+    base = @matmul(x, w_frozen)
+    delta = @scale(@matmul(@matmul(x, a), b), scale)
+    @add(base, delta)
+  end
+
   # Sum of all elements -> 1x1 tensor.
   def sum_all(a: Int) -> Int
     na = @nodes[a]
@@ -505,8 +628,13 @@ struct Tape
       m = na.rows
       k = na.cols
       cols = nb.cols
-      _add_product(n.grad, _turned(nb.data, k, cols), na.grad, m, cols, k) if na.requires_grad
-      _add_product(_turned(na.data, m, k), n.grad, nb.grad, k, m, cols) if nb.requires_grad
+      if m * k * cols >= GPU_MATMUL_MIN and GPU.ready?
+        _add_product_gpu_bt(n.grad, nb.data, na.grad, m, cols, k) if na.requires_grad
+        _add_product_gpu_at(na.data, n.grad, nb.grad, k, m, cols) if nb.requires_grad
+      else
+        _add_product(n.grad, _turned(nb.data, k, cols), na.grad, m, cols, k) if na.requires_grad
+        _add_product(_turned(na.data, m, k), n.grad, nb.grad, k, m, cols) if nb.requires_grad
+      end
     elsif op == OP_RELU
       na = @nodes[n.a]
       if na.requires_grad
@@ -672,6 +800,100 @@ struct Tape
           nb.grad[r * nb.cols + c] += n.grad[r * n.cols + na.cols + c] if nb.requires_grad
         end
       end
+    elsif op == OP_MUL_ROW
+      na = @nodes[n.a]
+      nb = @nodes[n.b]
+      for r in 0...n.rows
+        at = r * n.cols
+        for c in 0...n.cols
+          g = n.grad[at + c]
+          na.grad[at + c] += g * nb.data[c] if na.requires_grad
+          nb.grad[c] += g * na.data[at + c] if nb.requires_grad
+        end
+      end
+    elsif op == OP_GELU
+      na = @nodes[n.a]
+      if na.requires_grad
+        c = 0.7978845608028654
+        for i in 0...n.grad.length
+          x = na.data[i].to_f
+          u = c * (x + 0.044715 * x * x * x)
+          t = _safe_tanh(u)
+          sech2 = 1.0 - t * t
+          du = c * (1.0 + 3.0 * 0.044715 * x * x)
+          dy = 0.5 * (1.0 + t) + 0.5 * x * sech2 * du
+          na.grad[i] += n.grad[i] * dy.to_f32
+        end
+      end
+    elsif op == OP_ROPE
+      na = @nodes[n.a]
+      if na.requires_grad
+        half = n.cols / 2
+        for r in 0...n.rows
+          at = r * n.cols
+          for p in 0...half
+            freq = 1.0 / 10000.0.pow((2 * p).to_f / n.cols.to_f)
+            angle = r.to_f * freq
+            cs = Math.cos(angle)
+            sn = Math.sin(angle)
+            dy0 = n.grad[at + p * 2].to_f
+            dy1 = n.grad[at + p * 2 + 1].to_f
+            na.grad[at + p * 2] += (dy0 * cs + dy1 * sn).to_f32
+            na.grad[at + p * 2 + 1] += (-dy0 * sn + dy1 * cs).to_f32
+          end
+        end
+      end
+    elsif op == OP_DROPOUT
+      na = @nodes[n.a]
+      if na.requires_grad
+        scale = n.scalar
+        for i in 0...n.grad.length
+          na.grad[i] += n.grad[i] * scale if n.ids[i] == 1
+        end
+      end
+    end
+  end
+end
+
+# Dispatch large matrix multiplies to the graphics card (Vulkan / WebGPU).
+# Small matrices stay on the CPU to avoid dispatch overhead.
+const GPU_MATMUL_MIN = 16_777_216
+
+# out [m, n] = a [m, k] @ b [k, n] on the graphics card (4x4 shared-memory tiles).
+def _set_product_gpu(a: Float32[], b: Float32[], out: Float32[], m: Int, k: Int, n: Int)
+  gpu for i in 0...m
+    for j in 0...n
+      let sum: Float32 = 0
+      for r in 0...k
+        sum += a[i * k + r] * b[r * n + j]
+      end
+      out[i * n + j] = sum
+    end
+  end
+end
+
+# out [m, k] += a [m, cols] @ b^T [cols, k] on the graphics card (no transpose copy).
+def _add_product_gpu_bt(a: Float32[], b: Float32[], out: Float32[], m: Int, cols: Int, k: Int)
+  gpu for i in 0...m
+    for j in 0...k
+      let sum: Float32 = out[i * k + j]
+      for c in 0...cols
+        sum += a[i * cols + c] * b[j * cols + c]
+      end
+      out[i * k + j] = sum
+    end
+  end
+end
+
+# out [k, cols] += a^T [k, m] @ b [m, cols] on the graphics card (no transpose copy).
+def _add_product_gpu_at(a: Float32[], b: Float32[], out: Float32[], k: Int, m: Int, cols: Int)
+  gpu for i in 0...k
+    for j in 0...cols
+      let sum: Float32 = out[i * cols + j]
+      for r in 0...m
+        sum += a[r * k + i] * b[r * cols + j]
+      end
+      out[i * cols + j] = sum
     end
   end
 end
@@ -701,6 +923,95 @@ def _turned(a: Float32[], rows: Int, cols: Int) -> Float32[]
     end
   end
   out
+end
+
+# Safe tanh that saturates cleanly to -1 / +1 without NaN on large inputs.
+def _safe_tanh(x: Float) -> Float
+  return 1.0 if x > 20.0
+  return -1.0 if x < -20.0
+  e2 = Math.exp(2.0 * x)
+  (e2 - 1.0) / (e2 + 1.0)
+end
+
+# Prime-modulus LCG step.
+def _lcg_next(s: Int) -> Int
+  (s * 1_664_525 + 1_013_904_223) % 2_147_483_647
+end
+
+# 32-bit xor-shift-multiply mixer so consecutive seeds produce uncorrelated streams.
+def _mix_seed(seed: Int) -> Int
+  h = seed & 4_294_967_295
+  for _ in 0...2
+    h = ((h ^ (h >> 16)) * 73_244_475) & 4_294_967_295
+  end
+  h = (h ^ (h >> 16)) & 2_147_483_647
+  h = 1 if h == 0
+  h
+end
+
+# Sample one token index from row `row` of logits [*, cols] using temperature
+# and optional top-k truncation (`top_k <= 0` skips sorting and runs in O(cols)).
+# `temp <= 0` or `top_k == 1` returns greedy argmax.
+def sample_logits(data: Float32[], row: Int, cols: Int, temp: Float, top_k: Int, seed: Int) -> Int
+  at = row * cols
+  if temp <= 0.0 or top_k == 1
+    best = 0
+    for c in 1...cols
+      best = c if data[at + c] > data[at + best]
+    end
+    return best
+  end
+  r = _mix_seed(seed).to_f / 2_147_483_647.0
+  # Fast O(cols) path when no top-k truncation is requested.
+  if top_k <= 0 or top_k >= cols
+    best_val = data[at].to_f / temp
+    for c in 1...cols
+      v = data[at + c].to_f / temp
+      best_val = v if v > best_val
+    end
+    let probs: Float[] = Array.new(cols, 0.0)
+    denom = 0.0
+    for c in 0...cols
+      e = Math.exp(data[at + c].to_f / temp - best_val)
+      probs[c] = e
+      denom += e
+    end
+    acc = 0.0
+    for c in 0...cols
+      acc += probs[c] / denom
+      return c if r <= acc
+    end
+    return cols - 1
+  end
+  k = top_k
+  let order: Int[] = Array.new(cols, 0)
+  for c in 0...cols
+    order[c] = c
+  end
+  # Select top-k indices by partial selection sort.
+  for i in 0...k
+    best_pos = i
+    for j in (i + 1)...cols
+      best_pos = j if data[at + order[j]] > data[at + order[best_pos]]
+    end
+    tmp = order[i]
+    order[i] = order[best_pos]
+    order[best_pos] = tmp
+  end
+  best_val = data[at + order[0]].to_f / temp
+  let probs: Float[] = Array.new(k, 0.0)
+  denom = 0.0
+  for i in 0...k
+    e = Math.exp(data[at + order[i]].to_f / temp - best_val)
+    probs[i] = e
+    denom += e
+  end
+  acc = 0.0
+  for i in 0...k
+    acc += probs[i] / denom
+    return order[i] if r <= acc
+  end
+  order[k - 1]
 end
 
 # Create an empty autograd tape.

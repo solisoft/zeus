@@ -75,6 +75,61 @@ struct AdamW
       end
     end
   end
+
+  # Save AdamW step counter, per-tensor lengths, and moments (`m`, `v`) atomically via `.part`.
+  def save_state(path: String)
+    part = "#{path}.part"
+    let header: Int[] = [@done, @m.length]
+    for mk in @m
+      header.push(mk.length)
+    end
+    File.write(part, header.to_bytes)
+    for mk in @m
+      File.append(part, mk.to_bytes)
+    end
+    for vk in @v
+      File.append(part, vk.to_bytes)
+    end
+    File.rename(part, path)
+  end
+
+  # Validate header, tensor sizes, and file length completely before restoring state.
+  def load_state(path: String)
+    bytes = File.read(path).bytes
+    assert(bytes.length >= 16)
+    head = Int.from_bytes(bytes.slice(0, 16))
+    new_done = head[0]
+    count = head[1]
+    assert(new_done >= 0 and count == @m.length)
+    meta_bytes = (2 + count) * 8
+    assert(bytes.length >= meta_bytes)
+    sizes = Int.from_bytes(bytes.slice(16, meta_bytes))
+    expected_bytes = meta_bytes
+    for k in 0...count
+      assert(sizes[k] == @m[k].length)
+      expected_bytes += sizes[k] * 8
+    end
+    assert(bytes.length == expected_bytes)
+    # All checks passed: decode and commit state.
+    at = meta_bytes
+    for k in 0...count
+      last = at + sizes[k] * 4
+      loaded = Float32.from_bytes(bytes.slice(at, last))
+      for i in 0...sizes[k]
+        @m[k][i] = loaded[i]
+      end
+      at = last
+    end
+    for k in 0...count
+      last = at + sizes[k] * 4
+      loaded = Float32.from_bytes(bytes.slice(at, last))
+      for i in 0...sizes[k]
+        @v[k][i] = loaded[i]
+      end
+      at = last
+    end
+    @done = new_done
+  end
 end
 
 def adamw_for(weights: Float32[][], lr: Float, weight_decay: Float) -> AdamW

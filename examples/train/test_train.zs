@@ -90,6 +90,286 @@ test("gradients of embedding, sum_all, mean_all and the losses") do
   check_gradients([[3, 4]]) { |t, p| t.cross_entropy_rows(p[0], [2, 0, 1]) }
 end
 
+test("gradients of gelu, mul_row, rmsnorm_weighted, rope, swiglu, dropout and lora") do
+  check_gradients([[3, 4]]) { |t, p| weighed(t, t.gelu(p[0])) }
+  check_gradients([[3, 4], [1, 4]]) { |t, p| weighed(t, t.mul_row(p[0], p[1])) }
+  check_gradients([[3, 4], [1, 4]]) { |t, p| weighed(t, t.rmsnorm_weighted(p[0], p[1], 0.00001)) }
+  check_gradients([[4, 6]]) { |t, p| weighed(t, t.rope(p[0])) }
+  check_gradients([[3, 8], [3, 8], [3, 8]]) { |t, p| weighed(t, t.multihead_causal_attention_rope(p[0], p[1], p[2], 2)) }
+  check_gradients([[2, 3], [3, 4], [3, 4]]) { |t, p| weighed(t, t.swiglu(p[0], p[1], p[2])) }
+  check_gradients([[3, 4]]) { |t, p| weighed(t, t.dropout(p[0], 0.3, 42, true)) }
+  # LoRA: only x, a, and b receive gradients; w_frozen stays untouched.
+  frozen = numbers(12, 77)
+  check_gradients([[2, 3], [3, 2], [2, 4]]) do |t, p|
+    weighed(t, t.lora_linear(p[0], t.value(3, 4, frozen), p[1], p[2], 0.5))
+  end
+  # Dropout in eval mode is the exact identity node.
+  te = new_tape()
+  xe = te.value(2, 2, [1.0, 2.0, 3.0, 4.0])
+  assert_eq(te.dropout(xe, 0.5, 7, false), xe)
+end
+
+test("known values of rope, dropout, swiglu and lora_linear") do
+  # RoPE: row 0 is identity (angle=0); row 1 rotates pair (1, 0) by (cos(1), sin(1)).
+  tr = new_tape()
+  yr = tr.rope(tr.value(2, 2, [3.0, 4.0, 1.0, 0.0]))
+  dr = tr.nodes[yr].data
+  near(dr[0].to_f, 3.0, 0.0001)
+  near(dr[1].to_f, 4.0, 0.0001)
+  near(dr[2].to_f, Math.cos(1.0), 0.0001)
+  near(dr[3].to_f, Math.sin(1.0), 0.0001)
+
+  # Dropout at 0.5 actually drops elements, scales survivors by 2.0, and varies across seeds.
+  td = new_tape()
+  let ones: Float32[] = Array.new(64, 1.0).map { |x| x.to_f32 }
+  d1 = td.nodes[td.dropout(td.value(1, 64, ones), 0.5, 1, true)].data
+  d2 = td.nodes[td.dropout(td.value(1, 64, ones), 0.5, 2, true)].data
+  zeros = 0
+  diffs = 0
+  for i in 0...64
+    assert(d1[i] == 0 or d1[i] == 2)
+    zeros += 1 if d1[i] == 0
+    diffs += 1 if d1[i] != d2[i]
+  end
+  assert(zeros > 15 and zeros < 50)
+  assert(diffs > 15)
+
+  # SwiGLU: silu(2) * 3 for [[1]] @ [[2]] and [[1]] @ [[3]].
+  ts = new_tape()
+  ys = ts.swiglu(ts.value(1, 1, [1.0]), ts.value(1, 1, [2.0]), ts.value(1, 1, [3.0]))
+  near(ts.nodes[ys].data[0].to_f, 2.0 / (1.0 + Math.exp(-2.0)) * 3.0, 0.0001)
+
+  # LoRA: base (1*10) + scale (0.5) * (1*2*3) = 13.0.
+  tl = new_tape()
+  yl = tl.lora_linear(tl.value(1, 1, [1.0]), tl.value(1, 1, [10.0]), tl.value(1, 1, [2.0]), tl.value(1, 1, [3.0]), 0.5)
+  near(tl.nodes[yl].data[0].to_f, 13.0, 0.0001)
+
+  # RMSNorm weighted: x = [3, 4] -> rms = sqrt(12.5); gamma = [2, 10].
+  tn = new_tape()
+  yn = tn.rmsnorm_weighted(tn.value(1, 2, [3.0, 4.0]), tn.value(1, 2, [2.0, 10.0]), 0.0)
+  rms = 12.5.sqrt
+  near(tn.nodes[yn].data[0].to_f, 6.0 / rms, 0.0001)
+  near(tn.nodes[yn].data[1].to_f, 40.0 / rms, 0.0001)
+
+  # Dropout across 160 consecutive seeds must not pin or skip any slot.
+  let counts: Int[] = Array.new(64, 0)
+  for s in 1..160
+    tdd = new_tape()
+    dd = tdd.nodes[tdd.dropout(tdd.value(1, 64, ones), 0.25, s, true)].data
+    for i in 0...64
+      counts[i] += 1 if dd[i] == 0
+    end
+  end
+  for i in 0...64
+    assert(counts[i] > 5 and counts[i] < 80, "slot #{i} dropped #{counts[i]}/160 times")
+  end
+end
+
+# Explicit reference for multi-head causal attention with per-head RoPE.
+def attend_rope(q: Float32[], k: Float32[], v: Float32[], rows: Int, dim: Int, heads: Int) -> Float[]
+  width = dim / heads
+  half = width / 2
+  let qr: Float[] = Array.new(rows * dim, 0.0)
+  let kr: Float[] = Array.new(rows * dim, 0.0)
+  for r in 0...rows
+    for h in 0...heads
+      at = r * dim + h * width
+      for p in 0...half
+        freq = 1.0 / 10000.0.pow((2 * p).to_f / width.to_f)
+        angle = r.to_f * freq
+        cs = Math.cos(angle)
+        sn = Math.sin(angle)
+        qx0 = q[at + p * 2].to_f
+        qx1 = q[at + p * 2 + 1].to_f
+        qr[at + p * 2] = qx0 * cs - qx1 * sn
+        qr[at + p * 2 + 1] = qx0 * sn + qx1 * cs
+        kx0 = k[at + p * 2].to_f
+        kx1 = k[at + p * 2 + 1].to_f
+        kr[at + p * 2] = kx0 * cs - kx1 * sn
+        kr[at + p * 2 + 1] = kx0 * sn + kx1 * cs
+      end
+    end
+  end
+  let out: Float[] = Array.new(rows * dim, 0.0)
+  for row in 0...rows
+    for h in 0...heads
+      let parts: Float[] = []
+      for other in 0..row
+        dot = 0.0
+        for c in h * width...(h + 1) * width
+          dot += qr[row * dim + c] * kr[other * dim + c]
+        end
+        parts.push(Math.exp(dot / width.to_f.sqrt))
+      end
+      for other in 0..row
+        for c in h * width...(h + 1) * width
+          out[row * dim + c] += parts[other] / parts.sum * v[other * dim + c].to_f
+        end
+      end
+    end
+  end
+  out
+end
+
+test("multihead_causal_attention_rope, against its definition") do
+  q = numbers(24, 1)
+  k = numbers(24, 2)
+  v = numbers(24, 3)
+  t = new_tape()
+  y = t.multihead_causal_attention_rope(t.value(3, 8, q), t.value(3, 8, k), t.value(3, 8, v), 2)
+  want = attend_rope(q, k, v, 3, 8, 2)
+  for i in 0...24
+    near(t.nodes[y].data[i].to_f, want[i], 0.00001)
+  end
+end
+
+test("sample_logits handles greedy, top-k, uniformity and fast no-top-k path") do
+  let logits: Float32[] = [0.1, 3.5, 1.2, 2.8, -1.0]
+  assert_eq(sample_logits(logits, 0, 5, 0.0, 0, 1), 1)
+  assert_eq(sample_logits(logits, 0, 5, 1.0, 1, 1), 1)
+  for s in 1...40
+    tok = sample_logits(logits, 0, 5, 1.2, 2, s)
+    assert(tok == 1 or tok == 3)
+  end
+
+  # Uniform distribution over 100 equal logits must hit many distinct tokens on consecutive seeds.
+  let flat: Float32[] = Array.new(100, 0.0).map { |x| x.to_f32 }
+  let seen: Bool[] = Array.new(100, false)
+  for s in 1...40
+    seen[sample_logits(flat, 0, 100, 1.0, 0, s)] = true
+  end
+  distinct = 0
+  for ok in seen
+    distinct += 1 if ok
+  end
+  assert(distinct >= 20, "expected >= 20 distinct draws, got #{distinct}")
+
+  # Low temperature concentrates strongly on the max logit; high temperature spreads out.
+  let skewed: Float32[] = [0.0, 1.0, 2.0, -100.0]
+  cold_top = 0
+  hot_top = 0
+  cold_k = 0
+  hot_k = 0
+  for s in 1...60
+    cold_top += 1 if sample_logits(skewed, 0, 4, 0.2, 0, s) == 2
+    hot_top += 1 if sample_logits(skewed, 0, 4, 5.0, 0, s) == 2
+    tk_cold = sample_logits(skewed, 0, 4, 0.2, 3, s)
+    tk_hot = sample_logits(skewed, 0, 4, 5.0, 3, s)
+    assert(tk_cold != 3 and tk_hot != 3)
+    cold_k += 1 if tk_cold == 2
+    hot_k += 1 if tk_hot == 2
+  end
+  assert(cold_top > 50 and hot_top < 35, "expected cold_top (#{cold_top}) > 50 and hot_top (#{hot_top}) < 35")
+  assert(cold_k > 50 and hot_k < 35, "expected cold_k (#{cold_k}) > 50 and hot_k (#{hot_k}) < 35")
+
+  # Non-zero row offset selects from the right row.
+  let two_rows: Float32[] = [5.0, 0.0, 0.0, 0.0, 0.0, 0.0, 4.0, 3.0, -100.0, -100.0]
+  assert_eq(sample_logits(two_rows, 0, 5, 0.0, 0, 1), 0)
+  assert_eq(sample_logits(two_rows, 1, 5, 0.0, 0, 1), 1)
+  for s in 1...30
+    tok = sample_logits(two_rows, 1, 5, 1.0, 2, s)
+    assert(tok == 1 or tok == 2)
+  end
+end
+
+test("AdamW save_state and load_state restore state and reject mismatched shapes") do
+  path = "#{getenv("TMPDIR") ?? "."}/zeus-adamw-#{(clock() * 1_000_000.0).to_i}.bin"
+  let wa: Float32[][] = [[2.0, -1.0], [3.0]]
+  oa = adamw_for(wa, 0.1, 0.01)
+  arena
+    ta = new_tape()
+    pa = ta.param(1, 2, wa[0])
+    pb = ta.param(1, 1, wa[1])
+    ta.nodes[pa].grad[0] = 0.5
+    ta.nodes[pa].grad[1] = -0.25
+    ta.nodes[pb].grad[0] = 1.0
+    oa.step(ta)
+  end
+  oa.save_state(path)
+
+  let wb: Float32[][] = [[2.0, -1.0], [3.0]]
+  ob = adamw_for(wb, 0.1, 0.01)
+  ob.load_state(path)
+  assert_eq(ob.done, oa.done)
+  assert_eq(ob.m[0], oa.m[0])
+  assert_eq(ob.v[1], oa.v[1])
+
+  # Mismatched layout ([1, 2] instead of [2, 1]) must fail without changing `done`, `m`, or `v`.
+  let wc: Float32[][] = [[0.0], [0.0, 0.0]]
+  oc = adamw_for(wc, 0.1, 0.01)
+  oc.done = 7
+  oc.m[0][0] = 9.0
+  oc.m[1][0] = -3.0
+  oc.v[1][1] = 4.0
+  failed = false
+  try
+    oc.load_state(path)
+  catch
+    failed = true
+  end
+  File.delete(path)
+  assert(failed)
+  assert_eq(oc.done, 7)
+  assert_eq(oc.m[0], [9.0])
+  assert_eq(oc.m[1], [-3.0, 0.0])
+  assert_eq(oc.v[1], [0.0, 4.0])
+end
+
+test("large non-square matmul (250x300x260) matches direct product in forward and backward") do
+  m = 250
+  k = 300
+  n = 260
+  a = rand_weights(m, k, 11)
+  b = rand_weights(k, n, 23)
+  tg = rand_weights(m, n, 37)
+  arena
+    t = new_tape()
+    ta = t.param(m, k, a)
+    tb = t.param(k, n, b)
+    y = t.matmul(ta, tb)
+    loss = t.sum_all(t.mul(y, t.value(m, n, tg)))
+    t.backward(loss)
+
+    # Verify forward at origin, off-diagonal, and last element.
+    y_rows = [0, 17, m - 1]
+    y_cols = [0, 213, n - 1]
+    for idx in 0...3
+      r = y_rows[idx]
+      c = y_cols[idx]
+      let dot: Float = 0.0
+      for p in 0...k
+        dot += a[r * k + p].to_f * b[p * n + c].to_f
+      end
+      near(t.nodes[y].data[r * n + c].to_f, dot, 0.0001 + dot.abs * 0.001)
+    end
+
+    # Verify dA and dB at off-diagonal positions against exact sums (dL/dy = tg).
+    da_rows = [0, 42, 189]
+    da_cols = [0, 137, 271]
+    for idx in 0...3
+      r = da_rows[idx]
+      p = da_cols[idx]
+      let expected: Float = 0.0
+      for c in 0...n
+        expected += tg[r * n + c].to_f * b[p * n + c].to_f
+      end
+      near(t.nodes[ta].grad[r * k + p].to_f, expected, 0.00001 + expected.abs * 0.001)
+    end
+
+    db_rows = [0, 19, 255]
+    db_cols = [0, 203, 241]
+    for idx in 0...3
+      p = db_rows[idx]
+      c = db_cols[idx]
+      let expected: Float = 0.0
+      for r in 0...m
+        expected += a[r * k + p].to_f * tg[r * n + c].to_f
+      end
+      near(t.nodes[tb].grad[p * n + c].to_f, expected, 0.00001 + expected.abs * 0.001)
+    end
+  end
+end
+
 test("a tensor that is used twice gets both gradients") do
   check_gradients([[2, 2]]) { |t, p| weighed(t, t.matmul(p[0], t.add(p[0], p[0]))) }
 end
