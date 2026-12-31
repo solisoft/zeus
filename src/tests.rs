@@ -75,6 +75,7 @@ fn tests_of(
         }
         let f = FnDecl {
             kind: FnKind::Normal,
+            pure: false,
             // What messages and `zeus context` say of it.
             name: format!("{PREFIX}{title:?}"),
             name_span: *at,

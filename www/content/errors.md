@@ -409,6 +409,40 @@ print(seen)
 
 A turn that builds a text or an array, that calls a function which calls itself, or that has a `try`, needs the cores: write `parallel for`.
 
+### E0218: a side effect in a `pure` function
+
+A function marked `pure` cannot print, read or change the system (`File`, `clock()`, `Math.random`), use `keep` state, call C (`extern`), or change a parameter or field it receives, even through another function it calls. A block passed to a `pure` function counts its own side effects for the caller that wrote it.
+
+```zeus E0218
+pure def twice(x: Int) -> Int
+  print(x)
+  x * 2
+end
+```
+
+```error
+error[E0218]: `twice` is marked `pure`, but it prints
+ --> main.zs:1:1
+  |
+1 | pure def twice(x: Int) -> Int
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: remove `pure`, or move the side effect to its caller
+```
+
+Move the call to `print` to the caller so the function only computes the result.
+
+```zeus run
+pure def twice(x: Int) -> Int
+  x * 2
+end
+
+print(twice(21))
+```
+
+```output
+42
+```
+
 ## Flow
 
 ### E0205: a function or a block that can end without a result

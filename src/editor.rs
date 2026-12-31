@@ -293,7 +293,7 @@ impl Look {
                 // `@x` has two parts: the field starts after the `@`.
                 Err(i) => match self.uses.all.get(i) {
                     Some(u) if name.starts_with('@') && u.at.start == t.span.start + 1 => Color::Name(u.kind),
-                    _ if matches!(name.as_str(), "keep" | "parallel" | "gpu" | "begin" | "then" | "fn") => {
+                    _ if matches!(name.as_str(), "keep" | "parallel" | "gpu" | "pure" | "begin" | "then" | "fn") => {
                         Color::Keyword
                     }
                     _ if matches!(name.as_str(), "test" | "it" | "describe" | "context") => Color::Name(Kind::Function),

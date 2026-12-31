@@ -7,6 +7,7 @@ What each version brings, the newest first.
 - A loop that adds `a[i] * b[i]` in an `Int` [checks all the numbers together](/docs/internals#what-else-a-loop-checks-once) when they are small and not negative. `dot` takes 65 ms instead of 133, where C takes 114.
 - `while i < n and …` no longer checks that `i += 1` fits. The Mandelbrot of the [benchmarks](/docs/benchmarks) takes 37 ms instead of 39.
 - [Native benchmarks](/docs/benchmarks) compares Zeus with C, Rust and Blood on four programs.
+- [`pure` functions](/docs/language#pure-functions) (`pure def` and `pure export def`) prove that a function has no external side effects and does not mutate its parameters or fields (`E0218`). `pure` is contextual and stays usable as a variable name.
 
 ## 1.3.0, December 30, 2026
 

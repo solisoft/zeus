@@ -156,15 +156,80 @@ fn checked(c: &mut Checker, prog: &Program) -> Result<Module, Vec<Diag>> {
     spread_effects(&mut fns);
     find_recursion(&mut fns);
     let m = Module { structs: std::mem::take(&mut c.structs), fns };
-    let mut races = crate::writes::races(&m);
-    races.extend(crate::card::refused(&m));
-    if races.is_empty() {
+    let mut errs = check_pure(&m);
+    errs.extend(crate::writes::races(&m));
+    errs.extend(crate::card::refused(&m));
+    if errs.is_empty() {
         return Ok(m);
     }
     // The versions of a function have the same ones.
-    races.sort_by_key(|d| d.span.start);
-    races.dedup_by(|a, b| a.span == b.span && a.message == b.message);
-    Err(races)
+    errs.sort_by_key(|d| d.span.start);
+    errs.dedup_by(|a, b| a.span == b.span && a.message == b.message);
+    Err(errs)
+}
+
+/// Refuse external side effects and parameter/field mutations in any function declared `pure`.
+fn check_pure(m: &Module) -> Vec<Diag> {
+    let details = crate::writes::details(m);
+    let mut seen = BTreeSet::new();
+    let mut errs = Vec::new();
+    for (i, f) in m.fns.iter().enumerate() {
+        if !f.pure {
+            continue;
+        }
+        let e = f.effects;
+        let mut what = Vec::new();
+        if e.prints {
+            what.push("prints");
+        }
+        if e.reads_system {
+            what.push("reads the system");
+        }
+        if e.changes_system {
+            what.push("changes the system");
+        }
+        if e.keeps {
+            what.push("uses `keep` state");
+        }
+        if e.calls_c {
+            what.push("calls C (`extern`)");
+        }
+        let field_mut = f.method.as_ref().is_some_and(|me| !me.changes.is_empty());
+        let written_at = details[i].iter().find_map(|d| match d {
+            Some((span, false)) => Some(*span),
+            _ => None,
+        });
+        let lost_info = details[i].iter().enumerate().find_map(|(p, d)| match d {
+            Some((span, true)) => Some((*span, matches!(f.params[p].1, Ty::Array(_)))),
+            _ => None,
+        });
+        if written_at.is_some() || field_mut {
+            what.push("changes what it receives");
+        }
+        let name = f.made_from.map_or(f.name.as_str(), |orig| m.fns[orig].name.as_str());
+        if !what.is_empty() {
+            if seen.insert((f.head.start, f.head.end)) {
+                let at = if what.len() == 1 && what[0] == "changes what it receives" {
+                    written_at.unwrap_or(f.head)
+                } else {
+                    f.head
+                };
+                let msg = format!("`{name}` is marked `pure`, but it {}", what.join(", "));
+                errs.push(Diag::new("E0218", at, msg).help("remove `pure`, or move the side effect to its caller"));
+            }
+        } else if let Some((at, is_array)) = lost_info
+            && seen.insert((f.head.start, f.head.end))
+        {
+            let msg = format!("`{name}` is marked `pure`, and puts a received value where Zeus cannot follow it");
+            let help = if is_array {
+                "copy it with `.slice(0, x.length)` before storing it, or remove `pure`"
+            } else {
+                "copy it before storing it, or remove `pure`"
+            };
+            errs.push(Diag::new("E0218", at, msg).help(help));
+        }
+    }
+    errs
 }
 
 /// A function has the effects of everything it calls.
@@ -726,6 +791,7 @@ impl Checker<'_> {
             }));
         }
         let mut out = self.leave(&name, f.kind, params, gives, body, f.span);
+        out.pure = f.pure;
         out.keeps = keeps;
         out.method = method;
         out.generic = self.sigs[i].generic;
@@ -763,6 +829,7 @@ impl Checker<'_> {
             // A test has its title between quotes.
             symbol: if private { format!("{file}.{name}") } else { name.replace('\\', "\\5C").replace('"', "\\22") },
             kind,
+            pure: false,
             keeps: Vec::new(),
             generic: false,
             made_from: None,
@@ -1986,6 +2053,7 @@ impl Checker<'_> {
                 if !self.count("`clock`", 0, out.len(), span) {
                     return self.bad(span);
                 }
+                self.effects.reads_system = true;
                 (Builtin::Clock, Ty::Float)
             }
             "exit" => {

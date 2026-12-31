@@ -202,7 +202,7 @@ CHOICES = ("if", "unless", "case", "match", "try")
 # A `return` without a value, and its condition.
 CONDITIONS = (["return", "if"], ["return", "unless"])
 # Names that mean something in some places only.
-SPECIAL = ("fn", "then", "begin", "keep", "parallel", "gpu", "Fn")
+SPECIAL = ("fn", "then", "begin", "keep", "parallel", "gpu", "pure", "Fn")
 
 
 class Reader:

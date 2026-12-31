@@ -116,6 +116,14 @@ clamped: 255
 
 Functions can be defined in any order and call each other. A call always has parentheses, even without arguments. A name can end with `?`, as in `def even?(n: Int) -> Bool`. A function can also receive a [block](/docs/arrays#in-your-own-functions), or work [for any type](/docs/structs#functions-for-any-type).
 
+### Pure functions
+
+This feature requires a [source build](/docs/getting-started#build-the-compiler) after 1.3.0.
+
+Write `pure def` (or `pure export def`) to let the compiler prove a function has no external side effects: it cannot print, read or change the system (`File`, `clock()`, `Math.random`), use `keep` state, call C (`extern`), or mutate a parameter or field it receives. If it stores a received array in another container where Zeus stops following it, the compiler reports [`E0218`](/docs/errors#e0218) and suggests copying it with `.slice`. A block passed to a `pure` function counts its own side effects for the caller that wrote it.
+
+`pure` is contextual, so it can still be used as an ordinary variable name.
+
 ## Control flow
 
 ```zeus run

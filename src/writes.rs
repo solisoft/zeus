@@ -19,13 +19,33 @@ use crate::places::Places;
 #[derive(Clone, Copy, Default, PartialEq)]
 struct Use {
     writes: bool,
+    /// Put inside another container or untracked call: may change, though not proven written.
+    lost: bool,
     /// It may give back this array, or one that is in it.
     gives: bool,
 }
 
 /// For each function, whether it may write each of its parameters.
 pub fn written(m: &Module) -> Vec<Vec<bool>> {
-    uses(m).iter().map(|f| f.iter().map(|u| u.writes).collect()).collect()
+    uses(m).iter().map(|f| f.iter().map(|u| u.writes || u.lost).collect()).collect()
+}
+
+/// For each function and parameter, where it is written or lost (`true` = lost track, not directly written).
+pub fn details(m: &Module) -> Vec<Vec<Option<(Span, bool)>>> {
+    let known = uses(m);
+    m.fns
+        .iter()
+        .map(|f| {
+            let mut alias = vec![Roots::new(); f.vars.len()];
+            for (i, a) in alias.iter_mut().enumerate().take(f.params.len()) {
+                a.insert(i);
+            }
+            let mut w =
+                Walk { m, known: &known, alias, hit: vec![None; f.params.len()], back: Roots::new(), turn: None };
+            w.settle(&f.body);
+            w.hit.into_iter().map(|h| h.map(|(span, how)| (span, matches!(how, How::Lost(_))))).collect()
+        })
+        .collect()
 }
 
 /// What each function does with its parameters, to ask `changed`.
@@ -39,12 +59,12 @@ impl Known {
     /// These functions say themselves what they write.
     pub fn forget(&mut self, those: &[bool]) {
         for (f, _) in self.0.iter_mut().zip(those).filter(|(_, yes)| **yes) {
-            f.iter_mut().for_each(|u| u.writes = false);
+            f.iter_mut().for_each(|u| (u.writes, u.lost) = (false, false));
         }
     }
     /// Does the function `id` only read the array it gets there, and forget it?
     pub fn only_reads(&self, id: usize, param: usize) -> bool {
-        self.0[id].get(param).is_some_and(|u| !u.writes && !u.gives)
+        self.0[id].get(param).is_some_and(|u| !u.writes && !u.lost && !u.gives)
     }
 }
 
@@ -143,7 +163,7 @@ fn race(m: &Module, f: &Func, p: &Parallel, known: &[Vec<Use>], out: &mut Vec<Di
             _ => (None, false),
         };
         let (msg, help) = match (how, own) {
-            (How::Call(g), own) => {
+            (How::Call(g) | How::Lost(Some(g)), own) => {
                 let g = m.fns[g].name.split('<').next().unwrap_or_default();
                 let help = match own {
                     Some(own) if !nested => format!("let it return a value, for {own}"),
@@ -202,6 +222,8 @@ enum How {
     Store,
     Call(usize),
     Other,
+    /// Stored inside another container or untracked call where Zeus stops following it.
+    Lost(Option<usize>),
 }
 
 struct Walk<'a> {
@@ -225,7 +247,15 @@ fn function(m: &Module, f: &Func, known: &[Vec<Use>]) -> Vec<Use> {
     }
     let mut w = Walk { m, known, alias, hit: vec![None; f.params.len()], back: Roots::new(), turn: None };
     w.settle(&f.body);
-    w.hit.iter().enumerate().map(|(i, h)| Use { writes: h.is_some(), gives: w.back.contains(&i) }).collect()
+    w.hit
+        .iter()
+        .enumerate()
+        .map(|(i, h)| Use {
+            writes: h.is_some_and(|(_, how)| !matches!(how, How::Lost(_))),
+            lost: h.is_some_and(|(_, how)| matches!(how, How::Lost(_))),
+            gives: w.back.contains(&i),
+        })
+        .collect()
 }
 
 impl<'a> Walk<'a> {
@@ -239,7 +269,12 @@ impl<'a> Walk<'a> {
     }
     fn write(&mut self, roots: Roots, at: Span, how: How) {
         for r in roots {
-            self.hit[r].get_or_insert((at, how));
+            match self.hit[r] {
+                None => self.hit[r] = Some((at, how)),
+                // A direct/transitive write always takes precedence over merely losing track.
+                Some((_, How::Lost(_))) if !matches!(how, How::Lost(_)) => self.hit[r] = Some((at, how)),
+                _ => {}
+            }
         }
     }
     /// Visits the statements until nothing new comes out: a loop can give to a
@@ -275,20 +310,20 @@ impl<'a> Walk<'a> {
             TKind::Array(items) => {
                 for i in items {
                     let inner = self.expr(i);
-                    self.write(inner, i.span, How::Other);
+                    self.write(inner, i.span, How::Lost(None));
                 }
             }
             TKind::Hash(items) => {
                 for (k, v) in items {
                     self.expr(k);
                     let inner = self.expr(v);
-                    self.write(inner, v.span, How::Other);
+                    self.write(inner, v.span, How::Lost(None));
                 }
             }
             TKind::ArrayFill(n, v) => {
                 self.expr(n);
                 let inner = self.expr(v);
-                self.write(inner, v.span, How::Other);
+                self.write(inner, v.span, How::Lost(None));
             }
             TKind::Struct(fields) => {
                 for (_, f) in fields {
@@ -313,6 +348,8 @@ impl<'a> Walk<'a> {
                     let roots = self.expr(a);
                     if self.known[*f][i].writes {
                         self.write(roots.clone(), e.span, How::Call(*f));
+                    } else if self.known[*f][i].lost {
+                        self.write(roots.clone(), e.span, How::Lost(Some(*f)));
                     }
                     if self.known[*f][i].gives || matches!(a.kind, TKind::Block(_)) {
                         r.extend(roots);
@@ -338,7 +375,12 @@ impl<'a> Walk<'a> {
                 }
                 use Builtin::*;
                 if matches!(b, Push | PushCopy | Append | Pop | Swap | HashDelete | SetLen) {
-                    roots.iter().for_each(|x| self.write(x.clone(), e.span, How::Other));
+                    if let Some(first) = roots.first() {
+                        self.write(first.clone(), e.span, How::Other);
+                    }
+                    for other in roots.iter().skip(1) {
+                        self.write(other.clone(), e.span, How::Lost(None));
+                    }
                     r = roots.into_iter().next().unwrap_or_default();
                 }
             }
@@ -359,7 +401,7 @@ impl<'a> Walk<'a> {
                             r.extend(&self.alias[*v]);
                         }
                     });
-                    self.write(r.clone(), e.span, How::Other);
+                    self.write(r.clone(), e.span, How::Lost(None));
                 }
                 return r;
             }
@@ -367,7 +409,7 @@ impl<'a> Walk<'a> {
                 for a in args {
                     r.extend(self.expr(a));
                 }
-                self.write(r.clone(), e.span, How::Other);
+                self.write(r.clone(), e.span, How::Lost(None));
             }
             TKind::Int(_) | TKind::Float(_) | TKind::Bool(_) | TKind::Str(_) | TKind::Nothing | TKind::Error => {}
         }
@@ -393,7 +435,7 @@ impl<'a> Walk<'a> {
                     let inner = self.expr(value);
                     if !mine {
                         self.write(r, arr.span, How::Store);
-                        self.write(inner, value.span, How::Other);
+                        self.write(inner, value.span, How::Lost(None));
                     }
                 }
                 TStmt::Expr(e) => {

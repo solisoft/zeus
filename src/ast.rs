@@ -273,6 +273,8 @@ pub struct Param {
 #[derive(Debug, Clone)]
 pub struct FnDecl {
     pub kind: FnKind,
+    /// Declared with `pure`: the checker refuses external side effects.
+    pub pure: bool,
     pub name: String,
     pub name_span: Span,
     /// The type it belongs to, for a method.

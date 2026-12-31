@@ -416,6 +416,8 @@ pub struct Func {
     /// Its name in the IR: two files can have a private function of one name.
     pub symbol: String,
     pub kind: FnKind,
+    /// Declared with `pure`: external side effects are refused.
+    pub pure: bool,
     /// The variables that the library keeps from one call to the next, and the
     /// function that makes each. They come after the parameters.
     pub keeps: Vec<(usize, usize)>,

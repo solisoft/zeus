@@ -75,7 +75,9 @@ pub fn context(m: &Module, src: &Sources, name: &str, json: bool) -> Option<Stri
         changes.extend(more.collect::<Vec<_>>());
     }
     let signature = |f: &Func| {
-        if f.generic { text(f.head).split_whitespace().collect::<Vec<_>>().join(" ") } else { m.signature(f) }
+        let base =
+            if f.generic { text(f.head).split_whitespace().collect::<Vec<_>>().join(" ") } else { m.signature(f) };
+        if f.pure && !base.starts_with("pure ") { format!("pure {base}") } else { base }
     };
     let mut structs = Vec::new();
     let callees = once(f.calls.iter().map(|&c| whole(c)).collect()).into_iter().map(|c| &m.fns[c]);

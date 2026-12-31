@@ -85,6 +85,9 @@ impl<'a> Parser<'a> {
     fn top(&mut self, prog: &mut Program) -> Res<()> {
         match self.peek() {
             Tok::Kw("def" | "export" | "extern") => prog.fns.push(self.function(None)?),
+            Tok::Ident(n) if n == "pure" && matches!(self.after(), Tok::Kw("def" | "export" | "extern")) => {
+                prog.fns.push(self.function(None)?)
+            }
             Tok::Kw("struct") => {
                 let s = self.structure(&mut prog.fns)?;
                 prog.structs.push(s);
@@ -134,6 +137,7 @@ impl<'a> Parser<'a> {
         let line = Stmt { kind: StmtKind::Let { name: name.clone(), name_span, ty, value }, span };
         Ok(FnDecl {
             kind: FnKind::Keep,
+            pure: false,
             name: maker(&name),
             name_span,
             owner: None,
@@ -398,11 +402,28 @@ impl<'a> Parser<'a> {
     /// A function, or a method of the type `owner`.
     fn function(&mut self, owner: Option<(String, Span)>) -> Res<FnDecl> {
         let start = self.span();
+        let pure = matches!(self.peek(), Tok::Ident(n) if n == "pure")
+            && matches!(self.after(), Tok::Kw("def" | "export" | "extern"));
+        if pure {
+            self.i += 1;
+        }
         let kind = match () {
             _ if self.eat_kw("export") => FnKind::Export,
             _ if self.eat_kw("extern") => FnKind::Extern,
             _ => FnKind::Normal,
         };
+        if pure && kind == FnKind::Extern {
+            return Err(Diag::new("E0101", start, "an `extern` function cannot be marked `pure`")
+                .help("Zeus cannot check the side effects of C code"));
+        }
+        if kind == FnKind::Export && matches!(self.peek(), Tok::Ident(n) if n == "pure") {
+            let span = start.to(self.span());
+            return Err(Diag::new("E0101", span, "`pure` comes before `export`").help("write `pure export def`").fix(
+                span,
+                "pure export",
+                true,
+            ));
+        }
         if !self.eat_kw("def") {
             return self.unexpected("`def`");
         }
@@ -425,7 +446,7 @@ impl<'a> Parser<'a> {
             span = start.to(self.prev());
             self.end_of_stmt()?;
         }
-        Ok(FnDecl { kind, name, name_span, owner, generics, outer: 0, params, ret, head, body, span })
+        Ok(FnDecl { kind, pure, name, name_span, owner, generics, outer: 0, params, ret, head, body, span })
     }
 
     /// The parameters of a function, between their parentheses.
@@ -478,6 +499,14 @@ impl<'a> Parser<'a> {
                     self.newlines();
                     continue;
                 }
+                Tok::Ident(n) if n == "pure" && matches!(self.after(), Tok::Kw("def")) => {
+                    self.or_skip(|p| {
+                        fns.push(p.method((name.clone(), name_span), &generics)?);
+                        Ok(())
+                    })?;
+                    self.newlines();
+                    continue;
+                }
                 _ => {}
             }
             self.or_skip(|p| {
@@ -512,6 +541,10 @@ impl<'a> Parser<'a> {
                 Tok::Kw("end") => break,
                 Tok::Eof => return Err(Diag::new("E0103", start, "this enum has no `end`")),
                 Tok::Kw("def") => self.or_skip(|p| {
+                    fns.push(p.method((name.clone(), name_span), &generics)?);
+                    Ok(())
+                })?,
+                Tok::Ident(n) if n == "pure" && matches!(self.after(), Tok::Kw("def")) => self.or_skip(|p| {
                     fns.push(p.method((name.clone(), name_span), &generics)?);
                     Ok(())
                 })?,

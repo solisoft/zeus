@@ -80,12 +80,12 @@ program     = { declaration | statement NEWLINE }
 declaration = "import" TEXT NEWLINE
             | "const" NAME "=" expression NEWLINE
             | "keep" NAME [ ":" type ] "=" expression NEWLINE
-            | [ "export" ] "def" NAME signature NEWLINE lines "end" NEWLINE
+            | [ "pure" ] [ "export" ] "def" NAME signature NEWLINE lines "end" NEWLINE
             | "extern" "def" NAME signature NEWLINE
             | "struct" NAME [ generics ] NEWLINE { field NEWLINE | method } "end" NEWLINE
             | "enum" NAME [ generics ] NEWLINE
               { variant ( "," [ NEWLINE ] | NEWLINE ) | method } "end" NEWLINE
-method      = "def" ( NAME | KEYWORD ) signature NEWLINE lines "end" NEWLINE
+method      = [ "pure" ] "def" ( NAME | KEYWORD ) signature NEWLINE lines "end" NEWLINE
 signature   = [ generics ] [ "(" [ parameter { "," parameter } [ "," ] ] ")" ] [ "->" type ]
 generics    = "<" NAME { "," NAME } ">"
 parameter   = NAME ":" type
@@ -410,6 +410,8 @@ turn 1
 ```
 
 ## Functions and blocks
+
+A [pure function](/docs/language#pure-functions) cannot mutate its inputs or perform external side effects. The compiler reports [E0218](/docs/errors#e0218) when it cannot prove this.
 
 - A parameter is a variable of the function: assigning to it changes nothing for the caller. A field of a parameter cannot be assigned, since the caller would not see it.
 - The result is the value of the last expression, or that of a `return`. When a function has a type, all its ways give a value.
