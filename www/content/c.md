@@ -1,4 +1,4 @@
-# Libraries for C
+# Calling Zeus from C
 
 `zeus build --lib` compiles a file to a shared library that any language with a C interface can load.
 
@@ -80,7 +80,7 @@ A `String` or an array that comes back was allocated for the caller, who release
 
 `writes` says whether the function may change the array. When the compiler cannot tell, it says `true`.
 
-`effects` lists what else a call does: `prints`, `allocates`, `calls C`, `reads the system`, `changes the system`, and `keeps` when it uses what the library [keeps from one call to the next](/docs/language#what-a-library-keeps). Such calls take turns, so any thread can make them.
+`effects` lists what else a call does: `prints`, `allocates`, `calls C`, `reads the system`, `changes the system`, and `keeps` when it uses what the library [keeps from one call to the next](/docs/memory#what-a-library-keeps). Such calls take turns, so any thread can make them.
 
 ## One entry point for every function
 
@@ -101,3 +101,17 @@ void        zeus_free(void *result);
 A number goes in `i` or `f`. A string or an array puts its address in `p` and its length in `len`, for an argument as for a result. The four names are the same in every library, so load each one with `dlopen(path, RTLD_LOCAL)`.
 
 The manifest's `abi` field is the version of this convention: 1, or 2 for a library with a function that returns an array. Refuse a library that has another.
+
+## Calling C
+
+`extern def` names a C function of the standard library. Numbers and `Bool` can cross.
+
+```zeus run
+extern def cos(x: Float) -> Float
+
+print(cos(0.0))
+```
+
+```output
+1
+```

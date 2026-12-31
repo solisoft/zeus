@@ -104,10 +104,10 @@ describe("the documentation") do
   end
 
   test("pairs every demo with a Soli call and its Zeus source") do
-    for page in ["soli", "demos", "workshop"]
+    for page in ["soli", "demos"]
       body = res_body(get("/docs/#{page}"))
       blocks = body.split("<details class=\"demo-source\">")
-      assert_eq(blocks.length - 1, page == "soli" ? 1 : (page == "demos" ? 6 : 7))
+      assert_eq(blocks.length - 1, page == "soli" ? 8 : 6)
       for i in 1 ... blocks.length
         assert_contains(blocks[i - 1], "<figure class=\"code soli\">")
         assert_contains(blocks[i].split("</details>")[0], "<figure class=\"code zeus\">")
@@ -129,7 +129,7 @@ describe("the documentation") do
   end
 
   test("keeps the workshop inputs bounded and the answers reproducible") do
-    assert_eq(res_body(get("/docs/workshop")).scan("data-kind=").length, 7)
+    assert_eq(res_body(get("/docs/soli")).scan("data-kind=").length, 7)
     assert_eq(res_status(get("/workshop/unknown")), 404)
     for kind in ["traffic", "sales", "sheet", "discounts", "search", "similar", "flight"]
       data = JSON.parse(res_body(get("/workshop/#{kind}")))
@@ -144,7 +144,7 @@ describe("the documentation") do
   end
 
   test("shows the island, and the rain of a quarter of a second") do
-    body = res_body(get("/docs/island"))
+    body = res_body(get("/docs/demos"))
     assert_eq(body.scan("data-island=").length, 2)
     assert_eq(body.scan("js/island\\.js").length, 1)
     assert_not(body.includes?("<!-- demo"))
@@ -187,6 +187,29 @@ describe("the documentation") do
     response = get("/docs/overview")
     assert_eq(res_status(response), 302)
     assert_eq(res_header(response, "location"), "/")
+  end
+
+  # Other sites link to them.
+  test("keeps the old addresses") do
+    for slug in OLD_PAGES.keys
+      response = get("/docs/#{slug}")
+      assert_eq(res_status(response), 302)
+      target = res_header(response, "location").split("#")
+      assert_contains(res_body(get(target[0])), "id=\"#{target[1]}\"")
+    end
+    tops = ["several-cores", "the-graphics-card", "training-your-own"]
+    for slug in MOVED.keys
+      body = res_body(get("/docs/#{slug}"))
+      assert_eq(body.scan("js/moved\\.js").length, 1)
+      for page in MOVED[slug].keys
+        assert_contains(body, "&quot;#{page}&quot;:[")
+        target = res_body(get("/docs/#{page}"))
+        for section in MOVED[slug][page]
+          assert_not(body.includes?("id=\"#{section}\""))
+          assert(target.includes?("id=\"#{section}\"") || tops.includes?(section), "#{page}##{section}")
+        end
+      end
+    end
   end
 end
 

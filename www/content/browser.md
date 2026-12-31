@@ -143,7 +143,7 @@ hello world, hello page
 
 ## Several cores
 
-[`parallel for`](/docs/language#several-cores) shares its turns between the cores in a page too. A browser allows it when no other site can be in the process of the page, and the server says so with two headers:
+[`parallel for`](/docs/cores) shares its turns between the cores in a page too. A browser allows it when no other site can be in the process of the page, and the server says so with two headers:
 
 ```text
 Cross-Origin-Opener-Policy: same-origin
@@ -205,7 +205,7 @@ Only a module with a `parallel for` has it. In Node, `ZEUS_THREADS` sets the num
 
 ## The graphics card
 
-[`gpu for`](/docs/language#the-graphics-card) runs on the graphics card in a page, through WebGPU. The page needs the two headers of [several cores](#several-cores), and `blob:` in the `worker-src` of its `Content-Security-Policy` if it has one. Without the headers, without a card or in Node, the loops run on the cores, with the same answers.
+[`gpu for`](/docs/graphics-card) runs on the graphics card in a page, through WebGPU. The page needs the two headers of [several cores](#several-cores), and `blob:` in the `worker-src` of its `Content-Security-Policy` if it has one. Without the headers, without a card or in Node, the loops run on the cores, with the same answers.
 
 Your functions stay plain functions: they return when the card has finished. The module has a worker that talks to the card, and the page waits for it.
 
@@ -234,7 +234,7 @@ boolean 0
 
 `zeus.on_card` says what became of the loops: `{ ran: 12, given_back: 1 }`. The card gives a loop back when a number needs more than 32 bits, when a turn fails, or when it is too small for the arrays. A loop that comes back each time is sent there less and less: `parallel for` suits it better.
 
-An array that JavaScript gives to a function goes to the card and returns at each call. To do several steps, make one call that has the loop on the steps: [the arrays stay there](/docs/language#the-graphics-card) between them.
+An array that JavaScript gives to a function goes to the card and returns at each call. To do several steps, make one call that has the loop on the steps: [the arrays stay there](/docs/graphics-card) between them.
 
 Chrome and Edge have WebGPU since version 113 on Windows and macOS, Safari since 26, and Firefox on Windows since 141. On Linux, Chrome has it since 144 with an Intel processor and 147 with an NVIDIA card. For the others it is behind a setting, `chrome://flags/#enable-unsafe-webgpu`.
 

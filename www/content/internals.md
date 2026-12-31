@@ -23,7 +23,7 @@ zeus build file.zs --emit-ir | less
 
 Some of the language is made in Zeus, in files that come with the compiler. `src/prelude.zs` compares and shows arrays and hashes, and `src/json.zs` reads and writes JSON. A program contains only the functions that it calls, in a version for its types, and LLVM compiles them with the rest of it. A function of the runtime in C is always a call.
 
-[JSON](/docs/language#json) was first written in C, then again in Zeus. Both read an array of 200,000 structs at the same speed, and Zeus writes it 30% faster. These files can use five operations that a program cannot: the place in the program that asks for a value, an error at that place, how many of 16 bytes need no care in a JSON text, the bytes of a text added to an array, and an array seen as a text. `src/check/json.rs` writes the part that depends on the fields of a type. A struct first compares each key with the one that should come next, in one go, and searches only when it is another.
+[JSON](/docs/texts#json) was first written in C, then again in Zeus. Both read an array of 200,000 structs at the same speed, and Zeus writes it 30% faster. These files can use five operations that a program cannot: the place in the program that asks for a value, an error at that place, how many of 16 bytes need no care in a JSON text, the bytes of a text added to an array, and an array seen as a text. `src/check/json.rs` writes the part that depends on the fields of a type. A struct first compares each key with the one that should come next, in one go, and searches only when it is another.
 
 ## Why a build is quick
 
@@ -75,7 +75,7 @@ Finding what a turn may write is the work of the analysis that already tells Pyt
 
 ## How loops for the graphics card are compiled
 
-A [`gpu for`](/docs/language#the-graphics-card) is compiled twice. Once as a `parallel for`, for the cores. And once from the same tree, in `src/card.rs`, to WGSL, the language of the cards in a browser. The functions that a turn calls go along, one copy for each array that they receive. For a program, `src/spirv.rs` reads this WGSL and writes SPIR-V, the instructions that Vulkan takes, so there is one translation to keep right and nothing to install.
+A [`gpu for`](/docs/graphics-card) is compiled twice. Once as a `parallel for`, for the cores. And once from the same tree, in `src/card.rs`, to WGSL, the language of the cards in a browser. The functions that a turn calls go along, one copy for each array that they receive. For a program, `src/spirv.rs` reads this WGSL and writes SPIR-V, the instructions that Vulkan takes, so there is one translation to keep right and nothing to install.
 
 A card has no errors: a number that is too large turns around, and an index out of bounds reads something else. So the code that Zeus writes checks both, and raises a flag. After the loop, the runtime reads the flag. When it is up, it forgets what the card did, and the cores run the loop from its start with whole `Int`s. They give the right number, or the error with its place. These checks cost little where they are made once, at the two ends of a loop, as [for the cores](#how-an-index-is-checked).
 
@@ -130,7 +130,7 @@ A processor guesses which way a jump goes, and a wrong guess costs it 15 to 20 c
 
 - `n += x if c` always adds something, `x` or 0, with one check.
 - When one side of the `if` gives `x / 2` to `x` and the other one `3 * x + 1`, both are computed after one look at `x`: when it is not huge, both fit.
-- `a[i] = t if t < a[i]` always writes the element. LLVM does not, because another thread could write it in between. In Zeus none can: a [parallel loop](/docs/language#several-cores) is refused when a turn may write what another one uses.
+- `a[i] = t if t < a[i]` always writes the element. LLVM does not, because another thread could write it in between. In Zeus none can: a [parallel loop](/docs/cores) is refused when a turn may write what another one uses.
 - `c == 3 or (c == 2 and a[at] == 1)` reads `a[at]` even when `c` is 3, if the loop knows that the index is right.
 - `(x >> 7 | x << 25) & 0xffffffff` takes one jump that always goes the same way: a number of 32 bits turns in one instruction, and any other one is computed as it is written.
 
@@ -171,7 +171,7 @@ A variable keeps the bounds of everything assigned to it. A call is assumed to r
 
 An arena is a list of blocks, the first of 64 KB and each next one twice as large, up to 8 MB. Allocating moves a pointer. One block is kept for each thread, so an arena in a loop does not call `malloc`.
 
-What a library [keeps](/docs/language#what-a-library-keeps) is in an arena of its own for each `keep`, which ends with the program, and in a global variable. The check gives it a `lo` and a `hi` of 0, above the arena of any call. A function that uses it first asks `src/runtime/keep.c` if it is made. What comes from the host takes a lock before, and a loop on the card marks these arrays, so that they stay there when the call ends. Before a `fork`, the process waits for the call that runs and brings them back, because a card does not follow into the copy.
+What a library [keeps](/docs/memory#what-a-library-keeps) is in an arena of its own for each `keep`, which ends with the program, and in a global variable. The check gives it a `lo` and a `hi` of 0, above the arena of any call. A function that uses it first asks `src/runtime/keep.c` if it is made. What comes from the host takes a lock before, and a loop on the card marks these arrays, so that they stay there when the call ends. Before a `fork`, the process waits for the call that runs and brings them back, because a card does not follow into the copy.
 
 An array is a header (address, length, capacity, arena) and its data. When it is the last thing allocated, it grows where it is; otherwise its data moves. A string is an address and a length, which is why `split`, `trim` and `byteslice` copy nothing.
 

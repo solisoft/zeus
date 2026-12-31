@@ -77,7 +77,7 @@ stats.summary: index 1 is out of bounds (length 1) at examples/stats.zs:17:7
 
 Python's lock is released during a call, so other threads go on, and two calls can run at the same time. Do not let one write an array that the other uses.
 
-Calls that use what the library [keeps](/docs/language#what-a-library-keeps) take turns by themselves. After `os.fork`, the new process has its own copy of it.
+Calls that use what the library [keeps](/docs/memory#what-a-library-keeps) take turns by themselves. After `os.fork`, the new process has its own copy of it.
 
 ## An example: comparing two texts
 

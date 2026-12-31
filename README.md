@@ -60,12 +60,16 @@ The documentation is plain Markdown, in `www/content`:
 - [Specification](www/content/specification.md): the exact rules, the grammar and
   the list of all the functions
 - [Memory](www/content/memory.md): arenas, and what the compiler refuses
+- [Several cores](www/content/cores.md) and
+  [the graphics card](www/content/graphics-card.md)
 - [From Soli](www/content/soli.md), [from Python](www/content/python.md) and
   [from C](www/content/c.md)
 - [In the browser](www/content/browser.md), compiled to WebAssembly, with
   [demos](https://zeus.solisoft.net/docs/demos)
 - [Command line](www/content/command-line.md) and [errors](www/content/errors.md)
 - [Editors](www/content/editors.md): the language server, Neovim and VS Code
+- [Run a language model](www/content/model.md), or
+  [train your own](www/content/train.md)
 - [Performance](www/content/performance.md): about the speed of C, except in
   loops over integers while the overflow check is on
 - [Inside the compiler](www/content/internals.md)
@@ -86,8 +90,7 @@ clang, with the C of `src/runtime` beside it.
 is a Soli application without a database:
 
 ```bash
-mkdir -p www/native
-zeus build examples/engraving.zs --lib -o www/native/libengraving.so  # Linux, for the server timing
+www/deploy/build-demos   # the libraries that the pages call, with `zeus` on the path
 cd www
 soli serve . --dev       # http://localhost:5011
 soli test --no-coverage

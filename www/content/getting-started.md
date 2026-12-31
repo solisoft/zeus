@@ -116,4 +116,6 @@ end
 zeus build stats.zs --lib    # libstats.so, stats.h, stats.json
 ```
 
-Then call it [from C](/docs/c) or [from Soli](/docs/soli).
+Then call it [from Soli](/docs/soli), [from Python](/docs/python) or [from C](/docs/c). The same file runs [in a browser](/docs/browser) with `--wasm`.
+
+The language starts with its [basics](/docs/language), and [the demos](/docs/demos) show what it is for.

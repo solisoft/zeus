@@ -1,4 +1,4 @@
-# Errors
+# Compiler errors
 
 Errors come in two kinds: the ones the compiler reports, which have a code, and the ones that stop a running program.
 
@@ -93,7 +93,7 @@ Convert with `to_i`, `to_f`, `to_s` or `to_byte`, and put values into text with 
 
 ### E0203: wrong arguments
 
-A call has too many arguments or too few, or a struct is built without one of its fields. The same goes for a [block](/docs/language#blocks) that has too many variables, or that is given to a function that takes none.
+A call has too many arguments or too few, or a struct is built without one of its fields. The same goes for a [block](/docs/arrays#blocks) that has too many variables, or that is given to a function that takes none.
 
 ```zeus E0203
 struct Point
@@ -123,7 +123,7 @@ for x in [1, 2]
 end
 ```
 
-The same code refuses a [method](/docs/language#methods) that would change a value that nothing keeps.
+The same code refuses a [method](/docs/structs#methods) that would change a value that nothing keeps.
 
 ```zeus E0207
 struct Counter
@@ -137,7 +137,7 @@ end
 Counter.new(0).up
 ```
 
-A function that uses what the library [keeps](/docs/language#what-a-library-keeps) is for its host, and the others cannot call it.
+A function that uses what the library [keeps](/docs/memory#what-a-library-keeps) is for its host, and the others cannot call it.
 
 ```zeus E0207
 keep count = 0
@@ -193,7 +193,7 @@ Write `let xs: Int[] = []`, `let h: Hash<String, Int> = {}`, or `let x: Int? = n
 
 ### E0213: a type that a function cannot take
 
-A function or a struct [for any type](/docs/language#functions-for-any-type) does something that the type of this call does not allow. The help says where, and what.
+A function or a struct [for any type](/docs/structs#functions-for-any-type) does something that the type of this call does not allow. The help says where, and what.
 
 ```zeus E0213
 struct Item
@@ -241,7 +241,7 @@ error[E0213]: nothing tells here what `T` is in `Stack`
 
 ### E0214: a turn that another one could disturb
 
-The turns of a [parallel loop](/docs/language#several-cores) run at the same time, so one cannot change what another one uses.
+The turns of a [parallel loop](/docs/cores) run at the same time, so one cannot change what another one uses.
 
 ```zeus E0214
 xs = [3, 1, 2]
@@ -261,7 +261,7 @@ error[E0214]: a turn cannot read `sum`: the others are changing it at the same t
   = help: read it after the loop
 ```
 
-A loop can [add up](/docs/language#totals), and nothing more. For another way to put the results together, give each turn its own element, and use the array after the loop:
+A loop can [add up](/docs/cores#totals), and nothing more. For another way to put the results together, give each turn its own element, and use the array after the loop:
 
 ```zeus run
 words = ["a", "bc", "def"]
@@ -300,7 +300,7 @@ end
 
 ### E0215: a value that may be nil
 
-An `Int?` can be [absent](/docs/language#values-that-can-be-absent), so its value is only for the code that comes after a test.
+An `Int?` can be [absent](/docs/tests#values-that-can-be-absent), so its value is only for the code that comes after a test.
 
 ```zeus E0215
 ages = {"ada": 36}
@@ -332,7 +332,7 @@ A test is forgotten when a loop or a block can assign the variable again. The sa
 
 ### E0216: a `match` that forgets a case
 
-A [`match`](/docs/language#enums) says what to do with each value. This one would do nothing with `Light.Orange`.
+A [`match`](/docs/structs#enums) says what to do with each value. This one would do nothing with `Light.Orange`.
 
 ```zeus E0216
 enum Light
@@ -361,7 +361,7 @@ The names of the variants are better than `_`: when the enum gets a new one, the
 
 ### E0217: what the graphics card does not have
 
-A [`gpu for`](/docs/language#the-graphics-card) can run on a graphics card, which computes on 32 bits. Here `i * 0.5` is a `Float`, of 64.
+A [`gpu for`](/docs/graphics-card) can run on a graphics card, which computes on 32 bits. Here `i * 0.5` is a `Float`, of 64.
 
 ```zeus E0217
 let xs: Float32[] = Array.new(4, 0)
@@ -427,7 +427,7 @@ Add an `else`, or a last line with the value. It is the same for `x = if …` an
 
 ### E0206: `break`, `next` or `return` in the wrong place
 
-`break` and `next` belong in a loop, `return` in a function. A turn of a parallel loop has only `next`. A [`finally`](/docs/language#errors) has none of them, because leaving it would lose the error that brought there. A `return` in a block is refused, because in Soli it leaves only the block: use `for`. A block that gives a value, such as the one of `map`, has no `next` or `break` either: use `if` and `else`.
+`break` and `next` belong in a loop, `return` in a function. A turn of a parallel loop has only `next`. A [`finally`](/docs/tests#errors) has none of them, because leaving it would lose the error that brought there. A `return` in a block is refused, because in Soli it leaves only the block: use `for`. A block that gives a value, such as the one of `map`, has no `next` or `break` either: use `if` and `else`.
 
 ```zeus E0206
 break
@@ -456,7 +456,7 @@ arena
 end
 ```
 
-A call has an arena too, so what it makes cannot stay in what the library [keeps](/docs/language#what-a-library-keeps).
+A call has an arena too, so what it makes cannot stay in what the library [keeps](/docs/memory#what-a-library-keeps).
 
 ### E0302: an array that would hold something freed before it
 
@@ -471,7 +471,7 @@ A call has this error when the function, or one that it calls, [puts something n
 
 ## Errors of a running program
 
-A running program checks what the compiler cannot know. Unless a [`try`](/docs/language#errors) catches the error, it stops with a message, the place in the source, and exit code 1. In a library, the call returns the same message instead.
+A running program checks what the compiler cannot know. Unless a [`try`](/docs/tests#errors) catches the error, it stops with a message, the place in the source, and exit code 1. In a library, the call returns the same message instead.
 
 ```zeus stops
 xs = [1, 2]

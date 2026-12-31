@@ -81,7 +81,7 @@ A call costs about 110 ns, plus the copies. So move a whole loop to Zeus and not
 
 ## On several cores
 
-The Mandelbrot set, 1200 by 800, with [`parallel for`](/docs/language#several-cores). The processor has 8 cores, and 16 threads.
+The Mandelbrot set, 1200 by 800, with [`parallel for`](/docs/cores). The processor has 8 cores, and 16 threads.
 
 | Threads | Time | against `for` |
 |---:|---:|---:|
@@ -100,7 +100,7 @@ Loops that only move numbers gain less, because the cores share the memory: to d
 
 ## On the graphics card
 
-The same program with [`gpu for`](/docs/language#the-graphics-card), on the 16 threads, on the card, then on the card in a browser. It is the small one inside this processor, a Radeon 780M. The arrays are there already, and stay there.
+The same program with [`gpu for`](/docs/graphics-card), on the 16 threads, on the card, then on the card in a browser. It is the small one inside this processor, a Radeon 780M. The arrays are there already, and stay there.
 
 | Loop | 16 threads | Card | Card, in a browser |
 |---|---:|---:|---:|
@@ -120,7 +120,7 @@ What costs is the way there and back, and more so in a browser. There, a loop th
 
 ## A language model
 
-A small transformer in Zeus writes [as fast as the same one in C](/docs/model#compared-with-c): 4,685 characters a second against 4,806.
+A small transformer in Zeus writes [as fast as the same one in C](/docs/train#compared-with-c): 4,685 characters a second against 4,806.
 
 [A real one](/docs/model#a-model-that-answers), Qwen3 0.6B in 8 bits, against Ollama 0.40.19 with the same file, on the same card:
 
@@ -190,7 +190,7 @@ With `-g`, every part has the numbers of its lines, so a new line at the top com
 - Build a long text from a `String[]` and `join`. Each `+` copies the whole text.
 - Open an `arena` in a loop that allocates, so the same memory is used again.
 - Give an array its size with `Array.new(n, value)` when you know it, instead of pushing.
-- Use [blocks](/docs/language#blocks) freely: `map`, `reduce` or your own function with a block run as fast as the loop written by hand. Each `map` or `filter` of a chain makes an array, so one loop is faster than a long chain.
+- Use [blocks](/docs/arrays#blocks) freely: `map`, `reduce` or your own function with a block run as fast as the loop written by hand. Each `map` or `filter` of a chain makes an array, so one loop is faster than a long chain.
 - Sort with `sort` and `sort_by`: a million integers take 19 ms, and a million short texts 47 ms.
 - Put `parallel for` on the outer loop, with a function that computes one element. A parallel loop inside another one stays on one core.
 - Give `gpu for` the loops that compute much with little data, and keep them one after the other.

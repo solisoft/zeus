@@ -36,9 +36,11 @@ class DocsController < Controller
 
   # GET /docs/:page
   def show
-    return redirect("/") if req["params"]["page"] == "overview"
+    slug = req["params"]["page"]
+    return redirect("/") if slug == "overview"
+    return redirect(Pages.old(slug)) if Pages.old(slug)
 
-    @page = Pages.open(req["params"]["page"])
+    @page = Pages.open(slug)
     if @page.nil?
       @page = {
         "title": "No such page",

@@ -816,7 +816,7 @@ fn finds_the_end_of_any_stack() {
 fn learns_to_write() {
     let tmp = Temp::new("writer");
     let weights = tmp.file("weights.bin");
-    let out = zeus(&["run", "examples/writer/train.zs", "www/content/language.md", &weights, "4"]);
+    let out = zeus(&["run", "examples/writer/train.zs", "www/content/specification.md", &weights, "4"]);
     assert!(out.status.success(), "{}{}", text(&out.stdout), text(&out.stderr));
     assert_eq!(std::fs::metadata(&weights).unwrap().len(), 7_471_104);
     // Longer than what the model sees at once.

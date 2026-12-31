@@ -2,15 +2,23 @@
 # `tests/suite.rs` of the compiler checks every example in them.
 
 const DOC_GROUPS = [
-  {"name": "Learn", "pages": [
+  {"name": "Discover", "pages": [
     ["overview", "Overview"],
     ["getting-started", "Getting started"],
-    ["language", "Language"],
-    ["memory", "Memory"],
-    ["demos", "Demos"],
-    ["island", "An island and its rain"],
-    ["workshop", "Soli workshop"],
-    ["model", "A language model"]
+    ["demos", "Demos"]
+  ]},
+  {"name": "The language", "pages": [
+    ["language", "Basics"],
+    ["structs", "Structs and enums"],
+    ["arrays", "Arrays and hashes"],
+    ["texts", "Texts, files and JSON"],
+    ["tests", "Errors and tests"],
+    ["memory", "Memory"]
+  ]},
+  {"name": "Go fast", "pages": [
+    ["cores", "Several cores"],
+    ["graphics-card", "The graphics card"],
+    ["performance", "Performance"]
   ]},
   {"name": "Connect", "pages": [
     ["soli", "From Soli"],
@@ -18,16 +26,38 @@ const DOC_GROUPS = [
     ["browser", "From JavaScript"],
     ["c", "From C"]
   ]},
+  {"name": "Models", "pages": [["model", "Use a model"], ["train", "Train your own"]]},
   {"name": "Look up", "pages": [
     ["specification", "Specification"],
     ["command-line", "Command line"],
     ["editors", "Editors"],
-    ["errors", "Errors"],
-    ["performance", "Performance"],
+    ["errors", "Compiler errors"],
     ["internals", "Inside the compiler"],
     ["changelog", "Changelog"]
   ]}
 ]
+
+# Pages that became a part of another one.
+const OLD_PAGES = {"island": "/docs/demos#an-island-and-its-rain", "workshop": "/docs/soli#examples-to-change"}
+
+# Sections that went from a page to others. The server never sees the part of an
+# address after `#`, so `js/moved.js` follows them.
+const MOVED = {"language": {
+  "structs": ["structs", "methods", "enums", "functions-for-any-type", "structs-and-enums-for-any-type"],
+  "arrays": ["arrays", "blocks", "in-your-own-functions", "hashes"],
+  "texts": ["strings", "cutting-and-searching", "new-texts", "numbers-in-a-text", "files-input-and-arguments", "json"],
+  "tests": ["values-that-can-be-absent", "errors", "tests"],
+  "memory": ["what-a-library-keeps"],
+  "cores": ["several-cores", "rows", "totals", "vectors"],
+  "graphics-card": ["the-graphics-card"],
+  "c": ["calling-c"]
+}, "model": {"train": [
+  "what-each-file-does",
+  "what-makes-it-fast",
+  "compared-with-c",
+  "training-your-own",
+  "on-several-machines"
+]}}
 
 # The Greeks called on Zeus by another name for each thing they asked of him, and
 # each page has the one that suits it: [as carved, in our letters, what it says].
@@ -39,10 +69,15 @@ const DIVINE_NAMES = {
     "who sends a fair wind"
   ],
   "language": ["ΟΡΚΙΟΣ", "Horkios", "who holds you to your oath"],
+  "structs": ["ΦΡΑΤΡΙΟΣ", "Phratrios", "who keeps the clans together"],
+  "arrays": ["ΚΤΗΣΙΟΣ", "Ktesios", "who guards the storeroom"],
+  "texts": ["ΠΑΝΟΜΦΑΙΟΣ", "Panomphaios", "from whom every voice comes"],
+  "tests": ["ΣΩΤΗΡ", "Soter", "the saviour"],
+  "cores": ["ΕΚΑΤΟΜΒΑΙΟΣ", "Hekatombaios", "who takes a hundred oxen at once"],
+  "graphics-card": ["ΑΣΤΕΡΟΠΗΤΗΣ", "Asteropetes", "who hurls the lightning"],
+  "train": ["ΓΕΩΡΓΟΣ", "Georgos", "the farmer, who makes things grow"],
   "memory": ["ΕΡΚΕΙΟΣ", "Herkeios", "who guards the walled courtyard"],
   "demos": ["ΣΗΜΑΛΕΟΣ", "Semaleos", "who gives signs"],
-  "island": ["ΥΕΤΙΟΣ", "Hyetios", "who sends the rain"],
-  "workshop": ["ΜΗΤΙΕΤΑ", "Metieta", "of wise counsel"],
   "model": ["ΜΟΙΡΑΓΕΤΗΣ", "Moiragetes", "who leads the Fates, and knows what comes next"],
   "soli": ["ΟΜΟΓΝΙΟΣ", "Homognios", "who watches over kin"],
   "python": ["ΞΕΝΙΟΣ", "Xenios", "who protects the guest"],
@@ -69,6 +104,15 @@ class Pages
 
   static def path(slug)
     slug == "overview" ? "/" : "/docs/#{slug}"
+  end
+
+  static def moved(slug)
+    MOVED[slug]
+  end
+
+  # Where a page that is gone went, or nil.
+  static def old(slug)
+    OLD_PAGES[slug]
   end
 
   static def divine_name(slug)

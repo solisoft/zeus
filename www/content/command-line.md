@@ -36,7 +36,7 @@ Every command exits with 0 when all went well and 1 otherwise. `zeus run` exits 
 
 What was compiled is kept in `~/.cache/zeus`, so [only what changed](/docs/performance#how-long-it-takes-to-compile) is compiled again. The folder can be deleted at any time.
 
-What follows the file of `zeus run` is for the program, which finds it in [`System.argv`](/docs/language#files-input-and-arguments). The options of `zeus` go before, and `--` ends them:
+What follows the file of `zeus run` is for the program, which finds it in [`System.argv`](/docs/texts#files-input-and-arguments). The options of `zeus` go before, and `--` ends them:
 
 ```bash
 zeus run count.zs prices.csv --all     # the program gets prices.csv and --all
@@ -77,13 +77,13 @@ end
 
 `start` and `end` are byte offsets in the `file` beside them, which may be [an imported one](/docs/language#several-files), so a tool can apply `fix` by replacing that range. `help` and `fix` are left out when there is none.
 
-The [tests](/docs/language#tests) of the file are checked too.
+The [tests](/docs/tests#tests) of the file are checked too.
 
 In an editor, `zeus lsp` gives the same errors while you write, and more. [Editors](/docs/editors) shows how to start it.
 
 ## Test
 
-`zeus test` runs the [tests](/docs/language#tests) of a file, of the files of a folder, or of every `.zs` file from here on. It only shows the tests that fail, and those that print something:
+`zeus test` runs the [tests](/docs/tests#tests) of a file, of the files of a folder, or of every `.zs` file from here on. It only shows the tests that fail, and those that print something:
 
 ```zeus test mean.zs
 def mean(xs: Float[]) -> Float

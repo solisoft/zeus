@@ -6,22 +6,22 @@ What each version brings, the newest first.
 
 A real language model runs on the graphics card, loops on the cores take about the time of C, and JSON is read and written in the types of the program.
 
-- [The graphics card](/docs/language#the-graphics-card) is faster: a product of two matrices of 1024 by 1024 takes 1.5 ms instead of 2.7, and 2.4 instead of 3.1 in a browser. The program gives it the next loops before it ends the ones it has, sends an array again only after a change, and `gpu for` on tables of rows and columns is one piece of work. Loops that need nothing from each other run side by side, small tables have a version of their own, and numbers of 8 and 16 bits go through the memory by whole words.
-- Products of matrices of `Float16`, and of `Int8` in blocks, use [the matrix instructions](/docs/language#the-graphics-card) of the cards that have them. With them, and more of its steps side by side, [the language model](/docs/performance#a-language-model) reads a text twice as fast: 3,600 pieces a second for a text of 600, and faster than Ollama on the same card for each size measured, from 17 pieces to 3,500. It writes 95 pieces a second, against 99.
+- [The graphics card](/docs/graphics-card) is faster: a product of two matrices of 1024 by 1024 takes 1.5 ms instead of 2.7, and 2.4 instead of 3.1 in a browser. The program gives it the next loops before it ends the ones it has, sends an array again only after a change, and `gpu for` on tables of rows and columns is one piece of work. Loops that need nothing from each other run side by side, small tables have a version of their own, and numbers of 8 and 16 bits go through the memory by whole words.
+- Products of matrices of `Float16`, and of `Int8` in blocks, use [the matrix instructions](/docs/graphics-card) of the cards that have them. With them, and more of its steps side by side, [the language model](/docs/performance#a-language-model) reads a text twice as fast: 3,600 pieces a second for a text of 600, and faster than Ollama on the same card for each size measured, from 17 pieces to 3,500. It writes 95 pieces a second, against 99.
 - A line can mix the card and the cores, as `best(model.scores(x))`. Only what the cores look at comes back. All the arrays used to, and [a language model](/docs/performance#a-language-model) wrote 6 words a second in place of 95.
-- [`JSON.parse` and `JSON.stringify`](/docs/language#json) read and write JSON in the types of the program, without another form between, and an error says which value is wrong: `items[0].count is 300, which does not fit in a Byte`. They are written in Zeus, and as fast as the same in C: 880 MB a second to read an array of structs, and 1.1 GB to write it.
+- [`JSON.parse` and `JSON.stringify`](/docs/texts#json) read and write JSON in the types of the program, without another form between, and an error says which value is wrong: `items[0].count is 300, which does not fit in a Byte`. They are written in Zeus, and as fast as the same in C: 880 MB a second to read an array of structs, and 1.1 GB to write it.
 - Loops are faster, with all their checks. A `while` that counts, a total, a `push` at each turn and an index such as `x & 1023` are [checked once](/docs/internals#what-else-a-loop-checks-once) before the first turn, and [a short `if`](/docs/internals#how-a-short-if-is-compiled) takes no jump. Over [twenty-one kernels](/docs/performance#twenty-one-kernels), the median is 1.01 times the time of C with the checks.
 - `h[k] += 1` and `h[k] = h.get(k, 0) + 1` look for the key once, and a hash grows faster.
 - `byteslice` is a few instructions in place of a call.
 - `(x >> n | x << (32 - n)) & 0xffffffff` is one instruction, which turns a number of 32 bits. A SHA-256 takes 1.06 times the time of C.
 - On Linux, a program keeps the memory of an arena for the next one. A loop that fills large arrays in an `arena` no longer waits for new pages at each round.
-- [`keep`](/docs/language#what-a-library-keeps) makes a value that stays from one call of a library to the next: a table, a file, the weights of a model.
-- [`File.read_part`](/docs/language#files-input-and-arguments) reads a part of a file. With it, the language model takes 1.2 GB of memory instead of 2.1.
+- [`keep`](/docs/memory#what-a-library-keeps) makes a value that stays from one call of a library to the next: a table, a file, the weights of a model.
+- [`File.read_part`](/docs/texts#files-input-and-arguments) reads a part of a file. With it, the language model takes 1.2 GB of memory instead of 2.1.
 - [An application](/docs/model#in-a-web-page) made with Soli, where you ask the model a question and read its answer while it is written.
 - `ZEUS_CARD=time` says how long the card takes for each loop.
-- A turn of `parallel for` or `gpu for` can have [several columns side by side](/docs/language#rows): `xs[(row * n + i) * m + k]`.
-- A turn can use its row [from some place on](/docs/language#rows), `xs[i * n + from + j]`: the program checks before the loop that it stays in the row.
-- [Several patterns](/docs/language#enums) can share an arm of a `match`: `0 | 7 => "end"`.
+- A turn of `parallel for` or `gpu for` can have [several columns side by side](/docs/cores#rows): `xs[(row * n + i) * m + k]`.
+- A turn can use its row [from some place on](/docs/cores#rows), `xs[i * n + from + j]`: the program checks before the loop that it stays in the row.
+- [Several patterns](/docs/structs#enums) can share an arm of a `match`: `0 | 7 => "end"`.
 - `x ?? throw "…"` stops with an error in place of `nil`.
 - `&=`, `|=` and `^=`.
 
@@ -37,7 +37,7 @@ A real language model runs on the graphics card, loops on the cores take about t
 
 A loop runs on the graphics card, in a program as in a page.
 
-- [The graphics card](/docs/language#the-graphics-card): `gpu for` gives the turns of a loop to it, through Vulkan in a program or a library, and through WebGPU in a browser. Without a card, all the cores run it. What the card cannot compute, such as a number of more than 32 bits, the cores do, so the answer is always right. The arrays stay on the card between two loops.
+- [The graphics card](/docs/graphics-card): `gpu for` gives the turns of a loop to it, through Vulkan in a program or a library, and through WebGPU in a browser. Without a card, all the cores run it. What the card cannot compute, such as a number of more than 32 bits, the cores do, so the answer is always right. The arrays stay on the card between two loops.
 - [A demo](/docs/demos): a temple of marble, computed on the graphics card.
 
 ## 1.1.0, December 30, 2026
@@ -119,11 +119,11 @@ Released with 1.0.0.
 
 **Language**
 
-- A `parallel for` can add up: `total += x`, `total *= x`, `best = [best, x].min`. The answer does not depend on the number of cores. [Totals](/docs/language#totals) has the rules.
+- A `parallel for` can add up: `total += x`, `total *= x`, `best = [best, x].min`. The answer does not depend on the number of cores. [Totals](/docs/cores#totals) has the rules.
 - `Math.sin`, `Math.exp`, `Math.atan2`, `Math.pi`, `Math.random` and the others, `x.pow(y)`, and `even?`, `zero?`, `between?`, `nan?`, `gcd`… [Mathematics](/docs/language#mathematics) lists them.
 - `Int8`, `Int16`, `Int32` and `Float16` store numbers in less room. `sum` and `dot` read them directly. [Compact numbers](/docs/language#compact-numbers) has the rules.
-- Vectors: `Float32x8` and `Floatx4` hold several floats, for one instruction to compute with. `xs.load(i)` and `xs.store(i, v)` go from an array to a vector and back. [Vectors](/docs/language#vectors) shows them.
-- A turn of a `parallel for` can write a row of a matrix, `c[i * n + j]`. [Rows](/docs/language#rows) has the rule.
+- Vectors: `Float32x8` and `Floatx4` hold several floats, for one instruction to compute with. `xs.load(i)` and `xs.store(i, v)` go from an array to a vector and back. [Vectors](/docs/cores#vectors) shows them.
+- A turn of a `parallel for` can write a row of a matrix, `c[i * n + j]`. [Rows](/docs/cores#rows) has the rule.
 - [A language model](/docs/model), a small one, that learns and writes in 670 lines of Zeus.
 - `Float32.from_bytes(bytes)` and `xs.to_bytes` read and write numbers as a file has them, for all the types of numbers.
 - A function cannot change a field of its parameter any more: it changed a copy, and the change was lost. Write a method, or change a variable: `copy = p`.
@@ -144,13 +144,13 @@ Released with 1.0.0.
 
 **Language**
 
-- `try`, `catch`, `finally`, `throw` and `x = f() rescue 0`, written as in Soli. A program goes on after an error, even an index out of bounds or a recursion without end. [Errors](/docs/language#errors) shows them.
-- The functions of texts, with the names and the answers of Soli: `split`, `lines`, `chars`, `substring`, `trim`, `index_of`, `count`, `includes?`, `starts_with?`, `ends_with?`, `replace`, `upcase`, `downcase`, `capitalize`, `lpad`, `rpad`, `reverse`, `to_i`, `to_f`, `ord` and others, `text * 3`, and `for c in text`. [Strings](/docs/language#cutting-and-searching) has them all.
+- `try`, `catch`, `finally`, `throw` and `x = f() rescue 0`, written as in Soli. A program goes on after an error, even an index out of bounds or a recursion without end. [Errors](/docs/tests#errors) shows them.
+- The functions of texts, with the names and the answers of Soli: `split`, `lines`, `chars`, `substring`, `trim`, `index_of`, `count`, `includes?`, `starts_with?`, `ends_with?`, `replace`, `upcase`, `downcase`, `capitalize`, `lpad`, `rpad`, `reverse`, `to_i`, `to_f`, `ord` and others, `text * 3`, and `for c in text`. [Strings](/docs/texts#cutting-and-searching) has them all.
 - `int(text)` and `float(text)` read a number or fail.
-- `struct Stack<T>` and `enum Result<T>`, with methods, for any type. [Structs and enums for any type](/docs/language#structs-and-enums-for-any-type) shows them.
-- Tests: `test("…") do`, `describe` and eleven assertions such as `assert_eq` and `assert_raises`, written as in Soli. [Tests](/docs/language#tests) shows them.
+- `struct Stack<T>` and `enum Result<T>`, with methods, for any type. [Structs and enums for any type](/docs/structs#structs-and-enums-for-any-type) shows them.
+- Tests: `test("…") do`, `describe` and eleven assertions such as `assert_eq` and `assert_raises`, written as in Soli. [Tests](/docs/tests#tests) shows them.
 - `print`, `"#{x}"` and `==` work on arrays, hashes, structs and enums, and `x.inspect` shows the quotes. [Print and compare](/docs/language#print-and-compare) shows them.
-- Files, the input, the arguments and the environment, with the names of Soli: `File.read`, `File.lines`, `File.write`, `File.append`, `File.exists`, `File.glob` and others, `mkdir_p`, `input`, `System.argv`, `getenv`, `hasenv`. `exit(code)` ends a program. [Files, input and arguments](/docs/language#files-input-and-arguments) shows them.
+- Files, the input, the arguments and the environment, with the names of Soli: `File.read`, `File.lines`, `File.write`, `File.append`, `File.exists`, `File.glob` and others, `mkdir_p`, `input`, `System.argv`, `getenv`, `hasenv`. `exit(code)` ends a program. [Files, input and arguments](/docs/texts#files-input-and-arguments) shows them.
 - `"\u{e9}"` is the character with this number.
 - For arrays: `first`, `last`, `min`, `max`, `includes?`, `index_of`, `count`, `take`, `drop`, `slice`, `reverse`, `join`, `empty?`, `clear` and `xs + ys`. For numbers: `clamp`, `round(2)`, `chr` and `to_s(16)`.
 
@@ -183,11 +183,11 @@ Released with 1.0.0.
 
 **Language**
 
-- `enum` and `match`, written as in Soli. A variant can hold values, an enum can have methods, and the compiler refuses a `match` that forgets a case. [Enums](/docs/language#enums) shows them.
+- `enum` and `match`, written as in Soli. A variant can hold values, an enum can have methods, and the compiler refuses a `match` that forgets a case. [Enums](/docs/structs#enums) shows them.
 - `case … when`, with several values or ranges in a `when`. An `if`, a `case` or a `match` can give a value: `x = if …`.
 - `==` compares two structs, field by field.
 - A function can fill an array of strings, or of structs that hold strings, that it is given. It used to be refused, except with `push_copy`. The calls are checked instead: [Memory](/docs/memory#an-array-cannot-hold-something-that-dies-before-it) explains it.
-- Methods in structs: `def area -> Float` inside a `struct`, with `@x` for a field and `p.area` to call it. A method that assigns `@x` changes the value in place. [Methods](/docs/language#methods) has the rules.
+- Methods in structs: `def area -> Float` inside a `struct`, with `@x` for a field and `p.area` to call it. A method that assigns `@x` changes the value in place. [Methods](/docs/structs#methods) has the rules.
 
 **WebAssembly**
 
@@ -219,13 +219,13 @@ Released with 1.0.0.
 
 **Language**
 
-- Blocks on arrays, written as in Soli: `map`, `filter`, `reduce`, `sort`, `sort_by`, `any?`, `all?` and `each_with_index`. They run as fast as the loop written by hand. [Blocks](/docs/language#blocks) has the list.
+- Blocks on arrays, written as in Soli: `map`, `filter`, `reduce`, `sort`, `sort_by`, `any?`, `all?` and `each_with_index`. They run as fast as the loop written by hand. [Blocks](/docs/arrays#blocks) has the list.
 - Your own functions can receive a block, with a parameter such as `ok: Fn(Int) -> Bool`.
-- Functions for any type: `def largest<T>(xs: T[]) -> T`, compiled once for each type that a call needs. [Functions for any type](/docs/language#functions-for-any-type) explains it.
+- Functions for any type: `def largest<T>(xs: T[]) -> T`, compiled once for each type that a call needs. [Functions for any type](/docs/structs#functions-for-any-type) explains it.
 - The name of a function can end with `?`.
-- Values that can be absent: `Int?`, `String?` or any type followed by `?`, with `nil`, `x ?? other` and `x ??= other`, written as in Soli. The compiler refuses to use one before a test, so `nil` never stops a program. [Values that can be absent](/docs/language#values-that-can-be-absent) shows the tests that it follows.
+- Values that can be absent: `Int?`, `String?` or any type followed by `?`, with `nil`, `x ?? other` and `x ??= other`, written as in Soli. The compiler refuses to use one before a test, so `nil` never stops a program. [Values that can be absent](/docs/tests#values-that-can-be-absent) shows the tests that it follows.
 - `h.get(k)` gives `nil` when a key is missing, and `xs.find { |x| … }` when no element fits.
-- `parallel for i in 0...n` runs the turns of a loop on all the cores, with the result of the same loop on one. The compiler refuses a turn that could disturb another. [Several cores](/docs/language#several-cores) has the rules.
+- `parallel for i in 0...n` runs the turns of a loop on all the cores, with the result of the same loop on one. The compiler refuses a turn that could disturb another. [Several cores](/docs/cores) has the rules.
 
 **Libraries**
 
@@ -247,7 +247,7 @@ Hashes, programs of several files, macOS, and binaries to [download](/docs/getti
 
 **Language**
 
-- Hashes: `Hash<String, Int>`, with `get`, `has_key`, `delete`, `keys`, `values` and `each do |key, value|`, written as in Soli. A missing key stops the program with its name. [Hashes](/docs/language#hashes) has the details.
+- Hashes: `Hash<String, Int>`, with `get`, `has_key`, `delete`, `keys`, `values` and `each do |key, value|`, written as in Soli. A missing key stops the program with its name. [Hashes](/docs/arrays#hashes) has the details.
 - `xs.each do |x|` on arrays.
 - Programs of several files, with `import "./shapes.zs"`. [Several files](/docs/language#several-files) says who sees what.
 - `Float32` and `Float32[]`: half the memory of a `Float`, and twice as many numbers computed at once. They cross to C and to Python.

@@ -540,21 +540,21 @@ A turn of a `parallel for` is an arena.
 
 ## Parallel loops
 
-`parallel for` gives what the loop without `parallel` gives, except the last digits of totals of floats. The compiler refuses what could give another answer: [the rules](/docs/language#several-cores).
+`parallel for` gives what the loop without `parallel` gives, except the last digits of totals of floats. The compiler refuses what could give another answer: [the rules](/docs/cores).
 
 - The totals of floats are added in 1024 parts of the turns, in order, whatever the number of cores.
 - When turns fail, the error is that of the first one in the order of the loop. Turns after it may have run.
 - When two of its variables hold the same array and a turn could read what another one writes, the loop fails before its first turn.
-- It also fails there when a turn that uses its row [from some place on](/docs/language#rows) would go out of it.
+- It also fails there when a turn that uses its row [from some place on](/docs/cores#rows) would go out of it.
 
-`gpu for` follows the same rules, and a turn is limited to what [a graphics card](/docs/language#the-graphics-card) can do. A card may run the turns, or the cores. Then:
+`gpu for` follows the same rules, and a turn is limited to what [a graphics card](/docs/graphics-card) can do. A card may run the turns, or the cores. Then:
 
 - An operation on `Float32` may differ from the one of the cores in its last digits. A card may take a number smaller than 1.2e-38 for zero, and give any number where the cores give an infinity or no number.
 - What the card cannot compute, the cores compute from the start of the loop: a number of more than 32 bits, a loop with a wrong index, a division by zero, a `throw` or an `assert` that fails, a `while` of more than 20 million turns.
 
 ## Libraries
 
-`export def` can take numbers, `Bool`, texts, and arrays of numbers and `Bool`, and give the same. [Libraries for C](/docs/c) has the type of each, and [Soli](/docs/soli), [Python](/docs/python) and [JavaScript](/docs/browser) what they become there.
+`export def` can take numbers, `Bool`, texts, and arrays of numbers and `Bool`, and give the same. [From C](/docs/c) has the type of each, and [Soli](/docs/soli), [Python](/docs/python) and [JavaScript](/docs/browser) what they become there.
 
 - An array is used in place: the caller sees the elements that the function changes. After a `push`, the function has its own copy.
 - A text or an array that a function gives is a copy for the caller, who gives it back with the function `free` of the library.
