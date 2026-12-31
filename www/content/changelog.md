@@ -5,7 +5,11 @@ What each version brings, the newest first.
 ## After 1.3.0, not released yet
 
 - Search the documentation with **Ctrl K** or **Cmd K**. Try the [playground](/docs/playground), follow the [tutorial](/docs/tutorial), browse the [standard library](/docs/api) and [cookbook](/docs/cookbook), or [choose a host](/docs/integrations).
-
+- Errors have [the colors of your terminal](/docs/command-line), and are plain in a file or a pipe.
+- When `clang` is missing, Zeus says the command that installs it on your system.
+- [Neovim with LazyVim](/docs/editors#neovim), as on Omarchy: how to add the plugin, which the page did not say, and `:checkhealth zeus` to see what is missing.
+- [With mise and on Arch](/docs/getting-started#with-mise-as-on-omarchy): two more ways to install Zeus.
+- [Mural](https://github.com/solisoft/zeus/tree/main/examples/mural), an application for Omarchy that paints wallpapers on the graphics card in the colors of the theme.
 - A loop that adds `a[i] * b[i]` in an `Int` [checks all the numbers together](/docs/internals#what-else-a-loop-checks-once) when they are small and not negative. `dot` takes 65 ms instead of 133, where C takes 114.
 - `while i < n and …` no longer checks that `i += 1` fits. The Mandelbrot of the [benchmarks](/docs/benchmarks) takes 37 ms instead of 39.
 - [Native benchmarks](/docs/benchmarks) compares Zeus with C, Rust and Blood on four programs.

@@ -178,7 +178,9 @@ pub fn files_in(folder: &Path, to: &mut Vec<PathBuf>) {
 
 fn compile(path: &str, program: PathBuf, filter: Option<&str>, opts: &build::Options) -> Result<Suite, String> {
     let mut suite = Suite { path: path.to_string(), tests: Vec::new(), program, broken: None };
-    let broken = |src: &Sources, diags: &[Diag]| Some((diag::render_all(src, diags), diag::to_json(src, diags)));
+    let colors = diag::in_colors(&std::io::stdout());
+    let broken =
+        |src: &Sources, diags: &[Diag]| Some((diag::render_all(src, diags, colors), diag::to_json(src, diags)));
     let (src, mut prog, diags) = source::load(path, &Edited::new())?;
     if !diags.is_empty() {
         suite.broken = broken(&src, &diags);

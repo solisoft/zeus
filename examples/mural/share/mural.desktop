@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Mural
+Comment=Wallpapers in the colors of your theme
+Comment[da]=Baggrunde i dit temas farver
+Comment[fr]=Des fonds d'écran aux couleurs de votre thème
+Exec=mural
+Icon=mural
+Terminal=false
+Categories=Graphics;
+Keywords=wallpaper;background;theme;
+StartupWMClass=mural

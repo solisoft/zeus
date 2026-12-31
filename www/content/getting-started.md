@@ -26,6 +26,27 @@ zeus --version
 
 Add the `export PATH` line to your shell profile to keep the command available in new terminals. If either version check fails, see [troubleshooting](/docs/command-line#troubleshooting).
 
+### With mise, as on Omarchy
+
+[mise](https://mise.jdx.dev) installs the same file and keeps it up to date:
+
+```bash
+mise use --global github:solisoft/zeus
+sudo pacman -S --needed clang     # on Omarchy and Arch, which come without it
+```
+
+mise waits about a day before it takes a new release for the latest one. To have it at once, name it: `github:solisoft/zeus@1.3.0`.
+
+### On Arch
+
+`packaging/arch` of the [repository](https://github.com/solisoft/zeus) makes a package, `zeus-lang-bin`, with the compiler, `clang` and the plugin for Neovim. It is not in the AUR yet, where `zeus` is another program:
+
+```bash
+git clone https://github.com/solisoft/zeus
+cd zeus/packaging/arch
+makepkg -si
+```
+
 ## Build the compiler
 
 On another system, or for the current source, you need a Rust toolchain and nothing else:

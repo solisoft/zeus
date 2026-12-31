@@ -81,9 +81,33 @@ pub fn module_name(path: &Path) -> String {
     name
 }
 
+/// The command that installs clang, by what the system says of itself in
+/// `/etc/os-release`: its name, then those of the systems it is made from.
+fn gets_clang(system: &str) -> Option<&'static str> {
+    let value = |key: &str| system.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix('='));
+    let names = ["ID", "ID_LIKE"].into_iter().filter_map(value);
+    names.flat_map(|v| v.trim_matches(['"', '\'']).split_whitespace()).find_map(|name| match name {
+        "arch" => Some("sudo pacman -S clang"),
+        "debian" | "ubuntu" => Some("sudo apt install clang"),
+        "fedora" => Some("sudo dnf install clang"),
+        "alpine" => Some("sudo apk add clang"),
+        _ => None,
+    })
+}
+
+fn no_clang() -> String {
+    let how = if cfg!(target_os = "macos") {
+        Some("xcode-select --install")
+    } else {
+        gets_clang(&std::fs::read_to_string("/etc/os-release").unwrap_or_default())
+    };
+    let how = how.map_or(String::new(), |how| format!("\nTo install it: {how}"));
+    format!("clang is not installed, and Zeus needs it to produce machine code{how}")
+}
+
 fn clang(cmd: &mut Command) -> Result<(), String> {
     let done = cmd.output().map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => "clang is not installed, and Zeus needs it to produce machine code".to_string(),
+        std::io::ErrorKind::NotFound => no_clang(),
         _ => format!("cannot run clang: {e}"),
     })?;
     if !done.status.success() {
@@ -629,4 +653,19 @@ fn manifest(m: &Module, src: &Sources, name: &str) -> String {
         json_str(&format!("{name}_free")),
         fns.join(",\n")
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::gets_clang;
+
+    #[test]
+    fn says_how_to_install_clang() {
+        let omarchy = "NAME=\"Omarchy\"\nID=omarchy\nID_LIKE=arch\nBUILD_ID=\"4.6.1\"\n";
+        assert_eq!(gets_clang(omarchy), Some("sudo pacman -S clang"));
+        assert_eq!(gets_clang("ID=arch\n"), Some("sudo pacman -S clang"));
+        assert_eq!(gets_clang("ID=pop\nID_LIKE=\"ubuntu debian\"\n"), Some("sudo apt install clang"));
+        assert_eq!(gets_clang("ID=nixos\n"), None);
+        assert_eq!(gets_clang(""), None);
+    }
 }

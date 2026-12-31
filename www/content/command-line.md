@@ -45,6 +45,8 @@ zeus run count.zs prices.csv --all     # the program gets prices.csv and --all
 zeus run -O0 count.zs -- -g            # and here -g
 ```
 
+In a terminal, errors have the colors of its theme. They are plain in a file or a pipe, and everywhere when the variable [`NO_COLOR`](https://no-color.org) of the environment is set.
+
 ## Check
 
 `zeus check` is the fast one: it needs no `clang`. With `--json` it prints one object for a program to read, on one line. Here it is laid out for this source:

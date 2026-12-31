@@ -83,7 +83,7 @@ fn front(file: &str, edited: &Edited, tested: bool) -> Result<(Sources, Result<i
 }
 
 fn report(src: &Sources, diags: &[Diag]) {
-    eprintln!("{}", diag::render_all(src, diags));
+    eprintln!("{}", diag::render_all(src, diags, diag::in_colors(&std::io::stderr())));
     let n = diags.len();
     eprintln!("{n} error{}", if n == 1 { "" } else { "s" });
 }
