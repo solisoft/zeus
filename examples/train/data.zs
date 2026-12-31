@@ -123,7 +123,7 @@ struct TextLoader
       @seed = _next_seed(@seed)
       starts.push(@seed % (@data.length - @seq_len))
     end
-    _texts_at(@data, starts, @seq_len)
+    _texts_at(starts, @seq_len) { |at| @data[at].to_i }
   end
 end
 
@@ -146,7 +146,7 @@ struct TokenLoader
       @seed = _next_seed(@seed)
       starts.push(@seed % (@data.length - @seq_len))
     end
-    _texts_at(@data, starts, @seq_len)
+    _texts_at(starts, @seq_len) { |at| @data[at] }
   end
 end
 
@@ -159,15 +159,16 @@ def _next_seed(seed: Int) -> Int
   (seed * 1664525 + 1013904223) % 2147483647
 end
 
-# The texts of `seq_len` that begin at `starts`, and the same ones one place later.
-def _texts_at<T>(data: T[], starts: Int[], seq_len: Int) -> TextBatch
+# The texts of `seq_len` that begin at `starts`, and the same ones one place later. The
+# block gives the token at a place.
+def _texts_at(starts: Int[], seq_len: Int, token: Fn(Int) -> Int) -> TextBatch
   let inp: Int[] = Array.new(starts.length * seq_len, 0)
   let tgt: Int[] = Array.new(starts.length * seq_len, 0)
   for b in 0...starts.length
     at = b * seq_len
     for t in 0...seq_len
-      inp[at + t] = data[starts[b] + t].to_i
-      tgt[at + t] = data[starts[b] + t + 1].to_i
+      inp[at + t] = token(starts[b] + t)
+      tgt[at + t] = token(starts[b] + t + 1)
     end
   end
   TextBatch.new(inputs: inp, targets: tgt, batch_size: starts.length, seq_len: seq_len)

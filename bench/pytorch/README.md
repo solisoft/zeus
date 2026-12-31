@@ -96,7 +96,7 @@ The scripts for the `1024×1024` row are
 
 The WebAssembly build of the same 4-head Transformer
 ([`examples/train/wasm_lm.zs`](../../examples/train/wasm_lm.zs)) compiles to
-**76.9 KB** `.wasm` (`78,738` bytes) plus **68.8 KB** `.js` loader
+**76.6 KB** `.wasm` (`78,389` bytes) plus **68.8 KB** `.js` loader
 (`70,479` bytes, including the GPU fallback code from `tensor.zs`). Running
 [`examples/train/test_wasm_lm.mjs`](../../examples/train/test_wasm_lm.mjs) in
 Node.js trained 200 steps in **251.8 ms** and generated 24 bytes in **2.92 ms**
@@ -106,4 +106,4 @@ Node.js trained 200 steps in **251.8 ms** and generated 24 bytes in **2.92 ms**
 
 - This compares **small models and pure-Zeus autograd** against PyTorch eager CPU mode.
 - On large `matmul` and GPU training (Nvidia CUDA / cuBLAS / FlashAttention / `torch.compile`, or multi-threaded CPU BLAS), PyTorch is faster than an integrated GPU running tiled Vulkan shaders.
-- Zeus's concrete advantages here are tiny deployable binaries (`323.3 KB` native, `76.9 KB` `.wasm`), instant startup, low RSS (`15.8–17.9 MB` CPU-only / `44.8 MB` with Vulkan), built-in Vulkan/WebGPU compute, and browser/Node.js WebAssembly execution.
+- Zeus's concrete advantages here are tiny deployable binaries (`323.3 KB` native, `76.6 KB` `.wasm`), instant startup, low RSS (`15.8–17.9 MB` CPU-only / `44.8 MB` with Vulkan), built-in Vulkan/WebGPU compute, and browser/Node.js WebAssembly execution.

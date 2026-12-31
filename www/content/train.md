@@ -44,7 +44,7 @@ zeus run examples/train/train_text.zs README.md 4000 "Zeus "
 
 The first line learns one sentence in half a second. The second one reads a file 4,000 times, 4 pieces at a time, in 5 seconds. Such a small model learns the words and the marks of the file, and not what they mean.
 
-For the newer blocks (`rope` per head, learnable `rmsnorm_weighted`, `swiglu`, `dropout`, `sample_logits` with temperature and top-k, and `lora_linear` over frozen weights), run `modern_lm.zs`. Large `matmul` calls (`m * k * n >= 16_777_216`) run on the graphics card via `gpu for` when `GPU.ready?` is true, and fall back to the CPU cores otherwise (for example under `ZEUS_CARD=off`). The same 4-head Transformer also compiles to WebAssembly (`76.9 KB` `.wasm` plus `68.8 KB` JS loader, including the GPU fallback code from `tensor.zs`):
+For the newer blocks (`rope` per head, learnable `rmsnorm_weighted`, `swiglu`, `dropout`, `sample_logits` with temperature and top-k, and `lora_linear` over frozen weights), run `modern_lm.zs`. Large `matmul` calls (`m * k * n >= 16_777_216`) run on the graphics card via `gpu for` when `GPU.ready?` is true, and fall back to the CPU cores otherwise (for example under `ZEUS_CARD=off`). The same 4-head Transformer also compiles to WebAssembly (`76.6 KB` `.wasm` plus `68.8 KB` JS loader, including the GPU fallback code from `tensor.zs`):
 
 ```bash
 zeus run examples/train/modern_lm.zs
