@@ -346,6 +346,9 @@ fn runs_the_examples() {
         let out = zeus(&["run", &format!("examples/{name}.zs")]);
         assert_eq!(text(&out.stdout) + &text(&out.stderr), read(root(&format!("examples/{name}.out"))));
     }
+    // The part of the application that is in Zeus. The rest has `bin/test`.
+    let out = zeus(&["test", &root("examples/mural/src").to_string_lossy()]);
+    assert!(out.status.success(), "{}{}", text(&out.stdout), text(&out.stderr));
 }
 
 /// The library of `examples/train`: its own tests, the properties that
@@ -603,9 +606,13 @@ fn lays_out_programs() {
     let folders =
         ["examples", "bench", "tests/fail", "tests/host", "tests/lib", "tests/run", "tests/soli", "tests/system"];
     let mut files = Vec::new();
-    for folder in
-        folders.iter().chain(&["examples/writer", "tests/run/parts", "tests/run/parts/deep", "tests/soli/parts"])
-    {
+    for folder in folders.iter().chain(&[
+        "examples/writer",
+        "examples/mural/src",
+        "tests/run/parts",
+        "tests/run/parts/deep",
+        "tests/soli/parts",
+    ]) {
         let all = std::fs::read_dir(root(folder)).unwrap().map(|e| e.unwrap().path().display().to_string());
         files.extend(all.filter(|f| f.ends_with(".zs")));
     }
