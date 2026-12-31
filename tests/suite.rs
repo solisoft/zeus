@@ -348,10 +348,11 @@ fn runs_the_examples() {
     }
 }
 
-/// The library of `examples/train`: its own tests, and a training that learns.
+/// The library of `examples/train`: its own tests, the properties that
+/// `examples/prop` checks on it, and a training that learns.
 #[test]
 fn trains_models() {
-    let out = zeus(&["test", &root("examples/train").to_string_lossy()]);
+    let out = zeus(&["test", &root("examples/train").to_string_lossy(), &root("examples/prop").to_string_lossy()]);
     assert!(out.status.success(), "{}{}", text(&out.stdout), text(&out.stderr));
     let out = zeus(&["run", &root("examples/train/train.zs").to_string_lossy()]);
     let said = text(&out.stdout);
