@@ -351,7 +351,7 @@ fn runs_the_examples() {
 /// The library of `examples/train`: its own tests, and a training that learns.
 #[test]
 fn trains_models() {
-    let out = zeus(&["test", &root("examples/train/test_train.zs").to_string_lossy()]);
+    let out = zeus(&["test", &root("examples/train").to_string_lossy()]);
     assert!(out.status.success(), "{}{}", text(&out.stdout), text(&out.stderr));
     let out = zeus(&["run", &root("examples/train/train.zs").to_string_lossy()]);
     let said = text(&out.stdout);
@@ -363,30 +363,60 @@ fn trains_models() {
     assert_eq!(far.filter(|far| *far < 0.01).count(), 4, "{said}{}", text(&out.stderr));
 }
 
-/// One machine or three, with parts of two sizes: the model is the same.
+/// The exchange between machines: sums, and machines that are gone, silent, or strangers.
+#[test]
+#[cfg(target_os = "linux")]
+fn adds_up_over_a_ring_of_machines() {
+    let tmp = Temp::new("ring");
+    let program = tmp.file("test_ring");
+    let sources = ["test_ring.c", "ring.c"].map(|f| root("examples/train/cluster").join(f));
+    let flags = ["-O2", "-Wall", "-Wextra", "-Werror", "-DWAIT_SECONDS=1", "-fsanitize=address,undefined"];
+    let out = Command::new("clang").args(flags).args(sources).args(["-lm", "-o", &program]).output().unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let out = Command::new(&program).output().unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+}
+
+/// One machine or three: the model is the same. It goes on from its file.
 #[test]
 #[cfg(target_os = "linux")]
 fn trains_a_model_on_several_machines() {
     let tmp = Temp::new("cluster");
-    let answers = |workers: &str| {
-        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = free.local_addr().unwrap().port().to_string();
-        drop(free);
+    std::fs::write(tmp.file("text"), "Zeus reads this text again and again, and then it writes it. ").unwrap();
+    let file = tmp.file("model.bin");
+    // The last loss, what each machine writes, and all that they said.
+    let train = |machines: &str, options: &[&str]| {
+        let free = |port: &u16| (0..3).all(|k| std::net::TcpListener::bind(("127.0.0.1", port + k)).is_ok());
+        let first = 20000 + (std::process::id() % 100 * 100) as u16 + options.len() as u16 * 10;
+        let port = (first..).step_by(3).find(free).unwrap().to_string();
         let out = Command::new("bash")
-            .arg(root("examples/train/run_cluster.sh"))
-            .envs([("WORKERS", workers), ("STEPS", "30"), ("PORT", &port), ("CFLAGS", "-Werror")])
+            .arg(root("examples/train/cluster/run.sh"))
+            .args(["--start", "Zeus "])
+            .args(options)
+            .envs([("MACHINES", machines), ("STEPS", "150"), ("PORT", &port), ("CFLAGS", "-Werror")])
             .envs([("ZEUS", env!("CARGO_BIN_EXE_zeus")), ("CC", "clang")])
-            .env("OUT", &tmp.0)
+            .envs([("OUT", tmp.0.as_os_str()), ("TEXT", tmp.file("text").as_ref())])
             .output()
             .unwrap();
-        assert!(out.status.success(), "{}{}", text(&out.stdout), text(&out.stderr));
         let said = text(&out.stdout);
-        let all: Vec<_> = said.lines().filter_map(|l| Some(l.split_once("answers ")?.1.to_string())).collect();
-        assert_eq!(all.len().to_string(), workers, "{said}");
-        all
+        assert!(out.status.success(), "{said}{}", text(&out.stderr));
+        let after = |mark: &str| -> Vec<String> {
+            said.lines().filter_map(|l| Some(l.split_once(mark)?.1.to_string())).collect()
+        };
+        let all = after(" writes: ");
+        assert_eq!(all.len().to_string(), machines, "{said}");
+        assert!(all.iter().all(|one| *one == all[0]), "{said}");
+        (after("step 150: loss ").pop().map(|loss| loss.parse::<f64>().unwrap()), all[0].clone(), said)
     };
-    let alone = answers("1");
-    assert!(answers("3").iter().all(|one| *one == alone[0]));
+    let (alone, wrote, said) = train("1", &[]);
+    let alone = alone.unwrap();
+    assert!(alone < 0.5 && wrote.starts_with("Zeus reads this text "), "{said}");
+    let (three, same, said) = train("3", &["--file", &file]);
+    assert!((three.unwrap() - alone).abs() < 0.02 && same == wrote, "{said}");
+    let (_, same, said) = train("3", &["--file", &file, "--small"]);
+    assert!(said.contains("goes on after step 150") && same == wrote, "{said}");
+    let (small, _, said) = train("3", &["--small"]);
+    assert!((small.unwrap() - alone).abs() < 0.1, "{said}");
 }
 
 /// Long enough to be compiled in several units, with calls from one to another,

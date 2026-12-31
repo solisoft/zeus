@@ -133,14 +133,15 @@ The model answers one visitor at a time, and the others wait for their turn. The
 
 | File | |
 |---|---|
-| `tensor.zs` | the `Tape` and its operations: `add`, `add_bias`, `sub`, `mul`, `scale`, `matmul`, `relu`, `silu`, `tanh_op`, `rmsnorm`, `embedding`, `sum_all`, `mean_all`, `mse_loss`, `cross_entropy_rows` |
+| `tensor.zs` | the `Tape` and its operations: `add`, `add_bias`, `sub`, `mul`, `scale`, `matmul`, `transpose`, `slice_cols`, `concat_cols`, `relu`, `silu`, `tanh_op`, `rmsnorm`, `softmax_rows`, `causal_mask`, `causal_attention`, `multihead_causal_attention`, `embedding`, `sum_all`, `mean_all`, `mse_loss`, `cross_entropy_rows` |
 | `optim.zs` | `SGD`, `AdamW`, `RMSprop`, `clip_grad_norm`, and `cosine_lr` with its warmup |
-| `data.zs` | `DataLoader`, which shuffles pairs in the same way for the same seed, and `TextLoader` |
-| `mlp.zs`, `train.zs` | a network of two layers, and its training on XOR |
+| `data.zs` | `DataLoader`, which shuffles pairs in the same way for the same seed, `TextLoader`, and the weights in a file: `save_arrays`, `load_arrays` |
+| `train.zs` | a network of two layers that learns XOR |
+| `transformer.zs`, `train_text.zs` | a small Transformer that learns to write |
 | `test_train.zs` | the tests: the gradient of each operation is compared with what a small change of each input does |
 
 ```bash
-zeus test examples/train/test_train.zs
+zeus test examples/train
 zeus run examples/train/train.zs
 ```
 
@@ -157,18 +158,46 @@ The weights stay, and each step makes its own tape in an [`arena`](/docs/memory)
       opt.step(tape)
 ```
 
-### On several machines
+### A model that writes
 
-Each machine computes the gradients of its part of the examples. A server gives all of them the mean, where each example counts the same, and they all make the same step. So the training gives the same model with one machine or with five.
-
-| File | |
-|---|---|
-| `cluster_worker.zs` | what a machine computes. The weights [stay from one call to the next](/docs/language#what-a-library-keeps) |
-| `cluster_worker.c`, `cluster_server.c`, `cluster.h` | carry the gradients over TCP |
-| `run_cluster.sh` | builds them, and trains with two workers on your machine |
+`transformer.zs` has the parts of a language model, in 110 lines: attention with four heads, where each byte sees those before it, and a layer that works on each byte. Its 25,088 weights read 16 bytes and say which one comes next.
 
 ```bash
-WORKERS=3 examples/train/run_cluster.sh
+zeus run examples/train/train_text.zs
+zeus run examples/train/train_text.zs README.md 4000 "Zeus "
 ```
 
-This is a prototype that trains the 33 weights of XOR. A machine that stops, or that says nothing for a minute, ends the training for all. The server asks nobody who they are and nothing is encrypted: it listens on `127.0.0.1` unless you give it another address, and that one should be on a private network.
+The first line learns one sentence in half a second. The second one reads a file 4,000 times, 4 pieces at a time, in 5 seconds. Such a small model learns the words and the marks of the file, and not what they mean.
+
+## On several machines
+
+Each machine computes the gradients of its part of the texts. They add them up, and all make the same step. So the training gives the same model with one machine or with five.
+
+They make a ring: each machine sends to the next and receives from the one before. No server carries the numbers of all, and a machine sends less than twice the gradients, however many machines there are.
+
+| File in `examples/train/cluster` | |
+|---|---|
+| `training.zs` | the part of a machine, the step, and what to save |
+| `model.zs` | the library for C, where the training [stays from one call to the next](/docs/language#what-a-library-keeps) |
+| `ring.c`, `worker.c` | add up the gradients over TCP, and the program that each machine runs |
+| `test_training.zs`, `test_ring.c` | the tests, with machines that stop, that say nothing, or that have another text |
+| `run.sh` | builds the program, and trains with three machines that are processes of yours |
+
+```bash
+MACHINES=3 STEPS=1000 examples/train/cluster/run.sh --start "Zeus "
+```
+
+For real machines, copy the folder `target/train` and the text to each. They all get the same list of addresses, and each one its place in it:
+
+```bash
+all=10.0.0.10:19610,10.0.0.11:19610,10.0.0.12:19610
+./worker $all 0 text.txt 5000 --file model.bin     # on the first one
+./worker $all 1 text.txt 5000                      # on the second one
+./worker $all 2 text.txt 5000                      # on the third one
+```
+
+With `--file`, the first machine writes the training to a file every 100 steps. A machine that stops, or that says nothing for a minute, ends the training for all: start the same lines again, and it goes on from the file. The model is then the same as without the stop.
+
+With `--small` on all of them, a gradient crosses in one byte instead of four: 37 KB instead of 135 for each step of three machines. The sum loses precision. On three trainings of 1,000 steps, the loss was as good.
+
+This is a prototype. Three processes on one computer are not faster than one, since it already uses all its cores. The machines ask nobody who they are and nothing is encrypted, so their addresses should be on a private network.

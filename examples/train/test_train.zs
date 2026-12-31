@@ -94,6 +94,80 @@ test("a tensor that is used twice gets both gradients") do
   check_gradients([[2, 2]]) { |t, p| weighed(t, t.matmul(p[0], t.add(p[0], p[0]))) }
 end
 
+test("gradients of transpose, softmax_rows, causal_mask, slice_cols and concat_cols") do
+  check_gradients([[2, 3]]) { |t, p| weighed(t, t.transpose(p[0])) }
+  check_gradients([[3, 4]]) { |t, p| weighed(t, t.softmax_rows(p[0])) }
+  check_gradients([[3, 3]]) { |t, p| weighed(t, t.softmax_rows(t.causal_mask(p[0]))) }
+  check_gradients([[2, 5]]) { |t, p| weighed(t, t.slice_cols(p[0], 1, 3)) }
+  check_gradients([[2, 3], [2, 2]]) { |t, p| weighed(t, t.concat_cols(p[0], p[1])) }
+end
+
+test("gradients of attention, with one head and with two") do
+  check_gradients([[3, 4], [3, 4], [3, 4]]) { |t, p| weighed(t, t.causal_attention(p[0], p[1], p[2])) }
+  check_gradients([[3, 4], [3, 4], [3, 4]]) { |t, p| weighed(t, t.multihead_causal_attention(p[0], p[1], p[2], 2)) }
+end
+
+# What attention is, written out: each head has its own columns, and a row looks at
+# those up to its own.
+def attend(q: Float32[], k: Float32[], v: Float32[], rows: Int, dim: Int, heads: Int) -> Float[]
+  width = dim / heads
+  let out: Float[] = Array.new(rows * dim, 0.0)
+  for row in 0...rows
+    for h in 0...heads
+      let parts: Float[] = []
+      for other in 0..row
+        dot = 0.0
+        for c in h * width...(h + 1) * width
+          dot += (q[row * dim + c] * k[other * dim + c]).to_f
+        end
+        parts.push(Math.exp(dot / width.to_f.sqrt))
+      end
+      for other in 0..row
+        for c in h * width...(h + 1) * width
+          out[row * dim + c] += parts[other] / parts.sum * v[other * dim + c].to_f
+        end
+      end
+    end
+  end
+  out
+end
+
+test("attention, against its definition") do
+  q = numbers(24, 1)
+  k = numbers(24, 2)
+  v = numbers(24, 3)
+  for heads in [1, 2, 3]
+    t = new_tape()
+    y = t.multihead_causal_attention(t.value(4, 6, q), t.value(4, 6, k), t.value(4, 6, v), heads)
+    want = attend(q, k, v, 4, 6, heads)
+    for i in 0...24
+      near(t.nodes[y].data[i].to_f, want[i], 0.00001)
+    end
+  end
+end
+
+test("no gradient of causal_mask goes to what it hides") do
+  t = new_tape()
+  a = t.param(2, 2, [1.0, 2.0, 3.0, 4.0])
+  t.backward(t.sum_all(t.causal_mask(a)))
+  assert_eq(t.nodes[a].grad, [1.0, 0.0, 1.0, 1.0])
+end
+
+test("a row of attention does not see the rows after it") do
+  let seen: Float32[][] = []
+  for last in [1.0, 50.0]
+    t = new_tape()
+    x = numbers(12, 1)
+    for c in 8...12
+      x[c] = last.to_f32
+    end
+    y = t.multihead_causal_attention(t.value(3, 4, x), t.value(3, 4, x), t.value(3, 4, x), 2)
+    seen.push(t.nodes[y].data)
+  end
+  assert_eq(seen[0].slice(0, 8), seen[1].slice(0, 8))
+  assert(seen[0].slice(8, 12) != seen[1].slice(8, 12))
+end
+
 test("tanh_op of a large number is 1") do
   t = new_tape()
   a = t.param(1, 3, [400.0, -400.0, 100000.0])
@@ -196,4 +270,33 @@ test("TextLoader gives each text and the same one character later") do
     assert_eq(batch.targets[i], batch.inputs[i] + 1)
     assert_eq(batch.inputs[i], batch.inputs[i / 3 * 3] + i % 3)
   end
+end
+
+test("save_arrays and load_arrays") do
+  path = "#{getenv("TMPDIR") ?? "."}/zeus-train-#{(clock() * 1_000_000.0).to_i}.bin"
+  save_arrays(path, [[1.25, -0.5, 3.0], [0.1]])
+  let read: Float32[][] = [Array.new(3, 0), Array.new(1, 0)]
+  load_arrays(path, read)
+  let other: Float32[][] = [Array.new(3, 0)]
+  assert_raises("has 16 bytes, and this model takes 12") do
+    load_arrays(path, other)
+  end
+  File.delete(path)
+  assert_eq(read[0], [1.25, -0.5, 3.0])
+  assert_eq(read[1], [0.1])
+end
+
+test("the parts of a batch of texts") do
+  loader = new_text_loader("a text that is long enough for this", 4, 6, 1)
+  batch = loader.next_batch
+  whole = batch.part(0, 1)
+  assert_eq(whole.inputs, batch.inputs)
+  assert_eq(whole.targets, batch.targets)
+  one = batch.part(1, 4)
+  assert_eq(one.batch_size, 2)
+  assert_eq(one.inputs.slice(0, 4), batch.inputs.slice(4, 8))
+  assert_eq(one.inputs.slice(4, 8), batch.inputs.slice(20, 24))
+  assert_eq(one.targets.slice(0, 4), batch.targets.slice(4, 8))
+  assert_eq(one.targets.slice(4, 8), batch.targets.slice(20, 24))
+  assert_eq(batch.part(7, 8).batch_size, 0)
 end

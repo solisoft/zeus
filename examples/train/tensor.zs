@@ -33,6 +33,11 @@ const OP_MEAN = 12
 const OP_MSE = 13
 const OP_CROSS_ENTROPY = 14
 const OP_EMBEDDING = 15
+const OP_TRANSPOSE = 16
+const OP_SOFTMAX_ROWS = 17
+const OP_CAUSAL_MASK = 18
+const OP_SLICE_COLS = 19
+const OP_CONCAT_COLS = 20
 
 # A single tensor node stored in a Tape.
 struct Node
@@ -268,6 +273,107 @@ struct Tape
       end
     end
     @_push(OP_EMBEDDING, ids.length, dim, table, -1, 0, ids, out)
+  end
+
+  # [rows, cols] -> [cols, rows].
+  def transpose(a: Int) -> Int
+    na = @nodes[a]
+    @_push(OP_TRANSPOSE, na.cols, na.rows, a, -1, 0, [], _turned(na.data, na.rows, na.cols))
+  end
+
+  # Makes each row positive, with a sum of 1: exp(x) over the sum of the exp.
+  def softmax_rows(a: Int) -> Int
+    na = @nodes[a]
+    rows = na.rows
+    cols = na.cols
+    let out: Float32[] = Array.new(rows * cols, 0)
+    for r in 0...rows
+      at = r * cols
+      best = na.data[at]
+      for c in 1...cols
+        best = na.data[at + c] if na.data[at + c] > best
+      end
+      total = 0.0
+      for c in 0...cols
+        out[at + c] = Math.exp(na.data[at + c] - best)
+        total += out[at + c].to_f
+      end
+      for c in 0...cols
+        out[at + c] = (out[at + c].to_f / total).to_f32
+      end
+    end
+    @_push(OP_SOFTMAX_ROWS, rows, cols, a, -1, 0, [], out)
+  end
+
+  # Hides what comes later: in a [T, T] table of scores, those over the diagonal
+  # get so small that `softmax_rows` makes them 0.
+  def causal_mask(a: Int) -> Int
+    na = @nodes[a]
+    size = na.rows
+    assert(na.cols == size)
+    let out: Float32[] = Array.new(size * size, -1000000000.0)
+    for r in 0...size
+      for c in 0..r
+        out[r * size + c] = na.data[r * size + c]
+      end
+    end
+    @_push(OP_CAUSAL_MASK, size, size, a, -1, 0, [], out)
+  end
+
+  # `width` columns from `from` on: [rows, cols] -> [rows, width].
+  def slice_cols(a: Int, from: Int, width: Int) -> Int
+    na = @nodes[a]
+    assert(from >= 0 and width > 0 and from + width <= na.cols)
+    let out: Float32[] = Array.new(na.rows * width, 0)
+    for r in 0...na.rows
+      for c in 0...width
+        out[r * width + c] = na.data[r * na.cols + from + c]
+      end
+    end
+    @_push(OP_SLICE_COLS, na.rows, width, a, -1, 0, [from], out)
+  end
+
+  # Side by side: [rows, c1] and [rows, c2] -> [rows, c1 + c2].
+  def concat_cols(a: Int, b: Int) -> Int
+    na = @nodes[a]
+    nb = @nodes[b]
+    assert(na.rows == nb.rows)
+    cols = na.cols + nb.cols
+    let out: Float32[] = Array.new(na.rows * cols, 0)
+    for r in 0...na.rows
+      for c in 0...na.cols
+        out[r * cols + c] = na.data[r * na.cols + c]
+      end
+      for c in 0...nb.cols
+        out[r * cols + na.cols + c] = nb.data[r * nb.cols + c]
+      end
+    end
+    @_push(OP_CONCAT_COLS, na.rows, cols, a, b, 0, [], out)
+  end
+
+  # Each of the T rows of q looks at the rows of k up to its own, and takes a mean
+  # of those of v: [T, dim] three times -> [T, dim].
+  def causal_attention(q: Int, k: Int, v: Int) -> Int
+    scores = @scale(@matmul(q, @transpose(k)), 1.0 / @nodes[q].cols.to_f.sqrt)
+    @matmul(@softmax_rows(@causal_mask(scores)), v)
+  end
+
+  # The same with the columns in `heads` parts, where each looks at its own rows.
+  def multihead_causal_attention(q: Int, k: Int, v: Int, heads: Int) -> Int
+    dim = @nodes[q].cols
+    assert(heads > 0 and dim % heads == 0)
+    width = dim / heads
+    out = -1
+    for h in 0...heads
+      from = h * width
+      part = @causal_attention(@slice_cols(q, from, width), @slice_cols(k, from, width), @slice_cols(v, from, width))
+      out = if h == 0
+        part
+      else
+        @concat_cols(out, part)
+      end
+    end
+    out
   end
 
   # Sum of all elements -> 1x1 tensor.
@@ -514,6 +620,58 @@ struct Tape
           end
         end
       end
+    elsif op == OP_TRANSPOSE
+      na = @nodes[n.a]
+      if na.requires_grad
+        for r in 0...n.rows
+          for c in 0...n.cols
+            na.grad[c * n.rows + r] += n.grad[r * n.cols + c]
+          end
+        end
+      end
+    elsif op == OP_SOFTMAX_ROWS
+      na = @nodes[n.a]
+      if na.requires_grad
+        for r in 0...n.rows
+          at = r * n.cols
+          mean = 0.0
+          for c in 0...n.cols
+            mean += (n.data[at + c] * n.grad[at + c]).to_f
+          end
+          for c in 0...n.cols
+            na.grad[at + c] += n.data[at + c] * (n.grad[at + c] - mean.to_f32)
+          end
+        end
+      end
+    elsif op == OP_CAUSAL_MASK
+      na = @nodes[n.a]
+      if na.requires_grad
+        for r in 0...n.rows
+          for c in 0..r
+            na.grad[r * n.cols + c] += n.grad[r * n.cols + c]
+          end
+        end
+      end
+    elsif op == OP_SLICE_COLS
+      na = @nodes[n.a]
+      if na.requires_grad
+        for r in 0...n.rows
+          for c in 0...n.cols
+            na.grad[r * na.cols + n.ids[0] + c] += n.grad[r * n.cols + c]
+          end
+        end
+      end
+    elsif op == OP_CONCAT_COLS
+      na = @nodes[n.a]
+      nb = @nodes[n.b]
+      for r in 0...n.rows
+        for c in 0...na.cols
+          na.grad[r * na.cols + c] += n.grad[r * n.cols + c] if na.requires_grad
+        end
+        for c in 0...nb.cols
+          nb.grad[r * nb.cols + c] += n.grad[r * n.cols + na.cols + c] if nb.requires_grad
+        end
+      end
     end
   end
 end
@@ -550,9 +708,10 @@ def new_tape -> Tape
   Tape.new(nodes: [], params: [])
 end
 
-# Xavier/Glorot-like random initialization using a deterministic seed.
+# Random weights, the same for the same seed, in the range of Glorot and Bengio: what
+# goes through a matrix keeps about its size, and so do the gradients on the way back.
 def rand_weights(rows: Int, cols: Int, seed: Int) -> Float32[]
-  scale = (1.0 / (rows + cols).to_f.sqrt) * 2.0
+  scale = 2.0 * (6.0 / (rows + cols).to_f).sqrt
   let out: Float32[] = Array.new(rows * cols, 0)
   s = seed
   for i in 0...out.length
