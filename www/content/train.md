@@ -4,12 +4,14 @@
 
 | File | |
 |---|---|
-| `tensor.zs` | the `Tape` and its operations: `add`, `add_bias`, `sub`, `mul`, `scale`, `matmul`, `transpose`, `slice_cols`, `concat_cols`, `relu`, `silu`, `tanh_op`, `rmsnorm`, `softmax_rows`, `causal_mask`, `causal_attention`, `multihead_causal_attention`, `embedding`, `sum_all`, `mean_all`, `mse_loss`, `cross_entropy_rows` |
-| `optim.zs` | `SGD`, `AdamW`, `RMSprop`, `clip_grad_norm`, and `cosine_lr` with its warmup |
+| `tensor.zs` | the `Tape` and its operations: `add`, `add_bias`, `sub`, `mul`, `mul_row`, `scale`, `matmul` (with Vulkan `gpu for` dispatch when `m * k * n >= 16_777_216` and `GPU.ready?`), `transpose`, `slice_cols`, `concat_cols`, `relu`, `silu`, `gelu`, `tanh_op`, `rmsnorm`, `rmsnorm_weighted`, `softmax_rows`, `causal_mask`, `rope`, `dropout`, `swiglu`, `lora_linear`, `causal_attention`, `multihead_causal_attention`, `multihead_causal_attention_rope`, `embedding`, `sum_all`, `mean_all`, `mse_loss`, `cross_entropy_rows`, plus `sample_logits` |
+| `optim.zs` | `SGD`, `AdamW` (with `save_state` / `load_state` validation), `RMSprop`, `clip_grad_norm`, and `cosine_lr` with its warmup |
 | `data.zs` | `DataLoader`, which shuffles pairs in the same way for the same seed, `TextLoader`, and the weights in a file: `save_arrays`, `load_arrays` |
 | `train.zs` | a network of two layers that learns XOR |
 | `transformer.zs`, `train_text.zs` | a small Transformer that learns to write |
-| `test_train.zs` | the tests: the gradient of each operation is compared with what a small change of each input does |
+| `modern_lm.zs` | a 2-layer causal Transformer with per-head `rope`, `rmsnorm_weighted`, `swiglu`, `dropout`, temperature/top-k sampling, and frozen-base `lora_linear` fine-tuning |
+| `wasm_lm.zs`, `test_wasm_lm.mjs` | trains and samples the 4-head Transformer in WebAssembly (`keep` flat buffers, per-step `arena`) |
+| `test_train.zs` | the tests: gradient checks against finite differences, known values, sampling, `AdamW` state rollback, and `250×300×260` `matmul` |
 
 ```bash
 zeus test examples/train
@@ -39,6 +41,14 @@ zeus run examples/train/train_text.zs README.md 4000 "Zeus "
 ```
 
 The first line learns one sentence in half a second. The second one reads a file 4,000 times, 4 pieces at a time, in 5 seconds. Such a small model learns the words and the marks of the file, and not what they mean.
+
+For the newer blocks (`rope` per head, learnable `rmsnorm_weighted`, `swiglu`, `dropout`, `sample_logits` with temperature and top-k, and `lora_linear` over frozen weights), run `modern_lm.zs`. Large `matmul` calls (`m * k * n >= 16_777_216`) run on the graphics card via `gpu for` when `GPU.ready?` is true, and fall back to the CPU cores otherwise (for example under `ZEUS_CARD=off`). The same 4-head Transformer also compiles to WebAssembly (`73.4 KB` `.wasm` plus `68.8 KB` JS loader, including the GPU fallback code from `tensor.zs`):
+
+```bash
+zeus run examples/train/modern_lm.zs
+zeus build examples/train/wasm_lm.zs --wasm -o target/wasm_lm.js
+node examples/train/test_wasm_lm.mjs target/wasm_lm.js
+```
 
 ## On several machines
 
