@@ -2,9 +2,11 @@
 
 A library built with `zeus build --lib` can be called from Python. One module does it, with nothing but the standard library: [`python/zeus.py`](https://github.com/solisoft/zeus/blob/main/python/zeus.py). It needs Python 3.10 or later.
 
+From the repository root on Linux, activate a Python virtual environment and build the statistics example. Run the Python snippet from the same directory.
+
 ```bash
-zeus build stats.zs --lib
-pip install "git+https://github.com/solisoft/zeus#subdirectory=python"
+zeus build examples/stats.zs --lib -o libstats.so
+python3 -m pip install ./python
 ```
 
 ```python

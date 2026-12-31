@@ -29,6 +29,10 @@ class DocsController < Controller
     })
   end
 
+  def search_index
+    render_json(Pages.search_index())
+  end
+
   # GET /rain
   def rain
     render_json(Rain.race() ?? {})

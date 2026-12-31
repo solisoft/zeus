@@ -7,6 +7,13 @@ const both = (name) => Promise.all([zeus, plain].map((folder) => import(pathToFi
 const near = (a, b, by) => assert(a.length === b.length && a.every((x, i) => Math.abs(x - b[i]) <= by));
 const width = 90, size = width * 60;
 {
+  const { mean, top, initials } = await import(pathToFileURL(zeus + "/playground.js"));
+  assert.equal(mean([2,4,4,4,5,5,7,9]), 5);
+  assert.deepEqual([...top([3,-5,9], 2)], [9n,3n]);
+  assert.equal(initials("Zeus  runs here"), "ZRH");
+  assert.throws(() => mean([]), /Enter at least/);
+}
+{
   const { engrave } = await import(pathToFileURL(zeus + "/engraving.js"));
   const light = Uint8Array.from({ length: size }, (_, i) => (i * 13) % 256);
   const ink = engrave(light, width, false);

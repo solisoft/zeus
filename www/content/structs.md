@@ -27,6 +27,23 @@ print(b.x, b.y, copy.x)
 
 A struct is a value: assigning it or passing it copies its fields. An array of structs holds the fields side by side in memory, and `points[i].x = 1.0` changes them in place.
 
+If a field contains an array, both copies still refer to the [same array](/docs/specification#types). Changing an element through either copy is visible to both.
+
+```zeus run
+struct Batch
+  prices: Int[]
+end
+
+original = Batch.new([120, 240])
+copy = original
+copy.prices[0] = 90
+print(original.prices[0])
+```
+
+```output
+90
+```
+
 A function that changed a field of its parameter would change its own copy, and the caller would see nothing. The compiler refuses it: write a [method](#methods), which changes the value it is called on, or give the new value back, as in `p.with(x: 1.0)`.
 
 A struct cannot contain itself. Keep an index into an array instead.

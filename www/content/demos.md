@@ -2,6 +2,8 @@
 
 Zeus computes each picture here, in your browser, from a program compiled [to WebAssembly](/docs/browser).
 
+To change inputs and inspect the source of a smaller example, try the [playground](/docs/playground).
+
 ## An island and its rain
 
 Press on the island and hold: lightning strikes there, and the land rises. Then watch the rain carve it.

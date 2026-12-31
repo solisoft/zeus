@@ -1,0 +1,766 @@
+{
+  "small": [
+    {
+      "binary": "target/http/low-rss-files/soli",
+      "suffix": "html",
+      "round": 1,
+      "startup": {
+        "VmHWM": 8804,
+        "VmRSS": 8804,
+        "RssAnon": 1136,
+        "RssFile": 7668,
+        "RssShmem": 0,
+        "VmSwap": 0
+      },
+      "static": {
+        "VmHWM": 9644,
+        "VmRSS": 9644,
+        "RssAnon": 1208,
+        "RssFile": 8436,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 0.490779
+      },
+      "dynamic": {
+        "VmHWM": 17788,
+        "VmRSS": 17788,
+        "RssAnon": 3540,
+        "RssFile": 14248,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 6.268679
+      }
+    },
+    {
+      "binary": "target/http/stream-final/soli",
+      "suffix": "html",
+      "round": 1,
+      "startup": {
+        "VmHWM": 8584,
+        "VmRSS": 8584,
+        "RssAnon": 1132,
+        "RssFile": 7452,
+        "RssShmem": 0,
+        "VmSwap": 0
+      },
+      "static": {
+        "VmHWM": 9612,
+        "VmRSS": 9612,
+        "RssAnon": 1208,
+        "RssFile": 8404,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 0.548806
+      },
+      "dynamic": {
+        "VmHWM": 17996,
+        "VmRSS": 17996,
+        "RssAnon": 3540,
+        "RssFile": 14456,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 7.822507
+      }
+    },
+    {
+      "binary": "target/http/low-rss-files/soli",
+      "suffix": "md",
+      "round": 1,
+      "startup": {
+        "VmHWM": 8820,
+        "VmRSS": 8820,
+        "RssAnon": 1136,
+        "RssFile": 7684,
+        "RssShmem": 0,
+        "VmSwap": 0
+      },
+      "static": {
+        "VmHWM": 10080,
+        "VmRSS": 10080,
+        "RssAnon": 1244,
+        "RssFile": 8836,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 0.578601
+      },
+      "dynamic": {
+        "VmHWM": 18092,
+        "VmRSS": 18092,
+        "RssAnon": 3572,
+        "RssFile": 14520,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 6.899116
+      }
+    },
+    {
+      "binary": "target/http/stream-final/soli",
+      "suffix": "md",
+      "round": 1,
+      "startup": {
+        "VmHWM": 8616,
+        "VmRSS": 8616,
+        "RssAnon": 1132,
+        "RssFile": 7484,
+        "RssShmem": 0,
+        "VmSwap": 0
+      },
+      "static": {
+        "VmHWM": 10188,
+        "VmRSS": 10188,
+        "RssAnon": 1240,
+        "RssFile": 8948,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 0.559486
+      },
+      "dynamic": {
+        "VmHWM": 18328,
+        "VmRSS": 18328,
+        "RssAnon": 3584,
+        "RssFile": 14744,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 5.911838
+      }
+    },
+    {
+      "binary": "target/http/stream-final/soli",
+      "suffix": "html",
+      "round": 2,
+      "startup": {
+        "VmHWM": 8612,
+        "VmRSS": 8612,
+        "RssAnon": 1136,
+        "RssFile": 7476,
+        "RssShmem": 0,
+        "VmSwap": 0
+      },
+      "static": {
+        "VmHWM": 9640,
+        "VmRSS": 9640,
+        "RssAnon": 1212,
+        "RssFile": 8428,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 0.453139
+      },
+      "dynamic": {
+        "VmHWM": 18028,
+        "VmRSS": 18028,
+        "RssAnon": 3548,
+        "RssFile": 14480,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 6.004661
+      }
+    },
+    {
+      "binary": "target/http/low-rss-files/soli",
+      "suffix": "html",
+      "round": 2,
+      "startup": {
+        "VmHWM": 8820,
+        "VmRSS": 8820,
+        "RssAnon": 1136,
+        "RssFile": 7684,
+        "RssShmem": 0,
+        "VmSwap": 0
+      },
+      "static": {
+        "VmHWM": 9660,
+        "VmRSS": 9660,
+        "RssAnon": 1208,
+        "RssFile": 8452,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 0.443922
+      },
+      "dynamic": {
+        "VmHWM": 17804,
+        "VmRSS": 17804,
+        "RssAnon": 3540,
+        "RssFile": 14264,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 5.951883
+      }
+    },
+    {
+      "binary": "target/http/stream-final/soli",
+      "suffix": "md",
+      "round": 2,
+      "startup": {
+        "VmHWM": 8580,
+        "VmRSS": 8580,
+        "RssAnon": 1132,
+        "RssFile": 7448,
+        "RssShmem": 0,
+        "VmSwap": 0
+      },
+      "static": {
+        "VmHWM": 10152,
+        "VmRSS": 10152,
+        "RssAnon": 1240,
+        "RssFile": 8912,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 0.560198
+      },
+      "dynamic": {
+        "VmHWM": 18288,
+        "VmRSS": 18288,
+        "RssAnon": 3580,
+        "RssFile": 14708,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 6.580928
+      }
+    },
+    {
+      "binary": "target/http/low-rss-files/soli",
+      "suffix": "md",
+      "round": 2,
+      "startup": {
+        "VmHWM": 8816,
+        "VmRSS": 8816,
+        "RssAnon": 1132,
+        "RssFile": 7684,
+        "RssShmem": 0,
+        "VmSwap": 0
+      },
+      "static": {
+        "VmHWM": 10076,
+        "VmRSS": 10076,
+        "RssAnon": 1240,
+        "RssFile": 8836,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 0.457438
+      },
+      "dynamic": {
+        "VmHWM": 18092,
+        "VmRSS": 18092,
+        "RssAnon": 3572,
+        "RssFile": 14520,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 6.509275
+      }
+    },
+    {
+      "binary": "target/http/low-rss-files/soli",
+      "suffix": "html",
+      "round": 3,
+      "startup": {
+        "VmHWM": 8808,
+        "VmRSS": 8808,
+        "RssAnon": 1136,
+        "RssFile": 7672,
+        "RssShmem": 0,
+        "VmSwap": 0
+      },
+      "static": {
+        "VmHWM": 9648,
+        "VmRSS": 9648,
+        "RssAnon": 1208,
+        "RssFile": 8440,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 0.454572
+      },
+      "dynamic": {
+        "VmHWM": 17788,
+        "VmRSS": 17788,
+        "RssAnon": 3536,
+        "RssFile": 14252,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 5.97215
+      }
+    },
+    {
+      "binary": "target/http/stream-final/soli",
+      "suffix": "html",
+      "round": 3,
+      "startup": {
+        "VmHWM": 8560,
+        "VmRSS": 8560,
+        "RssAnon": 1132,
+        "RssFile": 7428,
+        "RssShmem": 0,
+        "VmSwap": 0
+      },
+      "static": {
+        "VmHWM": 9588,
+        "VmRSS": 9588,
+        "RssAnon": 1208,
+        "RssFile": 8380,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 1.346083
+      },
+      "dynamic": {
+        "VmHWM": 17976,
+        "VmRSS": 17976,
+        "RssAnon": 3544,
+        "RssFile": 14432,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 5.433983
+      }
+    },
+    {
+      "binary": "target/http/low-rss-files/soli",
+      "suffix": "md",
+      "round": 3,
+      "startup": {
+        "VmHWM": 8812,
+        "VmRSS": 8812,
+        "RssAnon": 1128,
+        "RssFile": 7684,
+        "RssShmem": 0,
+        "VmSwap": 0
+      },
+      "static": {
+        "VmHWM": 10072,
+        "VmRSS": 10072,
+        "RssAnon": 1236,
+        "RssFile": 8836,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 0.517638
+      },
+      "dynamic": {
+        "VmHWM": 18048,
+        "VmRSS": 18048,
+        "RssAnon": 3528,
+        "RssFile": 14520,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 5.205821
+      }
+    },
+    {
+      "binary": "target/http/stream-final/soli",
+      "suffix": "md",
+      "round": 3,
+      "startup": {
+        "VmHWM": 8596,
+        "VmRSS": 8596,
+        "RssAnon": 1136,
+        "RssFile": 7460,
+        "RssShmem": 0,
+        "VmSwap": 0
+      },
+      "static": {
+        "VmHWM": 10168,
+        "VmRSS": 10168,
+        "RssAnon": 1244,
+        "RssFile": 8924,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 0.513471
+      },
+      "dynamic": {
+        "VmHWM": 18304,
+        "VmRSS": 18304,
+        "RssAnon": 3584,
+        "RssFile": 14720,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 5.706919
+      }
+    },
+    {
+      "binary": "target/http/stream-final/soli",
+      "suffix": "html",
+      "round": 4,
+      "startup": {
+        "VmHWM": 8592,
+        "VmRSS": 8592,
+        "RssAnon": 1136,
+        "RssFile": 7456,
+        "RssShmem": 0,
+        "VmSwap": 0
+      },
+      "static": {
+        "VmHWM": 9620,
+        "VmRSS": 9620,
+        "RssAnon": 1212,
+        "RssFile": 8408,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 0.443511
+      },
+      "dynamic": {
+        "VmHWM": 18004,
+        "VmRSS": 18004,
+        "RssAnon": 3544,
+        "RssFile": 14460,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 5.390693
+      }
+    },
+    {
+      "binary": "target/http/low-rss-files/soli",
+      "suffix": "html",
+      "round": 4,
+      "startup": {
+        "VmHWM": 8812,
+        "VmRSS": 8812,
+        "RssAnon": 1128,
+        "RssFile": 7684,
+        "RssShmem": 0,
+        "VmSwap": 0
+      },
+      "static": {
+        "VmHWM": 9652,
+        "VmRSS": 9652,
+        "RssAnon": 1200,
+        "RssFile": 8452,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 0.4316
+      },
+      "dynamic": {
+        "VmHWM": 17796,
+        "VmRSS": 17796,
+        "RssAnon": 3532,
+        "RssFile": 14264,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 5.626399
+      }
+    },
+    {
+      "binary": "target/http/stream-final/soli",
+      "suffix": "md",
+      "round": 4,
+      "startup": {
+        "VmHWM": 8584,
+        "VmRSS": 8584,
+        "RssAnon": 1136,
+        "RssFile": 7448,
+        "RssShmem": 0,
+        "VmSwap": 0
+      },
+      "static": {
+        "VmHWM": 10156,
+        "VmRSS": 10156,
+        "RssAnon": 1244,
+        "RssFile": 8912,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 0.500186
+      },
+      "dynamic": {
+        "VmHWM": 18296,
+        "VmRSS": 18296,
+        "RssAnon": 3588,
+        "RssFile": 14708,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 5.622813
+      }
+    },
+    {
+      "binary": "target/http/low-rss-files/soli",
+      "suffix": "md",
+      "round": 4,
+      "startup": {
+        "VmHWM": 8832,
+        "VmRSS": 8832,
+        "RssAnon": 1132,
+        "RssFile": 7700,
+        "RssShmem": 0,
+        "VmSwap": 0
+      },
+      "static": {
+        "VmHWM": 10092,
+        "VmRSS": 10092,
+        "RssAnon": 1240,
+        "RssFile": 8852,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 0.551241
+      },
+      "dynamic": {
+        "VmHWM": 18100,
+        "VmRSS": 18100,
+        "RssAnon": 3564,
+        "RssFile": 14536,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 5.922569
+      }
+    }
+  ],
+  "large": [
+    {
+      "binary": "target/http/low-rss-files/soli",
+      "suffix": "md",
+      "round": 1,
+      "startup": {
+        "VmHWM": 8820,
+        "VmRSS": 8820,
+        "RssAnon": 1132,
+        "RssFile": 7688,
+        "RssShmem": 0,
+        "VmSwap": 0
+      },
+      "static": {
+        "VmHWM": 42392,
+        "VmRSS": 42392,
+        "RssAnon": 32976,
+        "RssFile": 9416,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 20.704153,
+        "source_bytes": 492466,
+        "article_sha256": "dd198056707e406d7f06d09a502b5a9226751551efd04cc8950e92dbc5fcde39"
+      },
+      "dynamic": {
+        "VmHWM": 47088,
+        "VmRSS": 25424,
+        "RssAnon": 10324,
+        "RssFile": 15100,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 6.801135
+      }
+    },
+    {
+      "binary": "target/http/stream-final/soli",
+      "suffix": "md",
+      "round": 1,
+      "startup": {
+        "VmHWM": 8584,
+        "VmRSS": 8584,
+        "RssAnon": 1136,
+        "RssFile": 7448,
+        "RssShmem": 0,
+        "VmSwap": 0
+      },
+      "static": {
+        "VmHWM": 31340,
+        "VmRSS": 31340,
+        "RssAnon": 21852,
+        "RssFile": 9488,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 14.291957,
+        "source_bytes": 492466,
+        "article_sha256": "dd198056707e406d7f06d09a502b5a9226751551efd04cc8950e92dbc5fcde39"
+      },
+      "dynamic": {
+        "VmHWM": 36988,
+        "VmRSS": 23472,
+        "RssAnon": 8252,
+        "RssFile": 15220,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 6.616212
+      }
+    },
+    {
+      "binary": "target/http/stream-final/soli",
+      "suffix": "md",
+      "round": 2,
+      "startup": {
+        "VmHWM": 8616,
+        "VmRSS": 8616,
+        "RssAnon": 1136,
+        "RssFile": 7480,
+        "RssShmem": 0,
+        "VmSwap": 0
+      },
+      "static": {
+        "VmHWM": 31376,
+        "VmRSS": 31376,
+        "RssAnon": 21856,
+        "RssFile": 9520,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 14.216989,
+        "source_bytes": 492466,
+        "article_sha256": "dd198056707e406d7f06d09a502b5a9226751551efd04cc8950e92dbc5fcde39"
+      },
+      "dynamic": {
+        "VmHWM": 37012,
+        "VmRSS": 23512,
+        "RssAnon": 8260,
+        "RssFile": 15252,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 6.905659
+      }
+    },
+    {
+      "binary": "target/http/low-rss-files/soli",
+      "suffix": "md",
+      "round": 2,
+      "startup": {
+        "VmHWM": 8820,
+        "VmRSS": 8820,
+        "RssAnon": 1132,
+        "RssFile": 7688,
+        "RssShmem": 0,
+        "VmSwap": 0
+      },
+      "static": {
+        "VmHWM": 42392,
+        "VmRSS": 42392,
+        "RssAnon": 32976,
+        "RssFile": 9416,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 20.905917,
+        "source_bytes": 492466,
+        "article_sha256": "dd198056707e406d7f06d09a502b5a9226751551efd04cc8950e92dbc5fcde39"
+      },
+      "dynamic": {
+        "VmHWM": 47152,
+        "VmRSS": 25424,
+        "RssAnon": 10324,
+        "RssFile": 15100,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 6.657199
+      }
+    },
+    {
+      "binary": "target/http/low-rss-files/soli",
+      "suffix": "md",
+      "round": 3,
+      "startup": {
+        "VmHWM": 8832,
+        "VmRSS": 8832,
+        "RssAnon": 1132,
+        "RssFile": 7700,
+        "RssShmem": 0,
+        "VmSwap": 0
+      },
+      "static": {
+        "VmHWM": 42404,
+        "VmRSS": 42404,
+        "RssAnon": 32976,
+        "RssFile": 9428,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 20.727867,
+        "source_bytes": 492466,
+        "article_sha256": "dd198056707e406d7f06d09a502b5a9226751551efd04cc8950e92dbc5fcde39"
+      },
+      "dynamic": {
+        "VmHWM": 47228,
+        "VmRSS": 25372,
+        "RssAnon": 10260,
+        "RssFile": 15112,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 6.925505
+      }
+    },
+    {
+      "binary": "target/http/stream-final/soli",
+      "suffix": "md",
+      "round": 3,
+      "startup": {
+        "VmHWM": 8580,
+        "VmRSS": 8580,
+        "RssAnon": 1132,
+        "RssFile": 7448,
+        "RssShmem": 0,
+        "VmSwap": 0
+      },
+      "static": {
+        "VmHWM": 31340,
+        "VmRSS": 31340,
+        "RssAnon": 21852,
+        "RssFile": 9488,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 15.202354,
+        "source_bytes": 492466,
+        "article_sha256": "dd198056707e406d7f06d09a502b5a9226751551efd04cc8950e92dbc5fcde39"
+      },
+      "dynamic": {
+        "VmHWM": 37116,
+        "VmRSS": 23480,
+        "RssAnon": 8260,
+        "RssFile": 15220,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 5.98293
+      }
+    },
+    {
+      "binary": "target/http/stream-final/soli",
+      "suffix": "md",
+      "round": 4,
+      "startup": {
+        "VmHWM": 8592,
+        "VmRSS": 8592,
+        "RssAnon": 1136,
+        "RssFile": 7456,
+        "RssShmem": 0,
+        "VmSwap": 0
+      },
+      "static": {
+        "VmHWM": 31348,
+        "VmRSS": 31348,
+        "RssAnon": 21852,
+        "RssFile": 9496,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 14.615797,
+        "source_bytes": 492466,
+        "article_sha256": "dd198056707e406d7f06d09a502b5a9226751551efd04cc8950e92dbc5fcde39"
+      },
+      "dynamic": {
+        "VmHWM": 37116,
+        "VmRSS": 23480,
+        "RssAnon": 8252,
+        "RssFile": 15228,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 6.662499
+      }
+    },
+    {
+      "binary": "target/http/low-rss-files/soli",
+      "suffix": "md",
+      "round": 4,
+      "startup": {
+        "VmHWM": 8812,
+        "VmRSS": 8812,
+        "RssAnon": 1128,
+        "RssFile": 7684,
+        "RssShmem": 0,
+        "VmSwap": 0
+      },
+      "static": {
+        "VmHWM": 42384,
+        "VmRSS": 42384,
+        "RssAnon": 32972,
+        "RssFile": 9412,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 20.387997,
+        "source_bytes": 492466,
+        "article_sha256": "dd198056707e406d7f06d09a502b5a9226751551efd04cc8950e92dbc5fcde39"
+      },
+      "dynamic": {
+        "VmHWM": 46564,
+        "VmRSS": 25416,
+        "RssAnon": 10320,
+        "RssFile": 15096,
+        "RssShmem": 0,
+        "VmSwap": 0,
+        "latency_ms": 6.154097
+      }
+    }
+  ]
+}

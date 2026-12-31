@@ -50,11 +50,19 @@ zeus lsp                          # the language server, for an editor
 It is tested on Linux, macOS and Windows. From version 1.0 on, a program keeps its meaning:
 the [specification](www/content/specification.md) says what will not change.
 `Zeus.load`, which opens a library from Soli, is in Soli 3.12 and later.
+For Ruby 3.1 and later, the [zeus-lang gem](www/content/ruby.md) reads the same
+library. [Count bytes from Ruby](www/content/ruby.md#counting-bytes) and
+[repeat the measurements](bench/histogram.rb) with and without YJIT.
 
 ## Read more
 
-The documentation is plain Markdown, in `www/content`:
+Start with [installation](www/content/getting-started.md) and the
+[15-minute CSV tutorial](www/content/tutorial.md). The [documentation site](https://zeus.solisoft.net/)
+includes an interactive playground and a searchable standard library generated
+from the specification.
 
+- [Cookbook](www/content/cookbook.md) for standalone examples
+- [Choose a host](www/content/integrations.md) for data transfer and error handling
 - [Language](www/content/language.md), with the differences from Soli and what
   is missing
 - [Specification](www/content/specification.md): the exact rules, the grammar and
@@ -62,7 +70,7 @@ The documentation is plain Markdown, in `www/content`:
 - [Memory](www/content/memory.md): arenas, and what the compiler refuses
 - [Several cores](www/content/cores.md) and
   [the graphics card](www/content/graphics-card.md)
-- [From Soli](www/content/soli.md), [from Python](www/content/python.md) and
+- [From Soli](www/content/soli.md), [from Python](www/content/python.md), [from Ruby](www/content/ruby.md) and
   [from C](www/content/c.md)
 - [In the browser](www/content/browser.md), compiled to WebAssembly, with
   [demos](https://zeus.solisoft.net/docs/demos)

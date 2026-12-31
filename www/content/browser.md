@@ -4,7 +4,7 @@
 
 <!-- demo water -->
 
-Move over the picture, or touch it. Zeus computes the height of 436,800 points and the colour of as many pixels, 60 times a second, on one core: [`examples/ripples.zs`](https://github.com/solisoft/zeus/blob/main/examples/ripples.zs) makes 5 KB of WebAssembly. JavaScript runs [the same loops](/js/plain/ripples.js), and the time is that of one frame. There are [four more](/docs/demos).
+Move over the picture, or touch it. Zeus computes the height of 436,800 points and the colour of as many pixels, 60 times a second, on one core: [`examples/ripples.zs`](https://github.com/solisoft/zeus/blob/main/examples/ripples.zs) makes 5 KB of WebAssembly. JavaScript runs [the same loops](/js/plain/ripples.js), and the time is that of one frame. Explore [more demos](/docs/demos) or try the [playground](/docs/playground).
 
 ```zeus in stats.zs
 export def mean(xs: Float[]) -> Float
@@ -51,6 +51,8 @@ console.log(xs.join(" "));
 ```
 
 Put the two files side by side, in `public/js` for a Soli application, and import `stats.js` from a `<script type="module">`. Nothing else is needed, not even a build step.
+
+In a Vite project served at the site root, put both files in `public/js/` and load the module with `await import("/js/stats.js")` from a module script in the page. Verify that `/js/stats.wasm` returns the binary after deployment.
 
 A version in the address goes on to the other file: `import("/js/stats.js?v=2")` loads `stats.wasm?v=2`, so a cache cannot give a new one with an old one. A page that sends a `Content-Security-Policy` needs `'wasm-unsafe-eval'` in its `script-src`.
 

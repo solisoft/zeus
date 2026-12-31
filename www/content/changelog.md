@@ -4,9 +4,12 @@ What each version brings, the newest first.
 
 ## After 1.3.0, not released yet
 
+- Search the documentation with **Ctrl K** or **Cmd K**. Try the [playground](/docs/playground), follow the [tutorial](/docs/tutorial), browse the [standard library](/docs/api) and [cookbook](/docs/cookbook), or [choose a host](/docs/integrations).
+
 - A loop that adds `a[i] * b[i]` in an `Int` [checks all the numbers together](/docs/internals#what-else-a-loop-checks-once) when they are small and not negative. `dot` takes 65 ms instead of 133, where C takes 114.
 - `while i < n and …` no longer checks that `i += 1` fits. The Mandelbrot of the [benchmarks](/docs/benchmarks) takes 37 ms instead of 39.
 - [Native benchmarks](/docs/benchmarks) compares Zeus with C, Rust and Blood on four programs.
+- The [Ruby binding](/docs/ruby) loads libraries built with `zeus build --lib`. Each exported function becomes a Ruby method. The [byte histogram](/docs/ruby#counting-bytes) compares the same work in Ruby and Zeus, including the cost of copying the data.
 - [`pure` functions](/docs/language#pure-functions) (`pure def` and `pure export def`) prove that a function has no external side effects and does not mutate its parameters or fields (`E0218`). `pure` is contextual and stays usable as a variable name.
 
 ## 1.3.0, December 30, 2026

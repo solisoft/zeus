@@ -7,9 +7,38 @@ describe("the documentation") do
     end
   end
 
+  test("indexes every page and the individual methods, with working anchors") do
+    response = get("/search-index")
+    assert_eq(res_status(response), 200)
+    rows = JSON.parse(res_body(response))
+    paths = rows.map { |row| row[2] }
+    assert_eq(paths.length, paths.uniq.length)
+    for page in Pages.list()
+      assert(paths.includes?(Pages.path(page[0])))
+    end
+    for url in ["/docs/api#array-sort", "/docs/api#string-split", "/docs/errors#e0218"]
+      assert(paths.includes?(url))
+      pair = url.split("#")
+      assert_contains(res_body(get(pair[0])), "id=\"#{pair[1]}\"")
+    end
+    assert_contains(res_body(get("/docs/api")), "Array.sort_by")
+    assert_contains(res_body(get("/")), "js/docs.js")
+  end
+
+  test("serves the playground examples and their matching WebAssembly") do
+    body = res_body(get("/docs/playground"))
+    assert_contains(body, "js/playground.js")
+    assert_contains(body, "js/zeus/playground.js")
+    assert_eq(body.scan("class=\"code zeus\"").length, 3)
+    assert_eq(res_header(get("/js/zeus/playground.wasm"), "content-type"), "application/wasm")
+  end
+
   test("shows the medians of the published native benchmark samples") do
     body = res_body(get("/docs/benchmarks"))
     assert_contains(body, "js/benchmarks.js")
+    for source in ["dot.c", "dot.zs", "compare/dot.rs", "compare/dot.blood"]
+      assert_contains(body, "https://github.com/solisoft/zeus/blob/main/bench/#{source}")
+    end
     assert_contains(body, "href=\"/benchmarks.json\"")
     data = JSON.parse(slurp("public/benchmarks.json"))
     for name in ["fib", "sieve", "dot", "mandel"]
@@ -20,6 +49,28 @@ describe("the documentation") do
         assert_contains(body, ">#{median.round(2)}</td>")
       end
     end
+  end
+
+  test("reports the median HTTP throughput for each server and worker mode") do
+    body = res_body(get("/docs/benchmarks"))
+    assert_contains(body, "href=\"/http-worker-io.json\"")
+    data = JSON.parse(slurp("public/http-worker-io.json"))
+    assert_eq(data["samples"].length, 27)
+    for path in ["/health", "/total", "/risk"]
+      for app in ["Blood", "Soli+Zeus", "Soli+Zeus-IO"]
+        rows = data["samples"].filter { |row| row["path"] == path && row["app"] == app }
+        assert_eq(rows.length, 3)
+        values = rows.map { |row| row["rps"] }.sort
+        assert_contains(body, ">#{values[1].round.to_i}</td>")
+      end
+    end
+  end
+
+  test("publishes the small app memory samples") do
+    body = res_body(get("/docs/benchmarks"))
+    assert_contains(body, "href=\"/http-memory.json\"")
+    data = JSON.parse(slurp("public/http-memory.json"))
+    assert_eq(data["samples"].length, 24)
   end
 
   test("has a section for every link between its pages") do
@@ -64,11 +115,32 @@ describe("the documentation") do
   test("opens on the program of the overview, its output and what they show") do
     body = res_body(get("/"))
     storm = body.substring(body.index_of("<div class=\"storm\""), body.index_of("<div class=\"sections\">"))
-    assert_contains(storm, "<h1>Zeus</h1>\n    <p>Zeus is a compiled language")
+    assert_contains(storm, "<h1>Zeus</h1>")
+    assert_contains(storm, "Write like Ruby. Run at native speed.")
+    assert_contains(storm, "class=\"button\" href=\"/docs/playground\"")
+    assert_eq(storm.scan("<strong>[0-9.]+×</strong>").length, 3)
+    assert_eq(body.scan("class=\"host-panel\"").length, 5)
+    for slug in ["ruby", "python", "soli", "browser", "c"]
+      assert_eq(body.scan("id=\"host-#{slug}\"").length, 1)
+    end
     assert_eq(storm.scan("freed here").length, 1)
     assert_contains(storm, "<figure class=\"code output\">")
     assert_contains(storm, "The shaded lines run in an <code>arena</code>")
     assert_contains(body, "<div class=\"sections\"><h2")
+  end
+
+  test("highlights the five host examples on the home page") do
+    panels = res_body(get("/")).split("<div class=\"host-panel\">").drop(1)
+    assert_eq(panels.length, 5)
+    for lang, i in ["ruby", "python", "soli", "javascript", "c"]
+      code = panels[i].split("</figure>")[0]
+      assert_contains(code, "<figure class=\"code #{lang}\">")
+      assert_contains(code, "<span class=\"f\">")
+      assert_contains(code, "<span class=\"n\">2</span>")
+      assert_contains(code, "<span class=\"s\">")
+    end
+    assert_contains(panels[4], "&lt;stdio.h&gt;")
+    assert_contains(panels[4], "&amp;ok")
   end
 
   test("calls every page by one of the names of Zeus") do

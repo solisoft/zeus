@@ -1,5 +1,7 @@
 # Command line
 
+Start with [checking a file](#check), [running tests](#test), [debugging a program](#debug-and-profile) or [troubleshooting](#troubleshooting).
+
 ```help
 zeus — a compiled sibling of Soli for low-level work
 
@@ -201,3 +203,13 @@ The effects are `prints`, `allocates`, `calls C`, `reads the system` (files, env
 By default an integer operation that overflows stops the program. `--wrap` drops that check, and the result wraps around as in two's complement. Bounds and divisions stay checked. [Performance](/docs/performance) shows what the check costs.
 
 `--native` lets the compiler use the instructions of the machine it runs on, such as AVX2. The result may not start on another one.
+
+## Troubleshooting
+
+| Symptom | First check |
+|---|---|
+| The shell cannot find `zeus` | Run `command -v zeus` or `Get-Command zeus` in PowerShell. Check the [installation directory](/docs/getting-started#install) on your PATH. |
+| Checking succeeds but building fails | Run `clang --version` in the same terminal. On [Windows](/docs/getting-started#on-windows) also check the C++ build tools. |
+| A build works locally but fails on another CPU | Rebuild without `--native` and check the target architecture. |
+| A host cannot load a library | Try an absolute path and check that the host and the library use the same architecture. See [host examples](/docs/integrations). |
+| The browser loads JavaScript but fails to start WebAssembly | Check the request for the matching `.wasm` file in the Network tab. Deploy [both files](/docs/browser) together. |

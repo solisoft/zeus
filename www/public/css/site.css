@@ -199,10 +199,29 @@ td:first-child { min-width: 11ch }
 .live .visage { background: none }
 
 .hero, .strike, .sections, .names { max-width: var(--wide); margin: 0 auto; padding: 0 24px }
-.hero { display: flex; flex-direction: column; justify-content: flex-end; min-height: min(100svh, 860px); padding-bottom: 72px }
-.hero h1 { margin: 0 0 20px -.03em; font-size: clamp(120px, 21.5vw, 304px); line-height: .74; letter-spacing: -.025em }
-.hero > p { max-width: 45ch; margin: 0 0 28px; font-size: 18px }
+.hero { display: flex; flex-direction: column; justify-content: center; min-height: min(96svh, 860px); padding-block: 104px 62px }
+.hero h1 { margin: 0 0 22px -.03em; font-size: clamp(120px, 18vw, 248px); line-height: .74; letter-spacing: -.025em }
+.hero > p { max-width: min(46ch, 46%); margin: 0 0 24px; font-size: 17px; line-height: 1.55 }
+.hero .promise { margin-bottom: 14px; max-width: 52%; font: 700 clamp(26px, 2.6vw, 36px)/1.08 var(--title); letter-spacing: -.016em; word-spacing: -.1em; text-wrap: balance }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 28px }
+.actions .button span { margin-left: .35em }
+.speed { display: grid; grid-template-columns: repeat(3, 1fr); width: min(490px, 47%); margin-top: 40px; border-top: 1px solid #ffffff47 }
+.speed a { display: flex; flex-direction: column; align-items: flex-start; font-size: 14px; line-height: 1.45; color: inherit; text-decoration: none; padding-top: 18px }
+.speed strong { font: 700 42px/1.1 var(--title); color: var(--sulphur); margin-bottom: 4px }
+.speed small { color: #c2cced; font-size: 13px }
+.speed a:hover strong, .speed a:focus-visible strong { text-decoration: underline; text-decoration-thickness: 2px }
+.hosts { max-width: var(--wide); margin: 0 auto 46px; padding: 18px 24px 48px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2.1fr); gap: 56px; border-bottom: 1px solid var(--line) }
+.hosts h2 { margin: 0 0 16px }
+.host-samples { display: flex; flex-wrap: wrap; align-content: start; border: 0; margin: 0; padding: 0; min-width: 0 }
+.host-samples legend, .host-samples input { position: absolute; width: 1px; height: 1px; clip-path: inset(50%) }
+.host-samples label { padding: 10px 18px; cursor: pointer; color: var(--soft); border-bottom: 3px solid transparent }
+.host-samples label:hover { color: var(--link) }
+.host-samples input:checked + label { border-color: var(--link); color: var(--ink); font-weight: 700 }
+.host-samples input:focus-visible + label { outline: 2px solid var(--link); outline-offset: -2px }
+.host-panel { display: none; order: 1; width: 100%; min-width: 0 }
+.host-samples input:checked + label + .host-panel { display: block }
+.host-panel .code { margin-bottom: 12px }
+.host-panel pre { min-height: 255px; border-radius: 0 4px 4px 4px }
 .button { padding: 12px 22px; background: var(--sulphur); color: var(--struck); border-radius: 4px; font-weight: 700; text-decoration: none }
 .button:hover { background: #fff }
 
@@ -251,24 +270,39 @@ td:first-child { min-width: 11ch }
   .sections { gap: 0 }
   .sections > *, .sections > h2 { grid-column: 1 }
   .sections > h2 { margin-bottom: 14px }
-  .visage { top: 16px; right: 50%; width: min(108vw, 560px); transform: translateX(50%) }
-  .hero { min-height: 0; padding-top: min(114vw, 600px); padding-bottom: 56px }
+  .visage { top: 16px; right: 50%; width: min(80vw, 390px); transform: translateX(50%) }
+  .hero { min-height: 0; padding-top: min(79vw, 385px); padding-bottom: 48px }
+  .hero > p, .hero .promise { max-width: 48ch }
+  .speed { width: min(490px, 100%); margin-top: 28px }
+  .hosts { grid-template-columns: minmax(0, 1fr); gap: 18px }
   /* The bolt has to cross the text here, so it does not stay on it. */
+  .bolt { mask-image: linear-gradient(#000 0, #000 min(64vw, 320px), #0002 min(80vw, 390px), #0002 56%, #000 78%) }
   .resting .bolt { opacity: .2; transition: opacity .9s }
   .resting .glow { opacity: 0 }
 }
 @media (max-width: 600px) {
   .frame { padding: 0 16px }
   .title { --before: 16px }
-  .hero, .strike, .sections, .names, footer { padding-left: 16px; padding-right: 16px }
+  .hero h1 { font-size: clamp(90px, 27vw, 120px); margin-bottom: 16px }
+  .hero > p { font-size: 16px; margin-bottom: 18px }
+  .hero .promise { font-size: clamp(25px, 6.7vw, 31px); margin-bottom: 12px }
+  .actions { gap: 12px 18px; font-size: 15px }
+  .actions .button { padding: 11px 16px }
+  .speed a { font-size: clamp(11px, 3.25vw, 14px); padding-top: 12px }
+  .speed strong { font-size: 34px }
+  .speed small { font-size: 12px }
+  .hosts { padding-bottom: 30px; margin-bottom: 18px }
+  .host-samples label { flex: auto; padding: 12px 2px; font-size: 14px; text-align: center }
+  .host-panel pre { min-height: 176px }
+  .hero, .strike, .sections, .names, .hosts, footer { padding-left: 16px; padding-right: 16px }
   .overview .mark { left: 16px }
   .overview .menu details, .overview .pages { right: 16px }
   main h2 { font-size: 30px }
   .line { padding: 0 14px }
   .code code { font-size: 13px }
-  .names li a { grid-template-columns: 1fr; padding: 14px 0; border-top: 1px solid var(--line) }
-  .names .carved { grid-row: auto; margin: 0 0 8px -4px }
-  .names .carved i { width: 31px; padding: 0 }
+  .names li a { grid-template-columns: minmax(0, 1fr); padding: 14px 0; border-top: 1px solid var(--line) }
+  .names .carved { grid-row: auto; margin: 0 0 8px -4px; font-size: min(7.5vw, 30px) }
+  .names .carved i { min-width: 0; width: 31px; padding: 0 }
 }
 @media print {
   .menu, .pager, footer, .demo figcaption, .sky, .bolt, .visage, .replay, .storm::before, .title::before { display: none !important }
@@ -334,3 +368,47 @@ td:first-child { min-width: 11ch }
 .timings .zeus-time span:first-child::before { background: var(--link) }
 .timings + details { margin-bottom: 18px }
 .timings + details summary { color: var(--link); cursor: pointer }
+
+/* Search opens from the sky on every page, above the mobile menu. */
+.open-search { position: absolute; z-index: 3; top: 20px; right: 128px; display: flex; align-items: center; gap: 20px;
+  min-height: 38px; padding: 6px 12px; font: inherit; font-size: 15px; color: white; background: #141a3570;
+  border: 1px solid #ffffff78; border-radius: 5px; cursor: pointer }
+.open-search[hidden] { display: none }
+.open-search:hover { border-color: var(--sulphur) }
+.open-search kbd { font: 13px var(--mono); color: #dce5ff }
+.overview .open-search { right: 152px }
+@media (min-width: 900px) { body:not(.overview) .open-search { right: 0; top: 84px; width: 100%; justify-content: space-between } }
+@media (max-width: 600px) {
+  .open-search { right: 117px; padding: 4px 8px; font-size: 14px }
+  .overview .open-search { right: 134px }
+  .open-search kbd { display: none }
+}
+.doc-search { margin: 10vh auto auto; width: min(620px, 94vw); max-height: 82dvh; padding: 18px; border: 1px solid var(--line);
+  background: var(--paper); color: var(--ink); border-radius: 10px; box-shadow: 0 16px 70px #080f2880 }
+.doc-search::backdrop { background: rgb(5 11 36 / .6) }
+.doc-search form { display: flex; gap: 10px }
+.doc-search input, .runner input, .api-filter input { min-width: 0; width: 100%; padding: 10px; border: 1px solid var(--soft);
+  background: var(--paper); color: var(--ink); font: inherit; border-radius: 4px }
+.doc-search button, .runner button { border: 0; padding: 10px 14px; background: var(--depth-2); color: var(--ink);
+  font: inherit; font-weight: bold; cursor: pointer; border-radius: 4px }
+.doc-search p { color: var(--soft); margin: 14px 0 6px; font-size: 14px }
+.doc-search ol { padding: 0; margin: 0; list-style: none; max-height: 56dvh; overflow-y: auto }
+.doc-search a { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 9px 10px; color: var(--ink); text-decoration: none }
+.doc-search a:hover, .doc-search a:focus-visible { background: var(--depth-1); outline-offset: -2px }
+.doc-search small { color: var(--soft); text-align: right }
+.api-filter { display: block; position: sticky; top: 0; background: var(--paper); padding: 10px 0; z-index: 1 }
+.api-filter input { max-width: 34em; margin-right: 12px }
+.api main h3 { font: 700 18px/1.5 var(--mono); margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--line) }
+.api main :is(h2,h3) { scroll-margin-top: 76px }
+.api main h3 + p { margin-bottom: 6px }
+.api main h3:target a { color: var(--struck); background: var(--sulphur) }
+.api main p code { overflow-wrap: anywhere }
+.runner { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: -4px 0 32px }
+.runner label { flex: 1 1 220px; font-size: 15px; color: var(--soft) }
+.runner input { display: block; margin-top: 4px; font: 16px/1.4 var(--mono) }
+.runner .limit { flex: 0 1 80px }
+.runner button[type=submit] { background: var(--sulphur); color: var(--struck) }
+.runner output { width: 100%; padding: 10px 14px; border-left: 3px solid var(--link); font: 16px/1.5 var(--mono);
+  white-space: pre-wrap; background: var(--depth-1); overflow-wrap: anywhere }
+.runner output.bad { border-color: var(--bad); color: var(--bad) }
+@media print { .open-search, .api-filter { display: none } }

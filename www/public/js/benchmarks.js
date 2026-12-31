@@ -1,5 +1,6 @@
 // The Markdown table also serves readers without scripts and the repository.
-(function () {
+(function init() {
+  document.addEventListener("soli:load", init);
   const table = document.querySelector(".benchmarks main table");
   if (!table || table.closest("details")) return;
   const [header, ...rows] = table.rows;

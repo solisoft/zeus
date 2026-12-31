@@ -1,0 +1,48 @@
+namespace market
+
+@derive(std.Json)
+struct Series { prices: Vec<i64> }
+
+@derive(std.Json)
+struct Report { value: i64 }
+
+@derive(http.Api)
+service Market {
+    @http.get(path: "/health")
+    fn health() -> Report
+
+    @http.post(path: "/total", status: 200)
+    @http.body(series)
+    fn total(series: Series) -> Report
+
+    @http.post(path: "/risk", status: 200)
+    @http.body(series)
+    fn risk(series: Series) -> Report
+}
+
+layer Market.Local: Market {
+    fn health() -> Report { Report { value: 1 } }
+
+    fn total(series: Series) -> Report {
+        let sum = 0i64
+        for price in series.prices { sum += price }
+        Report { value: sum }
+    }
+
+    fn risk(series: Series) -> Report {
+        let sum = 0i64
+        for lag in 1u64..129u64 {
+            for i in lag..series.prices.len() {
+                let diff = series.prices[i] - series.prices[i - lag]
+                sum += diff * diff
+            }
+        }
+        Report { value: sum }
+    }
+}
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, Market.Local, Market.Http.App } {
+        http.serve(18741)?
+    }
+}

@@ -155,6 +155,7 @@ class Markup
 
   # An error code is its own address: /docs/errors#e0301.
   static def anchor(text)
+    return "json-methods" if text == "`JSON`"
     return text.substring(0, 5).downcase if Regex.matches("^E\\d{4}", text)
 
     text.slugify
@@ -196,7 +197,7 @@ class Markup
 
     return Markup.paint_shell(safe, "[\\w./]+") if lang == "bash"
     return Markup.paint_shell(safe, "zeus") if lang == "help"
-    unless ["zeus", "soli", "context", "c", "python", "javascript", "json"].includes?(lang)
+    unless ["zeus", "soli", "ruby", "context", "c", "python", "javascript", "json"].includes?(lang)
       return safe
     end
 

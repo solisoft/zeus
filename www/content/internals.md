@@ -1,6 +1,6 @@
 # Inside the compiler
 
-The compiler is about 19,000 lines of Rust without dependencies, and a runtime in C. A source file goes through these steps:
+The compiler is written in Rust and the runtime in C. `zeus check` takes the program through type and lifetime checking. A native build continues through LLVM IR generation and linking with Clang.
 
 | Step | File | Does |
 |---|---|---|
@@ -71,7 +71,7 @@ The runtime cuts the loop into 32 parts for each thread, and each thread takes t
 
 An error stops the parts after its own, and lets the ones before end: one of them may fail too, and its error is the one that a loop on one core would give.
 
-Finding what a turn may write is the work of the analysis that already tells Python and C which arrays a function changes. The test suite was also run with ThreadSanitizer, which found no race.
+Finding what a turn may write is the work of the analysis that already tells Python, Ruby and C which arrays a function changes. The test suite was also run with ThreadSanitizer, which found no race.
 
 ## How loops for the graphics card are compiled
 
@@ -198,6 +198,8 @@ cargo clippy --all-targets -- -D warnings
 ```
 
 The tests run the compiler on programs: the ones in `tests/bad` must be refused with a given error on a given line, the ones in `tests/fail` must stop with a given message, and the ones in `tests/soli` must print the same in Soli. A C program calls a library and checks that failed calls leave no memory behind, and another makes each allocation fail in turn.
+
+With Ruby, Fiddle, JSON and Minitest available, `cargo test --release --test suite is_called_from_ruby` builds six libraries and runs `ruby/test_zeus.rb`. It checks scalar and array values, shared arguments and writes that survive a failed call.
 
 `tests/past` has the programs that each version ran, as they were then. They must compile and print the same today, and so must the Python and C hosts of these versions with libraries built by this compiler. If a change of the language refuses one of them, `tests/past/changed.txt` has to say so.
 

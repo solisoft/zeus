@@ -1,6 +1,6 @@
 # Several cores
 
-`parallel for` runs the turns of a loop on all the cores of the machine:
+Use `parallel for` to distribute independent iterations across CPU cores. For operations on several values per instruction, see [vectors](#vectors). Measure both versions with the [profiling tools](/docs/command-line#debug-and-profile).
 
 ```zeus run
 def collatz(n: Int) -> Int

@@ -2,6 +2,8 @@
 
 Zeus has no garbage collector and no `free`. Memory is allocated in arenas, an arena is freed in one step, and the compiler checks that nothing uses it afterwards.
 
+For a loop over many records, keep the result array outside the loop. Open an arena for each record, parse it there and use `push_copy` for strings that must survive the iteration. The [opening example](/) shows this pattern.
+
 ## Arenas
 
 A function allocates in the arena of its caller, so it can return what it builds. An `arena` block opens a new one, freed when the block ends, however it ends: at its last line, with `return`, `break` or `next`.
@@ -198,7 +200,7 @@ open the shop
 The first call that needs such a value makes it. If that fails, the call fails, and the next one tries again.
 
 - Only a function with `export def` sees what is kept, and so do the other lines with `keep`. It gives it as an argument to the functions that need it, as `shelf.sell` here.
-- Only its host calls a function that uses it: C, [Python](/docs/python), [Soli](/docs/soli#values-that-stay), [JavaScript](/docs/browser), or the lines at the top of the program and its [tests](/docs/tests#tests).
+- Only its host calls a function that uses it: C, [Python](/docs/python), [Ruby](/docs/ruby), [Soli](/docs/soli#values-that-stay), [JavaScript](/docs/browser), or the lines at the top of the program and its [tests](/docs/tests#tests).
 - A call can change it: a number, a field, an element. What the call itself makes [ends with it](/docs/memory), so it cannot go in. `push_copy` and `h[k] = text` put a copy there.
 - The calls that use what is kept take turns, whatever their threads. The others do not wait.
 - An array that [the graphics card](/docs/graphics-card) uses stays there between the calls.

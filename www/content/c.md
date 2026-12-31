@@ -2,6 +2,8 @@
 
 `zeus build --lib` compiles a file to a shared library that any language with a C interface can load.
 
+Run the example from the repository root on Linux. The linker command below uses the Linux `$ORIGIN` convention. On macOS, use `-Wl,-rpath,@loader_path/examples` instead. See [Windows linking](/docs/getting-started#on-windows) for DLLs.
+
 ```bash
 zeus build examples/stats.zs --lib
 # examples/libstats.so   the library

@@ -2,6 +2,8 @@
 
 `zeus lsp` is a language server: an editor starts it, and the compiler answers while you write. It reads your files and never runs your programs.
 
+First run `zeus --version` in the editor terminal. If the editor shows no diagnostics, run `zeus check hello.zs` on a saved file and compare the result with the editor. Check that the editor can start the same executable on its PATH.
+
 - The errors of the open files and of what they import, with a link to [their page](/docs/errors) and the correction when the compiler knows one. A file with several mistakes shows them all, each at its place.
 - What a name is: the type of a variable, the parameters of a function and the comment above it, the fields of a struct, the forms of an enum.
 - Where it is declared, also in another file, and everywhere it is used.

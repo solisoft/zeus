@@ -2,6 +2,13 @@
 
 `Zeus.load` is in Soli 3.12 and later. It opens a library built with `zeus build --lib`, and gives a class with one method for each exported function.
 
+From the Zeus repository root on Linux, build the library in the directory Soli searches. Run the Soli example from that same directory level.
+
+```bash
+mkdir -p native
+zeus build examples/stats.zs --lib -o native/libstats.so
+```
+
 ```soli
 stats = Zeus.load("stats")          # native/libstats.so
 samples = [2, 4, 4, 4, 5, 5, 7, 9]
@@ -9,6 +16,22 @@ out = [0.0, 0.0]
 stats.summary(samples, out)
 print(out)                          # [5.0, 2.0]
 ```
+
+## HTTP and Zeus
+
+Soli owns the HTTP connection. For an incoming POST, a Soli controller can read `req["json"]["prices"]`, pass the array to a Zeus function and return the result with `render_json`. See the [price analysis server](https://github.com/solisoft/zeus/tree/main/bench/http/soli) and its [measurements](/docs/benchmarks#http-api).
+
+For an outgoing request, use Soli's HTTP client. Suppose a service returns `{"prices":[120,240,90]}`. With the statistics library above, this prints 150. Replace the example URL with your endpoint.
+
+```soli
+data = HTTP.get_json("https://example.org/prices.json")
+stats = Zeus.load("stats")
+out = [0.0, 0.0]
+stats.summary(data["prices"], out)
+print(out[0])
+```
+
+Zeus has no built-in HTTP client or direct callback into Soli. If the calculation determines which data to fetch next, return an identifier to Soli, fetch the data there, then call Zeus again. Keep the service URL in the host application.
 
 ## From marble to ink
 

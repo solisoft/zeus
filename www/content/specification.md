@@ -2,6 +2,8 @@
 
 This page says exactly what a Zeus program means, and what will not change. [Language](/docs/language) teaches the same things with more words.
 
+For a searchable view of the built-in signatures, see the [standard library](/docs/api). Check [the changelog](/docs/changelog) for features added since the latest release.
+
 The tests of the compiler run every example here. They also read the [grammar](#grammar), and compare it with the compiler on all the programs of the repository and on thousands that they write.
 
 ## The promise
@@ -556,9 +558,9 @@ A turn of a `parallel for` is an arena.
 
 ## Libraries
 
-`export def` can take numbers, `Bool`, texts, and arrays of numbers and `Bool`, and give the same. [From C](/docs/c) has the type of each, and [Soli](/docs/soli), [Python](/docs/python) and [JavaScript](/docs/browser) what they become there.
+`export def` can take numbers, `Bool`, texts, and arrays of numbers and `Bool`, and give the same. [From C](/docs/c) has the type of each, and [Soli](/docs/soli), [Python](/docs/python), [Ruby](/docs/ruby#values-and-arrays) and [JavaScript](/docs/browser) what they become there.
 
-- An array is used in place: the caller sees the elements that the function changes. After a `push`, the function has its own copy.
+- An array is used in place: the caller sees the elements that the function changes. After a `push`, the function has its own copy. The Ruby binding passes a native buffer and copies changes back to the original Ruby object, even on failure.
 - A text or an array that a function gives is a copy for the caller, who gives it back with the function `free` of the library.
 - A call that fails gives back all that it made. Its text stays until the next failure of the same thread, and the library can be called again.
 

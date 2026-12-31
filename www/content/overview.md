@@ -1,6 +1,6 @@
 # Zeus
 
-Zeus is a compiled language for the parts of a Soli application that have to be fast: loops over large arrays, parsers, codecs, numeric code. It keeps Soli's syntax, gives every value a type, and frees memory in blocks instead of with a garbage collector.
+Zeus compiles your loops to native code or WebAssembly. Call them from Ruby, Python, Soli, JavaScript or C. The compiler checks types and memory lifetimes. No garbage collector.
 
 ```zeus run
 def longest(line: String) -> String
@@ -26,19 +26,25 @@ thunder, after
 
 The shaded lines run in an `arena`: everything they allocate, the array that `split` makes included, is freed in one step at the `end`. The compiler refuses a program that would use such a value afterwards, so `push_copy` copies the word to where `found` lives. [Memory](/docs/memory) explains the rule.
 
-## Which language for what
+## Start here
 
-| | Soli | Zeus |
-|---|---|---|
-| Runs | on a virtual machine, with typed numeric functions compiled as they load | compiled by LLVM before it runs |
-| Types | optional | always known, mostly deduced |
-| Memory | managed for you | arenas |
-| Good at | routes, models, views, interfaces, calls to AI models | arrays, bytes, text and numbers in bulk |
+- [Try the playground](/docs/playground) to run Zeus in this browser.
+- [Build a small CSV analyzer](/docs/tutorial) to learn the language in 15 minutes.
+- [Choose an integration](/docs/integrations) to move a slow loop out of an existing application.
+- [Find a function](/docs/api) or [solve a common task](/docs/cookbook).
 
-They meet in a shared library: `zeus build --lib` compiles functions that a [Soli application](/docs/soli), a [Python program](/docs/python) or a [C program](/docs/c) can call. With `--wasm` the same functions run [in the browser](/docs/browser).
+## What gets faster?
 
-## What to expect
+| Workload | Original | With Zeus |
+|---|---:|---:|
+| [Count bytes in 8 MiB from Ruby with YJIT](/docs/performance#calling-from-ruby) | 208.41 ms | 2.75 ms |
+| [Count words in 2.6 MB from Soli](/docs/performance#against-soli) | 256 ms | 1.4 ms |
+| [Repeat an integer dot product 100,000 times](/docs/benchmarks) | 114.36 ms in C | 64.76 ms |
 
-On arrays Zeus runs at about the speed of C: a prime sieve over 50 million entries takes 243 ms, against 264 ms in C. Called from Soli, it counts the words of a text about 180 times faster than Soli does. On code that is only integer arithmetic there is less to gain, because Soli compiles it too. A program of a hundred lines builds in about 80 ms, and `zeus check` finds its errors in one. [Performance](/docs/performance) has the measurements and how to repeat them. A loop can also go to [all the cores](/docs/cores), or to [the graphics card](/docs/graphics-card), in a program as in a browser.
+The timings include the cost of passing data from Ruby and Soli. For 1 KiB the Ruby loop finishes first. Each row links to its own inputs and measurement method. The dot product uses the development compiler after 1.3.0.
 
-Zeus runs on Linux, macOS and [Windows](/docs/getting-started#on-windows). The [changelog](/docs/changelog) says what each version brings, and the [specification](/docs/specification#the-promise) what will not change. [What is missing](/docs/language#not-in-the-language-yet) is listed with the language.
+## How Zeus works
+
+Zeus shares [Soli’s syntax](/docs/language#differences-from-soli). Every value has a type before a program runs. LLVM generates machine code. A loop runs on one core unless you ask for [parallel execution](/docs/cores) or the [GPU](/docs/graphics-card).
+
+Zeus runs on Linux, macOS and [Windows](/docs/getting-started#on-windows). See the [language guide](/docs/language), [current limitations](/docs/language#not-in-the-language-yet), [compatibility promise](/docs/specification#the-promise) and [release history](/docs/changelog).

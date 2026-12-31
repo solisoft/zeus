@@ -5,7 +5,10 @@ const DOC_GROUPS = [
   {"name": "Discover", "pages": [
     ["overview", "Overview"],
     ["getting-started", "Getting started"],
-    ["demos", "Demos"]
+    ["playground", "Playground"],
+    ["tutorial", "Zeus in 15 minutes"],
+    ["demos", "Demos"],
+    ["benchmarks", "Benchmarks"]
   ]},
   {"name": "The language", "pages": [
     ["language", "Basics"],
@@ -13,29 +16,31 @@ const DOC_GROUPS = [
     ["arrays", "Arrays and hashes"],
     ["texts", "Texts, files and JSON"],
     ["tests", "Errors and tests"],
-    ["memory", "Memory"]
+    ["memory", "Memory"],
+    ["cookbook", "Cookbook"]
   ]},
   {"name": "Go fast", "pages": [
     ["cores", "Several cores"],
     ["graphics-card", "The graphics card"],
-    ["performance", "Performance"],
-    ["benchmarks", "Benchmarks"]
+    ["performance", "Performance"]
   ]},
   {"name": "Connect", "pages": [
+    ["integrations", "Choose a host"],
     ["soli", "From Soli"],
     ["python", "From Python"],
+    ["ruby", "From Ruby"],
     ["browser", "From JavaScript"],
     ["c", "From C"]
   ]},
   {"name": "Models", "pages": [["model", "Use a model"], ["train", "Train your own"]]},
   {"name": "Look up", "pages": [
+    ["api", "Standard library"],
     ["specification", "Specification"],
     ["command-line", "Command line"],
     ["editors", "Editors"],
-    ["errors", "Compiler errors"],
-    ["internals", "Inside the compiler"],
-    ["changelog", "Changelog"]
-  ]}
+    ["errors", "Compiler errors"]
+  ]},
+  {"name": "Project", "pages": [["internals", "Inside the compiler"], ["changelog", "Changelog"]]}
 ]
 
 # Pages that became a part of another one.
@@ -64,6 +69,11 @@ const MOVED = {"language": {
 # each page has the one that suits it: [as carved, in our letters, what it says].
 # Inscriptions have capitals and no accents. The last one is for a lost reader.
 const DIVINE_NAMES = {
+  "api": ["ΑΓΟΡΑΙΟΣ", "Agoraios", "who guards the marketplace"],
+  "tutorial": ["ΠΑΙΔΟΤΡΟΦΟΣ", "Paidotrophos", "who nurtures the young"],
+  "playground": ["ΟΛΥΜΠΙΟΣ", "Olympios", "of Olympus"],
+  "cookbook": ["ΜΗΤΙΕΤΑ", "Metieta", "wise in counsel"],
+  "integrations": ["ΟΜΑΓΥΡΙΟΣ", "Homagyrios", "who brings people together"],
   "getting-started": [
     "ΟΥΡΙΟΣ",
     "Ourios",
@@ -82,6 +92,7 @@ const DIVINE_NAMES = {
   "model": ["ΜΟΙΡΑΓΕΤΗΣ", "Moiragetes", "who leads the Fates, and knows what comes next"],
   "soli": ["ΟΜΟΓΝΙΟΣ", "Homognios", "who watches over kin"],
   "python": ["ΞΕΝΙΟΣ", "Xenios", "who protects the guest"],
+  "ruby": ["ΦΙΛΙΟΣ", "Philios", "who guards friendship"],
   "browser": ["ΠΑΝΕΛΛΗΝΙΟΣ", "Panhellenios", "of all the Greeks, wherever they are"],
   "c": ["ΠΑΤΡΩΙΟΣ", "Patroos", "of the ancestors"],
   "specification": ["ΠΙΣΤΙΟΣ", "Pistios", "who keeps his word"],
@@ -121,6 +132,44 @@ class Pages
     DIVINE_NAMES[slug]
   end
 
+  static def source(slug)
+    source = slurp("content/#{slug}.md")
+    slug == "api" ? source + "\n" + Reference.source() : source
+  end
+
+  # Send one record per heading. A query stays in the browser. Skip code
+  # fences when looking for headings, but include their contents in searches.
+  static def search_index
+    rows = []
+    for page in Pages.list()
+      slug = page[0]
+      path = Pages.path(slug)
+      title = page[1]
+      url = path
+      words = []
+      for part in Markup.parts(Pages.source(slug))
+        for line in part["lines"]
+          if part["fence"].nil? && (line.starts_with?("## ") || line.starts_with?("### "))
+            rows.push([
+              page[1],
+              title,
+              url,
+              words.join(" ")
+            ])
+            heading = line.substring(line.starts_with?("### ") ? 4 : 3)
+            title = heading.replace("`", "")
+            url = "#{path}##{Markup.anchor(heading)}"
+            words = []
+          else
+            words.push(line)
+          end
+        end
+      end
+      rows.push([page[1], title, url, words.join(" ")])
+    end
+    rows
+  end
+
   # A page ready to show, or nil: the slug comes from the address, so only the
   # names of the list reach the file system.
   static def open(slug)
@@ -130,7 +179,7 @@ class Pages
     }))
     return nil if at.nil? || at < 0
 
-    page = Markup.render(slurp("content/#{slug}.md"))
+    page = Markup.render(Pages.source(slug))
     page["slug"] = slug
     page["previous"] = at > 0 ? pages[at - 1] : nil
     page["next"] = at + 1 < pages.length ? pages[at + 1] : nil

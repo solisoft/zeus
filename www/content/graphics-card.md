@@ -1,6 +1,6 @@
 # The graphics card
 
-`gpu for` gives the turns to the graphics card, which runs thousands of them at the same time:
+`gpu for` distributes independent loop iterations across the GPU. Native programs use Vulkan on Linux and Windows. Browsers use WebGPU. Native macOS programs and machines without a supported GPU use CPU cores.
 
 ```zeus run
 def turns(x: Float32, y: Float32) -> Int
@@ -150,4 +150,4 @@ at work: 365.4 ms, between two loops: 117.5 ms
 
 ## In a library
 
-In a library, an array of Soli, Python or C goes to the card and returns at each call: put the loop on the steps inside the function. One thread has the card at a time, and the calls of the others use the cores.
+In a library, an array from Soli, Python, [Ruby](/docs/ruby) or C goes to the card and returns at each call: put the loop on the steps inside the function. One thread has the card at a time, and the calls of the others use the cores.

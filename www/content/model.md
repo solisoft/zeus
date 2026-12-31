@@ -1,6 +1,6 @@
 # Use a model
 
-Zeus runs a language model that others have taught, on the graphics card or on the cores, in a program of yours. To teach one yourself, see [Train your own](/docs/train).
+Run inference with a pretrained language model on a GPU or CPU. The example uses a 639 MB model file and about 1.2 GB of memory. For training, see [Train your own](/docs/train).
 
 ## A model that answers
 
@@ -17,7 +17,7 @@ The capital of France is **Paris**.
 read 19 pieces, 467 a second; wrote 9, 83 a second
 ```
 
-A piece is a word, or a part of one. The program is 1,900 lines of Zeus, and an executable of 1.2 MB, and takes 1.2 GB of memory. With a graphics card the model runs there, and on the cores without one.
+The program calls each token a piece. A token can represent a word or part of a word. The program is 1,900 lines of Zeus, and an executable of 1.2 MB, and takes 1.2 GB of memory. With a graphics card the model runs there, and on the cores without one.
 
 | File | |
 |---|---|

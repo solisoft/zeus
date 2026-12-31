@@ -2,6 +2,8 @@
 
 A value that may be missing has a type that says so, what fails says why, and `zeus test` checks the rest. The codes of the compiler, such as `E0202`, are in [Compiler errors](/docs/errors).
 
+For a new function, test one ordinary input, one boundary such as an empty array, and one failure. Jump to [writing tests](#tests) or [running them from the command line](/docs/command-line#test).
+
 ## Values that can be absent
 
 An `Int?` is an `Int` or `nil`. Any type can be followed by a `?`, and no other type accepts `nil`.

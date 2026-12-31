@@ -2,6 +2,8 @@
 
 An array holds values in order, a hash finds a value by its key, and a block says what to do with each.
 
+When choosing an operation, consider whether you need a new array. [Array.sort](/docs/api#array-sort) makes a sorted copy. For a total over part of an array, `xs.slice(from, to).sum` avoids copying the slice.
+
 ## Arrays
 
 ```zeus run

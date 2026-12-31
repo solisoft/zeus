@@ -2,6 +2,8 @@
 
 Errors come in two kinds: the ones the compiler reports, which have a code, and the ones that stop a running program.
 
+Use **Ctrl K** or **Cmd K** and enter a code such as `E0218` to jump to its explanation. After editing the file, run `zeus check` with its path to verify the fix.
+
 The compiler reports all the errors of a program at once, in every file. Those of syntax come alone: once they are corrected, it looks for the others.
 
 ## Syntax

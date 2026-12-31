@@ -2,6 +2,8 @@
 
 The syntax is Soli's. This page describes what Zeus accepts, and [ends with the differences](#differences-from-soli). The [specification](/docs/specification) has the exact rules, the grammar and the list of all the functions.
 
+New to Zeus? Start with the [15-minute tutorial](/docs/tutorial). To look up a method by name or signature, open the [standard library](/docs/api).
+
 The rest of the language has its own pages:
 
 | Page | |

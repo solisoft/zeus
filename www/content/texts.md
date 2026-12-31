@@ -2,6 +2,8 @@
 
 What a program reads and what it writes.
 
+For a complete file-processing example with line numbers in errors, see the [CSV tutorial](/docs/tutorial). Look up [String.split](/docs/api#string-split) and other signatures in the standard library.
+
 ## Strings
 
 ```zeus run

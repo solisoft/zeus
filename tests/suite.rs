@@ -1074,7 +1074,18 @@ fn runs_in_webassembly() {
     // The demos of the site are what this compiler makes, and work as they are there.
     let (kept, fresh) = (root("www/public/js/zeus"), PathBuf::from(tmp.file("demos")));
     std::fs::create_dir(&fresh).unwrap();
-    for file in ["dust", "engraving", "island", "network", "ripples", "storm", "temple", "workshop", "writer/scribe"] {
+    for file in [
+        "dust",
+        "engraving",
+        "island",
+        "network",
+        "playground",
+        "ripples",
+        "storm",
+        "temple",
+        "workshop",
+        "writer/scribe",
+    ] {
         let name = file.rsplit('/').next().unwrap();
         let js = fresh.join(format!("{name}.js"));
         build(&format!("examples/{file}.zs"), &js.to_string_lossy(), "").unwrap();
@@ -1105,6 +1116,35 @@ fn runs_in_webassembly() {
     std::fs::write(&c, format!("{own}{reads}\nprint(load(\"a\"))\n")).unwrap();
     let out = build(&c, &tmp.file("c.js"), "").unwrap_err();
     assert!(out.contains("c.zs:6:9: WebAssembly has no files"), "{out}");
+}
+
+fn has_ruby() -> bool {
+    Command::new("ruby").args(["-rfiddle", "-rjson", "-e", "exit"]).output().is_ok_and(|o| o.status.success())
+}
+
+#[test]
+fn is_called_from_ruby() {
+    if !has_ruby()
+        || !Command::new("ruby").args(["-rminitest", "-e", "exit"]).output().is_ok_and(|o| o.status.success())
+    {
+        eprintln!("Ruby with fiddle, json and minitest is not installed: ruby/lib/zeus.rb is not tested");
+        return;
+    }
+    let tmp = Temp::new("ruby");
+    for file in [
+        "examples/stats",
+        "examples/pixels",
+        "ruby/bridge",
+        "tests/lib/results",
+        "tests/lib/compact",
+        "tests/lib/singles",
+    ] {
+        let so = tmp.lib(file.rsplit('/').next().unwrap());
+        let out = zeus(&["build", &format!("{file}.zs"), "--lib", "-o", &so]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+    }
+    let out = Command::new("ruby").arg(root("ruby/test_zeus.rb")).arg(&tmp.0).output().unwrap();
+    assert!(out.status.success(), "{}{}", text(&out.stdout), text(&out.stderr));
 }
 
 #[test]
@@ -1255,6 +1295,7 @@ fn agrees_with_the_documentation() {
     let lib = zeus(&["build", "examples/stats.zs", "--lib", "-o", &tmp.file("libstats.so")]);
     assert!(lib.status.success(), "{}", text(&lib.stderr));
     let web = has_webassembly();
+    let ruby = has_ruby();
     let mut codes_shown = String::new();
     let mut pages = 0;
     for entry in std::fs::read_dir(root("www/content")).unwrap() {
@@ -1308,6 +1349,17 @@ fn agrees_with_the_documentation() {
                         codes_shown += kind;
                     }
                 }
+                ["ruby"] if ruby => {
+                    let out = Command::new("ruby")
+                        .current_dir(&tmp.0)
+                        .arg("-I")
+                        .arg(root("ruby/lib"))
+                        .args(["-e", &body])
+                        .output()
+                        .unwrap();
+                    assert!(out.status.success(), "{at}\n{}", text(&out.stderr));
+                    last = text(&out.stdout);
+                }
                 ["python"] if has_python() => {
                     let out = python(&["-c", &body], &tmp.0);
                     assert!(out.status.success(), "{at}\n{}", text(&out.stderr));
@@ -1319,7 +1371,7 @@ fn agrees_with_the_documentation() {
                     assert!(out.status.success(), "{at}\n{}", text(&out.stderr));
                     last = text(&out.stdout);
                 }
-                ["python" | "javascript"] => last = SKIPPED.to_string(),
+                ["python" | "ruby" | "javascript"] => last = SKIPPED.to_string(),
                 ["output"] if last == SKIPPED => {}
                 ["output"] => assert_eq!(body, last, "{at}"),
                 ["error"] => assert_eq!(body.trim(), last.replace("\n1 error\n", "").trim(), "{at}"),

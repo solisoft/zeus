@@ -2,6 +2,15 @@
 
 [`examples/train`](https://github.com/solisoft/zeus/tree/main/examples/train) trains a model without a line of derivatives. Write what the model computes with the operations of a `Tape`, and `backward` finds the gradient of each weight. It is a small library in Zeus, to read and to change. The same work [by hand](#by-hand) comes after it.
 
+From the repository root, start with XOR. The example generates its own data.
+
+```bash
+zeus run examples/train/train.zs
+zeus test examples/train
+```
+
+Watch the loss decrease. In one run it fell from 0.54188 at epoch 0 to 0.00007 at epoch 100. The final predictions should be close to 0 for equal inputs and 1 for different inputs.
+
 | File | |
 |---|---|
 | `tensor.zs` | the `Tape` and its operations: `add`, `add_bias`, `sub`, `mul`, `mul_row`, `scale`, `matmul` (with Vulkan `gpu for` dispatch when `m * k * n >= 16_777_216` and `GPU.ready?`), `transpose`, `slice_cols`, `concat_cols`, `relu`, `silu`, `gelu`, `tanh_op`, `rmsnorm`, `rmsnorm_weighted`, `layernorm`, `layernorm_weighted`, `softmax_rows`, `causal_mask`, `rope`, `dropout`, `swiglu`, `lora_linear`, `causal_attention`, `multihead_causal_attention`, `multihead_causal_attention_rope`, `embedding`, `sum_all`, `mean_all`, `mse_loss`, `cross_entropy_rows`, `cross_entropy_masked`, plus `sample_logits` and `sample_top_p` |
@@ -14,11 +23,6 @@
 | `bpe_lm.zs`, `train_bpe_lm.zs` | a Transformer that reads those pieces, and a training that can stop and go on |
 | `wasm_lm.zs`, `test_wasm_lm.mjs` | trains and samples the 4-head Transformer in WebAssembly (`keep` flat buffers, per-step `arena`) |
 | `test_train.zs`, `test_bpe.zs`, `test_bpe_lm.zs` | the tests: gradient checks against finite differences, known values, sampling, `AdamW` state rollback, `250×300×260` `matmul`, and a training that goes on from its file |
-
-```bash
-zeus test examples/train
-zeus run examples/train/train.zs
-```
 
 The weights stay, and each step makes its own tape in an [`arena`](/docs/memory). All that the step computed goes away with it, so a long training takes no more memory than a short one:
 
@@ -75,6 +79,8 @@ With a file as the last argument, the program saves the training there every 100
 
 ## On several machines
 
+**Prototype.** Use only a trusted private network. The processes exchange data without authentication or encryption. Running three processes on a single machine gives no speedup when one process already uses all the cores.
+
 Each machine computes the gradients of its part of the texts. They add them up, and all make the same step. So the training gives the same model with one machine or with five.
 
 They make a ring: each machine sends to the next and receives from the one before. No server carries the numbers of all, and a machine sends less than twice the gradients, however many machines there are.
@@ -103,8 +109,6 @@ all=10.0.0.10:19610,10.0.0.11:19610,10.0.0.12:19610
 With `--file`, the first machine writes the training to a file every 100 steps. A machine that stops, or that says nothing for a minute, ends the training for all: start the same lines again, and it goes on from the file. The model is then the same as without the stop.
 
 With `--small` on all of them, a gradient crosses in one byte instead of four: 37 KB instead of 135 for each step of three machines. The sum loses precision. On three trainings of 1,000 steps, the loss was as good.
-
-This is a prototype. Three processes on one computer are not faster than one, since it already uses all its cores. The machines ask nobody who they are and nothing is encrypted, so their addresses should be on a private network.
 
 ## By hand
 

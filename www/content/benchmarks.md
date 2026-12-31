@@ -2,6 +2,10 @@
 
 How long does the same calculation take in C, Rust, Blood and Zeus? On this machine the largest difference was in the integer dot product. Zeus took 65 ms and the other three took 112 to 114 ms. For Mandelbrot, all four medians fell within half a millisecond of each other.
 
+These results use a development build after 1.3.0. See [compiler versions and flags](#how-we-measured) before comparing a local run, or [repeat the benchmark](#run-it-yourself).
+
+For the cost of serving a request, see [Blood and Soli + Zeus over HTTP](#http-api).
+
 ## Time per program
 
 Median of eight runs in milliseconds. Lower is better. Each program has its own scale.
@@ -13,7 +17,7 @@ Median of eight runs in milliseconds. Lower is better. Each program has its own 
 | Dot product | 114.36 | 114.45 | 112.04 | 64.76 |
 | Mandelbrot | 35.57 | 35.73 | 35.72 | 36.04 |
 
-[All 128 timings and compiler versions (JSON)](/benchmarks.json) · [Benchmark sources](https://github.com/solisoft/zeus/tree/main/bench/compare)
+[All 128 timings and compiler versions (JSON)](/benchmarks.json) · [Benchmark sources](https://github.com/solisoft/zeus/tree/main/bench) · [Runner](https://github.com/solisoft/zeus/blob/main/bench/compare/run.py)
 
 ## What the programs do
 
@@ -21,6 +25,8 @@ Median of eight runs in milliseconds. Lower is better. Each program has its own 
 - **Prime sieve** counts the 3001134 primes up to 50 million with one byte per flag. Each prime starts crossing out multiples at its square.
 - **Dot product** changes one element before each of 100,000 products of two 4,096-element arrays of 64-bit integers. The sum is 4134993658.
 - **Mandelbrot** counts up to 100 iterations per point on a 1,000 × 600 grid using double precision. The total is 18205384.
+
+Compare the dot product implementations in [dot.c](https://github.com/solisoft/zeus/blob/main/bench/dot.c), [dot.zs](https://github.com/solisoft/zeus/blob/main/bench/dot.zs), [dot.rs](https://github.com/solisoft/zeus/blob/main/bench/compare/dot.rs) and [dot.blood](https://github.com/solisoft/zeus/blob/main/bench/compare/dot.blood).
 
 The dot product uses small nonnegative values. Zeus can [check all the operands together](/docs/internals#what-else-a-loop-checks-once) and let the processor multiply several pairs at once. Large or negative inputs can send it back to the ordinary checked loop. The speedup depends on the data.
 
@@ -47,3 +53,70 @@ python3 bench/compare/run.py --runs 8 --json target/comparison.json
 ```
 
 The runner uses `target/release/zeus` and looks for `blood` on your path. Set `ZEUS` or `BLOOD` to choose another executable. Use a multiple of four rounds to balance the order. The [runner and instructions](https://github.com/solisoft/zeus/tree/main/bench/compare) include the Rust and Blood sources. The [parent directory](https://github.com/solisoft/zeus/tree/main/bench) holds the shared C and Zeus programs.
+
+## HTTP API
+
+Blood served more requests per second for a health check and a JSON sum. With the same JSON input and more arithmetic, Soli + Zeus handled 53% more requests per second than Blood. The measurements include routing and response serialization.
+
+| Path | Server | Requests/s | p50 ms | p95 ms | p99 ms |
+|---|---|---:|---:|---:|---:|
+| `/health` | Blood | 156838 | 0.042 | 0.082 | 0.230 |
+| `/health` | Soli+Zeus | 99813 | 0.070 | 0.136 | 0.263 |
+| `/total` | Blood | 23311 | 0.350 | 0.524 | 0.642 |
+| `/total` | Soli+Zeus | 16565 | 0.445 | 0.956 | 1.542 |
+| `/risk` | Blood | 3650 | 2.365 | 2.912 | 3.763 |
+| `/risk` | Soli+Zeus | 5569 | 1.416 | 1.677 | 2.166 |
+
+Both servers return a JSON object with one integer. `GET /health` returns 1. Both POST requests send 4,096 prices in cents in a 24,588-byte JSON body. `/total` adds them. `/risk` sums squared differences between each price and up to 128 preceding prices. The [Soli controller](/docs/soli#http-and-zeus) passes the entire array to Zeus once per POST. Blood uses its typed HTTP router and JSON decoder.
+
+Median peak resident memory across the four server runs was **2.89 MiB for Blood** and **46.35 MiB for Soli + Zeus**. Linux reports the peak for each server process over all three routes. The client runs separately.
+
+On a Ryzen 7 255 running Linux, each server had the same two CPU cores. Blood 0.0.28 used `--release --opt 2`. Soli 3.12.0 ran two workers and loaded a native library built with development Zeus after 1.3.0 and Clang 23.1.8. The Go client used four separate cores and eight persistent HTTP/1.1 connections on loopback. Each request waited for the previous response on its connection. There was no TLS, authentication or database.
+
+Each table cell is the median of four rounds with alternating server order. Each route ran for two seconds after a half-second warm-up. The client checked all 2,445,983 timed responses against independent calculations. These figures describe this API and concurrency level. They do not isolate the cost of the JSON decoder or predict performance with a database.
+
+[Download the 24 samples](/http-benchmarks.json) or [inspect both servers and the load generator](https://github.com/solisoft/zeus/tree/main/bench/http). To repeat the run, use Linux with the tools above, Go 1.21 or later, Soli 3.12.0 and `taskset`. Choose separate physical cores with `lscpu -e=CPU,CORE`.
+
+```bash
+cargo build --release
+sh bench/http/build.sh
+python3 bench/http/run.py --server-cpus 2,3 --client-cpus 0,1,4,5
+```
+
+## HTTP worker I/O on Linux
+
+In production mode on Linux, `SOLI_WORKER_IO=1` lets Soli workers read their own connections. A short action can answer without handing the request to another thread. This setting also starts a separate realtime worker for WebSockets and LiveView. The CPU budget stays at two cores.
+
+We ran a separate comparison with the installed Soli 3.12.0 binary, using the same API and client settings as above. The three servers took turns going first. Each number is the median throughput in requests per second over three rounds.
+
+| Path | Blood | Soli + Zeus | Soli + Zeus with worker I/O |
+|---|---:|---:|---:|
+| `/health` | 157099 | 100158 | 137726 |
+| `/total` | 23691 | 16524 | 18797 |
+| `/risk` | 3640 | 5609 | 5884 |
+
+The largest gain was on `/health` (+37.5%). Its throughput with worker I/O ranged from 119764 to 138503 requests/s. For `/total`, p95 latency fell from 1.157 to 0.500 ms. For `/risk`, it rose from 1.646 to 1.797 ms. Median peak server memory rose from 46.38 to 47.93 MiB. Check the latency of your slowest actions before adopting this setting.
+
+After building the [HTTP benchmark](#http-api), run the comparison from the repository root.
+
+```bash
+python3 bench/http/run.py --compare-worker-io --rounds 3
+```
+
+[Download all 27 samples](/http-worker-io.json) including latency percentiles and process memory.
+
+## Resident memory of a small HTTP app
+
+Grouping functions used together reduced median peak RSS from **39.93 to 25.37 MiB** (−36.5%). Both executables came from identical release objects for the local Soli development build with default features disabled. This experiment used two workers, worker I/O disabled, the same Zeus library and four alternating rounds. The distribution build above has a different feature set.
+
+| Median per process | Original | Reordered |
+|---|---:|---:|
+| Before requests | 36.84 MiB | 21.71 MiB |
+| Peak over all routes | 39.93 MiB | 25.37 MiB |
+| 500 ms after load | 39.73 MiB | 25.15 MiB |
+| File-backed pages after /risk | 31.97 MiB | 17.39 MiB |
+| Anonymous pages after /risk | 7.76 MiB | 7.76 MiB |
+
+The change reduces the number of code pages Linux brings into memory. Both binaries still occupy about 58 MiB on disk. Median throughput changed by −1.0% on /health, +0.6% on /total and +0.6% on /risk. The largest latency regression was on /total, where median p99 rose from 1.343 to 1.731 ms. Check tail latency on your workload before adopting the layout.
+
+[Download the 24 samples](/http-memory.json) or follow the build instructions in `bench/http/README.md`.

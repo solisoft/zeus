@@ -1,18 +1,30 @@
 # Getting started
 
-Zeus needs `clang` 16 or later. On macOS, `xcode-select --install` brings it.
+To run an example without installing anything, try the [playground](/docs/playground). For a first project, follow the [CSV tutorial](/docs/tutorial) after installation.
+
+To build native programs, Zeus needs `clang` 16 or later. On macOS, `xcode-select --install` brings it.
 
 ## Install
 
-Take the file for your system: `zeus-linux-amd64`, `zeus-linux-arm64`, or `zeus-darwin-arm64` for a Mac with an Apple processor. [Windows](#on-windows) has its own.
+Run the following commands in Bash on Linux or a Mac with Apple silicon. For [Windows](#on-windows) use PowerShell. On other platforms, [build the compiler](#build-the-compiler).
 
 ```bash
-curl -fL https://github.com/solisoft/zeus/releases/latest/download/zeus-linux-amd64.tar.gz | tar -xz zeus
-mkdir -p ~/.local/bin && mv zeus ~/.local/bin/
+case "$(uname -s)-$(uname -m)" in
+  Linux-x86_64) asset=linux-amd64 ;;
+  Linux-aarch64) asset=linux-arm64 ;;
+  Darwin-arm64) asset=darwin-arm64 ;;
+  *) asset= ;;
+esac
+mkdir -p "$HOME/.local/bin"
+if [ -n "$asset" ]; then
+  curl -fL "https://github.com/solisoft/zeus/releases/latest/download/zeus-$asset.tar.gz" | tar -xz -C "$HOME/.local/bin" zeus
+fi
+export PATH="$HOME/.local/bin:$PATH"
+clang --version
 zeus --version
 ```
 
-This assumes that `~/.local/bin` is on your `PATH`.
+Add the `export PATH` line to your shell profile to keep the command available in new terminals. If either version check fails, see [troubleshooting](/docs/command-line#troubleshooting).
 
 ## Build the compiler
 
@@ -22,7 +34,8 @@ On another system, or for the current source, you need a Rust toolchain and noth
 git clone https://github.com/solisoft/zeus
 cd zeus
 cargo build --release
-./target/release/zeus --version
+export PATH="$PWD/target/release:$PATH"
+zeus --version
 ```
 
 ## On Windows
@@ -90,7 +103,7 @@ Every code is explained in [Errors](/docs/errors). `zeus fix` applies the correc
 
 ## Make a library
 
-Mark a function with `export` to call it from another program:
+Save this function in `stats.zs`. The `export` keyword makes it callable from another program.
 
 ```zeus
 # Mean and standard deviation, written into `out`.
@@ -116,6 +129,6 @@ end
 zeus build stats.zs --lib    # libstats.so, stats.h, stats.json
 ```
 
-Then call it [from Soli](/docs/soli), [from Python](/docs/python) or [from C](/docs/c). The same file runs [in a browser](/docs/browser) with `--wasm`.
+Then call it [from Soli](/docs/soli), [from Python](/docs/python), [from Ruby](/docs/ruby) or [from C](/docs/c). The same file runs [in a browser](/docs/browser) with `--wasm`.
 
 The language starts with its [basics](/docs/language), and [the demos](/docs/demos) show what it is for.

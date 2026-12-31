@@ -18,6 +18,10 @@ for name in Demos.names()
   html = html.replace(Demos.mark(name), partial("docs/demo", {"name": name, "demo": Demos.open(name)}))
 end
 %>
+<% if @page["slug"] == "playground" %>
+  <div data-playground="<%= public_path("js/zeus/playground.js") %>" hidden></div>
+  <script src="<%= public_path("js/playground.js") %>" defer></script>
+<% end %>
 <%- html %>
 <% if @page["slug"] == "benchmarks" %>
   <script src="<%= public_path("js/benchmarks.js") %>" defer></script>
