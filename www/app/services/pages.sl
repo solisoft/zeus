@@ -18,7 +18,8 @@ const DOC_GROUPS = [
   {"name": "Go fast", "pages": [
     ["cores", "Several cores"],
     ["graphics-card", "The graphics card"],
-    ["performance", "Performance"]
+    ["performance", "Performance"],
+    ["benchmarks", "Benchmarks"]
   ]},
   {"name": "Connect", "pages": [
     ["soli", "From Soli"],
@@ -88,6 +89,7 @@ const DIVINE_NAMES = {
   "editors": ["ΕΠΟΨΙΟΣ", "Epopsios", "who watches from above"],
   "errors": ["ΝΑΙΟΣ", "Naios", "who answers at Dodona"],
   "performance": ["ΚΕΡΑΥΝΙΟΣ", "Keraunios", "of the thunderbolt"],
+  "benchmarks": ["ΑΓΩΝΙΟΣ", "Agonios", "who presides over contests"],
   "internals": ["ΚΑΤΑΙΒΑΤΗΣ", "Kataibates", "who comes down in the lightning"],
   "changelog": ["ΤΕΛΕΙΟΣ", "Teleios", "who brings things to completion"],
   "": ["ΝΕΦΕΛΗΓΕΡΕΤΑ", "Nephelegereta", "who gathers the clouds"]

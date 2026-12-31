@@ -319,3 +319,18 @@ td:first-child { min-width: 11ch }
 .island dl div:last-child { text-align: right }
 .island dt { color: var(--soft); font-size: 14px }
 .island dd { margin: 0; font-weight: 700; font-size: 20px; font-variant-numeric: tabular-nums }
+
+/* Each program has a zero baseline and its own longest time. */
+.timings { font-size: 15px; font-variant-numeric: tabular-nums }
+.timings select { font: inherit; background: var(--paper); color: var(--ink); border: 1px solid var(--soft); border-radius: 4px; padding: 5px 8px }
+.timings > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr)); gap: 20px 32px; margin: 20px 0 }
+.timings figure { margin: 0; border-top: 1px solid var(--line); padding-top: 10px }
+.timings figcaption { font-weight: 700; font-size: 17px; margin-bottom: 6px }
+.timings figure div { display: grid; grid-template-columns: 3.4em 1fr 6em; align-items: center; line-height: 1.85 }
+.timings span:first-child { height: 10px; background: var(--depth-1) }
+.timings span:first-child::before { content: ""; display: block; height: 100%; width: var(--length); background: var(--soft) }
+.timings span:last-child { text-align: right }
+.timings .zeus-time { font-weight: 700; color: var(--link) }
+.timings .zeus-time span:first-child::before { background: var(--link) }
+.timings + details { margin-bottom: 18px }
+.timings + details summary { color: var(--link); cursor: pointer }

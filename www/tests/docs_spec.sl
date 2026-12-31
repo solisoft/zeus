@@ -7,6 +7,21 @@ describe("the documentation") do
     end
   end
 
+  test("shows the medians of the published native benchmark samples") do
+    body = res_body(get("/docs/benchmarks"))
+    assert_contains(body, "js/benchmarks.js")
+    assert_contains(body, "href=\"/benchmarks.json\"")
+    data = JSON.parse(slurp("public/benchmarks.json"))
+    for name in ["fib", "sieve", "dot", "mandel"]
+      for lang in ["C", "Rust", "Blood", "Zeus"]
+        values = data["samples_ms"][name][lang].sort
+        assert_eq(values.length, 8)
+        median = (values[3] + values[4]) / 2.0
+        assert_contains(body, ">#{median.round(2)}</td>")
+      end
+    end
+  end
+
   test("has a section for every link between its pages") do
     bodies = {}
     for page in Pages.list()

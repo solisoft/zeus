@@ -1,0 +1,22 @@
+namespace mandel
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let total = 0i64
+    for y in 0..600 {
+        for x in 0..1000 {
+            let a = x.to_f64() * 3.0 / 1000.0 - 2.0
+            let b = y.to_f64() * 2.0 / 600.0 - 1.0
+            let u = 0.0f64
+            let v = 0.0f64
+            let i = 0i64
+            while i < 100 && u * u + v * v <= 4.0 {
+                let t = u * u - v * v + a
+                v = 2.0 * u * v + b
+                u = t
+                i += 1
+            }
+            total += i
+        }
+    }
+    std.sys.Stdio.write_out("$total\n")?
+}

@@ -1,5 +1,7 @@
 # Performance
 
+Compare [Zeus, C, Rust and Blood](/docs/benchmarks) on four native programs, with the individual timings and instructions to repeat the measurements.
+
 These programs exist in C and in Zeus, in the `bench` folder. The table gives the best of 10 runs, start-up included, with clang 23 at `-O2` for both. The machine has 16 threads and was also doing other work, so differences of a few percent mean nothing.
 
 | Program | C | Zeus | against C | Zeus with `--wrap` | against C |
@@ -58,7 +60,7 @@ python3 bench/kernels/run.py
 
 Array bounds are always checked, and it barely shows: a simple loop checks them [once before it starts](/docs/internals#how-an-index-is-checked), and the processor predicts the others.
 
-The overflow check shows in `dot`, where it stops the compiler from adding several integers at once. `fib` is nothing but calls and additions, and C with the same check takes 339 ms. Zeus gains that back by copying a small recursive function into itself, which saves most of the calls.
+The table has the `dot` of version 1.3.0. The source that follows it checks [small numbers together](/docs/internals#what-else-a-loop-checks-once), so it can add several products at once, and is faster than C [on this program](/docs/benchmarks). `fib` is nothing but calls and additions, and C with the same check takes 339 ms. Zeus gains that back by copying a small recursive function into itself, which saves most of the calls.
 
 Keep the check while you develop. Use `--wrap` for a kernel where you know the values stay small, or where wrapping is what you want, as in a hash function. `Float` code never pays for it.
 

@@ -2,6 +2,12 @@
 
 What each version brings, the newest first.
 
+## After 1.3.0, not released yet
+
+- A loop that adds `a[i] * b[i]` in an `Int` [checks all the numbers together](/docs/internals#what-else-a-loop-checks-once) when they are small and not negative. `dot` takes 65 ms instead of 133, where C takes 114.
+- `while i < n and …` no longer checks that `i += 1` fits. The Mandelbrot of the [benchmarks](/docs/benchmarks) takes 37 ms instead of 39.
+- [Native benchmarks](/docs/benchmarks) compares Zeus with C, Rust and Blood on four programs.
+
 ## 1.3.0, December 30, 2026
 
 A real language model runs on the graphics card, loops on the cores take about the time of C, and JSON is read and written in the types of the program.

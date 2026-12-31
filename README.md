@@ -70,6 +70,7 @@ The documentation is plain Markdown, in `www/content`:
 - [Editors](www/content/editors.md): the language server, Neovim and VS Code
 - [Run a language model](www/content/model.md), or
   [train your own](www/content/train.md)
+- [Native benchmarks against Blood, Rust and C](www/content/benchmarks.md) and [runner](bench/compare/README.md)
 - [Performance](www/content/performance.md): about the speed of C, except in
   loops over integers while the overflow check is on
 - [Inside the compiler](www/content/internals.md)

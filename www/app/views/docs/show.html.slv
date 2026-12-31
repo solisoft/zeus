@@ -19,6 +19,9 @@ for name in Demos.names()
 end
 %>
 <%- html %>
+<% if @page["slug"] == "benchmarks" %>
+  <script src="<%= public_path("js/benchmarks.js") %>" defer></script>
+<% end %>
 <% if html.includes?("data-island") %>
   <script src="<%= public_path("js/island.js") %>" defer></script>
 <% end %>

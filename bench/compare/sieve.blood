@@ -1,0 +1,18 @@
+namespace sieve
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let n = 50000000u64
+    let flags = Vec.filled(n + 1, true)
+    let count = 0u64
+    for i in 2..(n + 1) {
+        if flags[i] {
+            count += 1
+            let j = i * i
+            while j <= n {
+                flags[j] = false
+                j += i
+            }
+        }
+    }
+    std.sys.Stdio.write_out("$count\n")?
+}
