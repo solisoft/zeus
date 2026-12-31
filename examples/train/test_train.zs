@@ -90,10 +90,13 @@ test("gradients of embedding, sum_all, mean_all and the losses") do
   check_gradients([[3, 4]]) { |t, p| t.cross_entropy_rows(p[0], [2, 0, 1]) }
 end
 
-test("gradients of gelu, mul_row, rmsnorm_weighted, rope, swiglu, dropout and lora") do
+test("gradients of gelu, mul_row, rmsnorm_weighted, layernorm, rope, swiglu, dropout, masked CE and lora") do
   check_gradients([[3, 4]]) { |t, p| weighed(t, t.gelu(p[0])) }
   check_gradients([[3, 4], [1, 4]]) { |t, p| weighed(t, t.mul_row(p[0], p[1])) }
   check_gradients([[3, 4], [1, 4]]) { |t, p| weighed(t, t.rmsnorm_weighted(p[0], p[1], 0.00001)) }
+  check_gradients([[3, 4]]) { |t, p| weighed(t, t.layernorm(p[0], 0.00001)) }
+  check_gradients([[3, 4], [1, 4], [1, 4]]) { |t, p| weighed(t, t.layernorm_weighted(p[0], p[1], p[2], 0.00001)) }
+  check_gradients([[4, 4]]) { |t, p| t.cross_entropy_masked(p[0], [2, -1, 0, -1], -1) }
   check_gradients([[4, 6]]) { |t, p| weighed(t, t.rope(p[0])) }
   check_gradients([[3, 8], [3, 8], [3, 8]]) { |t, p| weighed(t, t.multihead_causal_attention_rope(p[0], p[1], p[2], 2)) }
   check_gradients([[2, 3], [3, 4], [3, 4]]) { |t, p| weighed(t, t.swiglu(p[0], p[1], p[2])) }
@@ -150,6 +153,35 @@ test("known values of rope, dropout, swiglu and lora_linear") do
   rms = 12.5.sqrt
   near(tn.nodes[yn].data[0].to_f, 6.0 / rms, 0.0001)
   near(tn.nodes[yn].data[1].to_f, 40.0 / rms, 0.0001)
+
+  # LayerNorm weighted: [1, 3] -> [-1, 1], then gamma=[2, 5], beta=[10, -1] -> [8, 4].
+  tln = new_tape()
+  yln = tln.layernorm_weighted(tln.value(1, 2, [1.0, 3.0]), tln.value(1, 2, [2.0, 5.0]), tln.value(1, 2, [10.0, -1.0]), 0.0)
+  near(tln.nodes[yln].data[0].to_f, 8.0, 0.0001)
+  near(tln.nodes[yln].data[1].to_f, 4.0, 0.0001)
+
+  # Masked cross-entropy matches unmasked when active, zeroes ignored gradients, and rejects all-ignored.
+  tce = new_tape()
+  logits_ce = tce.param(3, 3, [1.0, 2.0, 0.5, 9.0, -3.0, 2.0, 0.2, -0.4, 1.5])
+  loss_m = tce.cross_entropy_masked(logits_ce, [1, -100, 2], -100)
+  tce.backward(loss_m)
+  tref = new_tape()
+  logits_ref = tref.param(2, 3, [1.0, 2.0, 0.5, 0.2, -0.4, 1.5])
+  loss_ref = tref.cross_entropy_rows(logits_ref, [1, 2])
+  tref.backward(loss_ref)
+  near(tce.item(loss_m), tref.item(loss_ref), 0.00001)
+  for c in 0...3
+    near(tce.nodes[logits_ce].grad[c].to_f, tref.nodes[logits_ref].grad[c].to_f, 0.00001)
+    assert_eq(tce.nodes[logits_ce].grad[3 + c], 0.0)
+    near(tce.nodes[logits_ce].grad[6 + c].to_f, tref.nodes[logits_ref].grad[3 + c].to_f, 0.00001)
+  end
+  all_ignored = false
+  try
+    tce.cross_entropy_masked(logits_ce, [-100, -100, -100], -100)
+  catch
+    all_ignored = true
+  end
+  assert(all_ignored)
 
   # Dropout across 160 consecutive seeds must not pin or skip any slot.
   let counts: Int[] = Array.new(64, 0)
@@ -269,6 +301,78 @@ test("sample_logits handles greedy, top-k, uniformity and fast no-top-k path") d
   for s in 1...30
     tok = sample_logits(two_rows, 1, 5, 1.0, 2, s)
     assert(tok == 1 or tok == 2)
+  end
+end
+
+# How often `sample_top_p` gives each token of the second row of `chances`, in 2,000 draws.
+def top_p_counts(chances: Float[], temp: Float, top_k: Int, top_p: Float) -> Int[]
+  cols = chances.length
+  let logits: Float32[] = Array.new(cols * 2, 0)
+  for c in 0...cols
+    logits[cols + c] = Math.log(chances[c]).to_f32
+  end
+  let counts: Int[] = Array.new(cols, 0)
+  for seed in 0...2000
+    counts[sample_top_p(logits, 1, cols, temp, top_k, top_p, seed)] += 1
+  end
+  counts
+end
+
+def about(count: Int, chance: Float)
+  near(count.to_f / 2000.0, chance, 0.04)
+end
+
+test("sample_top_p gives each token its chance") do
+  chances = [0.2, 0.4, 0.1, 0.3]
+  # 0.4 and 0.3 reach 0.6 together, and share all the draws.
+  two = top_p_counts(chances, 1.0, 0, 0.6)
+  assert_eq([two[0], two[2]], [0, 0])
+  about(two[1], 0.4 / 0.7)
+  about(two[3], 0.3 / 0.7)
+  assert_eq(top_p_counts(chances, 1.0, 0, 0.35), [0, 2000, 0, 0])
+
+  # `top_k` keeps three, of which `top_p` keeps two: 0.4 and 0.3 are 0.78 of 0.9.
+  three = top_p_counts(chances, 1.0, 3, 1.0)
+  assert_eq(three[2], 0)
+  about(three[0], 0.2 / 0.9)
+  both = top_p_counts(chances, 1.0, 3, 0.75)
+  assert_eq([both[0], both[2]], [0, 0])
+  about(both[1], 0.4 / 0.7)
+
+  # All of them, and a temperature that squares the chances.
+  all = top_p_counts(chances, 1.0, 0, 1.0)
+  for c in 0...4
+    about(all[c], chances[c])
+  end
+  cold = top_p_counts(chances, 0.5, 0, 0.99)
+  about(cold[1], 0.16 / 0.3)
+  about(cold[0], 0.04 / 0.3)
+  assert_eq(top_p_counts(chances, 0.0, 0, 0.5), [0, 2000, 0, 0])
+end
+
+test("GradAccum gives the gradient of the whole batch, twice") do
+  w = numbers(6, 5)
+  accum = grad_accum_for([w])
+  for round in 1..2
+    x = numbers(8, 12 * round)
+    y = numbers(12, 34 * round)
+    whole = new_tape()
+    whole_w = whole.param(2, 3, w)
+    whole.backward(whole.mse_loss(whole.matmul(whole.value(4, 2, x), whole_w), whole.value(4, 3, y)))
+
+    accum.zero
+    for half in 0...2
+      t = new_tape()
+      part = t.matmul(t.value(2, 2, x.slice(half * 4, half * 4 + 4)), t.param(2, 3, w))
+      t.backward(t.mse_loss(part, t.value(2, 3, y.slice(half * 6, half * 6 + 6))))
+      accum.accumulate(t)
+    end
+    applied = new_tape()
+    applied_w = applied.param(2, 3, w)
+    accum.apply_to(applied)
+    for i in 0...6
+      near(applied.nodes[applied_w].grad[i].to_f, whole.nodes[whole_w].grad[i].to_f, 0.00001)
+    end
   end
 end
 

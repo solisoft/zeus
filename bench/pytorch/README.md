@@ -43,7 +43,7 @@ on an AMD Radeon 780M iGPU (`RADV PHOENIX`, `load average: 2.63, 5.84, 5.54`).
 
 | Metric | Zeus (`--native`, Vulkan) | Zeus (`ZEUS_CARD=off`) | PyTorch `2.16.0+cpu` |
 |---|---:|---:|---:|
-| Deployable size | **306.8 KB** | **306.8 KB** | 212.7 MB wheel (+ Python) |
+| Deployable size | **323.3 KB** | **323.3 KB** | 212.7 MB wheel (+ Python) |
 | `import torch` | **~0 ms** | **~0 ms** | 713.36 ms |
 | Peak RSS | 44.8 MB | **15.8 MB** | 310.2 MB |
 | Training (`250×4` steps) | 202.64 ms | **190.22 ms** | 241.25 ms |
@@ -56,7 +56,7 @@ on an AMD Radeon 780M iGPU (`RADV PHOENIX`, `load average: 2.63, 5.84, 5.54`).
 
 | Metric | Zeus (`--native`, Vulkan) | Zeus (`ZEUS_CARD=off`) | PyTorch `2.16.0+cpu` |
 |---|---:|---:|---:|
-| Deployable size | **306.8 KB** | **306.8 KB** | 212.7 MB wheel (+ Python) |
+| Deployable size | **323.3 KB** | **323.3 KB** | 212.7 MB wheel (+ Python) |
 | `import torch` | **~0 ms** | **~0 ms** | 737.58 ms |
 | Peak RSS | 44.8 MB | **17.9 MB** | 312.1 MB |
 | Training (`250×4` steps) | 236.29 ms | **226.57 ms** | 256.06 ms |
@@ -96,7 +96,7 @@ The scripts for the `1024×1024` row are
 
 The WebAssembly build of the same 4-head Transformer
 ([`examples/train/wasm_lm.zs`](../../examples/train/wasm_lm.zs)) compiles to
-**73.4 KB** `.wasm` (`75,144` bytes) plus **68.8 KB** `.js` loader
+**76.9 KB** `.wasm` (`78,738` bytes) plus **68.8 KB** `.js` loader
 (`70,479` bytes, including the GPU fallback code from `tensor.zs`). Running
 [`examples/train/test_wasm_lm.mjs`](../../examples/train/test_wasm_lm.mjs) in
 Node.js trained 200 steps in **251.8 ms** and generated 24 bytes in **2.92 ms**
@@ -106,4 +106,4 @@ Node.js trained 200 steps in **251.8 ms** and generated 24 bytes in **2.92 ms**
 
 - This compares **small models and pure-Zeus autograd** against PyTorch eager CPU mode.
 - On large `matmul` and GPU training (Nvidia CUDA / cuBLAS / FlashAttention / `torch.compile`, or multi-threaded CPU BLAS), PyTorch is faster than an integrated GPU running tiled Vulkan shaders.
-- Zeus's concrete advantages here are tiny deployable binaries (`306.8 KB` native, `73.4 KB` `.wasm`), instant startup, low RSS (`15.8–17.9 MB` CPU-only / `44.8 MB` with Vulkan), built-in Vulkan/WebGPU compute, and browser/Node.js WebAssembly execution.
+- Zeus's concrete advantages here are tiny deployable binaries (`323.3 KB` native, `76.9 KB` `.wasm`), instant startup, low RSS (`15.8–17.9 MB` CPU-only / `44.8 MB` with Vulkan), built-in Vulkan/WebGPU compute, and browser/Node.js WebAssembly execution.

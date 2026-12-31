@@ -214,3 +214,53 @@ def cosine_lr(step: Int, total_steps: Int, max_lr: Float, min_lr: Float, warmup_
   pi = 3.141592653589793
   min_lr + 0.5 * (max_lr - min_lr) * (1.0 + Math.cos(pi * progress))
 end
+
+# Accumulates parameter gradients across multiple micro-batches before stepping.
+# Allows large effective batch sizes inside small arenas / tight RAM budgets.
+struct GradAccum
+  grads: Float32[][]
+  count: Int
+
+  def zero
+    for gk in @grads
+      for i in 0...gk.length
+        gk[i] = 0
+      end
+    end
+    @count = 0
+  end
+
+  def accumulate(tape: Tape)
+    assert(tape.params.length == @grads.length)
+    for k in 0...tape.params.length
+      g = tape.nodes[tape.params[k]].grad
+      gk = @grads[k]
+      assert(g.length == gk.length)
+      for i in 0...g.length
+        gk[i] += g[i]
+      end
+    end
+    @count += 1
+  end
+
+  def apply_to(tape: Tape)
+    assert(@count > 0 and tape.params.length == @grads.length)
+    inv = (1.0 / @count.to_f).to_f32
+    for k in 0...tape.params.length
+      g = tape.nodes[tape.params[k]].grad
+      gk = @grads[k]
+      assert(g.length == gk.length)
+      for i in 0...g.length
+        g[i] = gk[i] * inv
+      end
+    end
+  end
+end
+
+def grad_accum_for(weights: Float32[][]) -> GradAccum
+  let grads: Float32[][] = []
+  for w in weights
+    grads.push(Array.new(w.length, 0))
+  end
+  GradAccum.new(grads: grads, count: 0)
+end

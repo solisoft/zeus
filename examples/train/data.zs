@@ -118,25 +118,12 @@ struct TextLoader
   seed: Int
 
   def next_batch -> TextBatch
-    max_start = @data.length - @seq_len - 1
-    assert(max_start >= 0)
-    total = @batch_size * @seq_len
-    let inp: Int[] = Array.new(total, 0)
-    let tgt: Int[] = Array.new(total, 0)
-    for b in 0...@batch_size
-      @seed = (@seed * 1664525 + 1013904223) % 2147483647
-      start = if max_start == 0
-        0
-      else
-        @seed % (max_start + 1)
-      end
-      at = b * @seq_len
-      for t in 0...@seq_len
-        inp[at + t] = @data[start + t].to_i
-        tgt[at + t] = @data[start + t + 1].to_i
-      end
+    let starts: Int[] = []
+    for _ in 0...@batch_size
+      @seed = _next_seed(@seed)
+      starts.push(@seed % (@data.length - @seq_len))
     end
-    TextBatch.new(inputs: inp, targets: tgt, batch_size: @batch_size, seq_len: @seq_len)
+    _texts_at(@data, starts, @seq_len)
   end
 end
 
@@ -144,6 +131,58 @@ def new_text_loader(text: String, seq_len: Int, batch_size: Int, seed: Int) -> T
   bytes = text.bytes
   assert(bytes.length > seq_len)
   TextLoader.new(data: bytes, seq_len: seq_len, batch_size: batch_size, seed: seed)
+end
+
+# The same from the numbers that a tokenizer gives, as that of `bpe.zs`.
+struct TokenLoader
+  data: Int[]
+  seq_len: Int
+  batch_size: Int
+  seed: Int
+
+  def next_batch -> TextBatch
+    let starts: Int[] = []
+    for _ in 0...@batch_size
+      @seed = _next_seed(@seed)
+      starts.push(@seed % (@data.length - @seq_len))
+    end
+    _texts_at(@data, starts, @seq_len)
+  end
+end
+
+def new_token_loader(ids: Int[], seq_len: Int, batch_size: Int, seed: Int) -> TokenLoader
+  assert(ids.length > seq_len and seq_len > 0 and batch_size > 0)
+  TokenLoader.new(data: ids, seq_len: seq_len, batch_size: batch_size, seed: seed)
+end
+
+def _next_seed(seed: Int) -> Int
+  (seed * 1664525 + 1013904223) % 2147483647
+end
+
+# The texts of `seq_len` that begin at `starts`, and the same ones one place later.
+def _texts_at<T>(data: T[], starts: Int[], seq_len: Int) -> TextBatch
+  let inp: Int[] = Array.new(starts.length * seq_len, 0)
+  let tgt: Int[] = Array.new(starts.length * seq_len, 0)
+  for b in 0...starts.length
+    at = b * seq_len
+    for t in 0...seq_len
+      inp[at + t] = data[starts[b] + t].to_i
+      tgt[at + t] = data[starts[b] + t + 1].to_i
+    end
+  end
+  TextBatch.new(inputs: inp, targets: tgt, batch_size: starts.length, seq_len: seq_len)
+end
+
+# The beginning of a text, to train on, and its end, a `part` of it, to measure on. The
+# cut never falls inside a character.
+def split_text(text: String, part: Float) -> String[]
+  assert(part > 0.0 and part < 1.0)
+  bytes = text.bytes
+  cut = (bytes.length.to_f * (1.0 - part)).to_i
+  while cut > 0 and cut < bytes.length and bytes[cut].to_i / 64 == 2
+    cut -= 1
+  end
+  [bytes.slice(0, cut).to_s, bytes.slice(cut, bytes.length).to_s]
 end
 
 # Writes arrays one after the other. The file has another name until all is there,

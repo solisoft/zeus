@@ -4,14 +4,16 @@
 
 | File | |
 |---|---|
-| `tensor.zs` | the `Tape` and its operations: `add`, `add_bias`, `sub`, `mul`, `mul_row`, `scale`, `matmul` (with Vulkan `gpu for` dispatch when `m * k * n >= 16_777_216` and `GPU.ready?`), `transpose`, `slice_cols`, `concat_cols`, `relu`, `silu`, `gelu`, `tanh_op`, `rmsnorm`, `rmsnorm_weighted`, `softmax_rows`, `causal_mask`, `rope`, `dropout`, `swiglu`, `lora_linear`, `causal_attention`, `multihead_causal_attention`, `multihead_causal_attention_rope`, `embedding`, `sum_all`, `mean_all`, `mse_loss`, `cross_entropy_rows`, plus `sample_logits` |
-| `optim.zs` | `SGD`, `AdamW` (with `save_state` / `load_state` validation), `RMSprop`, `clip_grad_norm`, and `cosine_lr` with its warmup |
-| `data.zs` | `DataLoader`, which shuffles pairs in the same way for the same seed, `TextLoader`, and the weights in a file: `save_arrays`, `load_arrays` |
+| `tensor.zs` | the `Tape` and its operations: `add`, `add_bias`, `sub`, `mul`, `mul_row`, `scale`, `matmul` (with Vulkan `gpu for` dispatch when `m * k * n >= 16_777_216` and `GPU.ready?`), `transpose`, `slice_cols`, `concat_cols`, `relu`, `silu`, `gelu`, `tanh_op`, `rmsnorm`, `rmsnorm_weighted`, `layernorm`, `layernorm_weighted`, `softmax_rows`, `causal_mask`, `rope`, `dropout`, `swiglu`, `lora_linear`, `causal_attention`, `multihead_causal_attention`, `multihead_causal_attention_rope`, `embedding`, `sum_all`, `mean_all`, `mse_loss`, `cross_entropy_rows`, `cross_entropy_masked`, plus `sample_logits` and `sample_top_p` |
+| `optim.zs` | `SGD`, `AdamW` (with `save_state` / `load_state` validation), `RMSprop`, `clip_grad_norm`, `cosine_lr` with its warmup, and `GradAccum`, which adds up the gradients of several small batches for one step |
+| `data.zs` | `DataLoader`, which shuffles pairs in the same way for the same seed, `TextLoader` for bytes, `TokenLoader` for tokens, `split_text`, and the weights in a file: `save_arrays`, `load_arrays` |
 | `train.zs` | a network of two layers that learns XOR |
 | `transformer.zs`, `train_text.zs` | a small Transformer that learns to write |
 | `modern_lm.zs` | a 2-layer causal Transformer with per-head `rope`, `rmsnorm_weighted`, `swiglu`, `dropout`, temperature/top-k sampling, and frozen-base `lora_linear` fine-tuning |
+| `bpe.zs` | finds the pieces that come often in a text, and turns texts into their numbers: `train_bpe`, `encode`, `decode`, `save`, `load_bpe` |
+| `bpe_lm.zs`, `train_bpe_lm.zs` | a Transformer that reads those pieces, and a training that can stop and go on |
 | `wasm_lm.zs`, `test_wasm_lm.mjs` | trains and samples the 4-head Transformer in WebAssembly (`keep` flat buffers, per-step `arena`) |
-| `test_train.zs` | the tests: gradient checks against finite differences, known values, sampling, `AdamW` state rollback, and `250×300×260` `matmul` |
+| `test_train.zs`, `test_bpe.zs`, `test_bpe_lm.zs` | the tests: gradient checks against finite differences, known values, sampling, `AdamW` state rollback, `250×300×260` `matmul`, and a training that goes on from its file |
 
 ```bash
 zeus test examples/train
@@ -42,13 +44,34 @@ zeus run examples/train/train_text.zs README.md 4000 "Zeus "
 
 The first line learns one sentence in half a second. The second one reads a file 4,000 times, 4 pieces at a time, in 5 seconds. Such a small model learns the words and the marks of the file, and not what they mean.
 
-For the newer blocks (`rope` per head, learnable `rmsnorm_weighted`, `swiglu`, `dropout`, `sample_logits` with temperature and top-k, and `lora_linear` over frozen weights), run `modern_lm.zs`. Large `matmul` calls (`m * k * n >= 16_777_216`) run on the graphics card via `gpu for` when `GPU.ready?` is true, and fall back to the CPU cores otherwise (for example under `ZEUS_CARD=off`). The same 4-head Transformer also compiles to WebAssembly (`73.4 KB` `.wasm` plus `68.8 KB` JS loader, including the GPU fallback code from `tensor.zs`):
+For the newer blocks (`rope` per head, learnable `rmsnorm_weighted`, `swiglu`, `dropout`, `sample_logits` with temperature and top-k, and `lora_linear` over frozen weights), run `modern_lm.zs`. Large `matmul` calls (`m * k * n >= 16_777_216`) run on the graphics card via `gpu for` when `GPU.ready?` is true, and fall back to the CPU cores otherwise (for example under `ZEUS_CARD=off`). The same 4-head Transformer also compiles to WebAssembly (`76.9 KB` `.wasm` plus `68.8 KB` JS loader, including the GPU fallback code from `tensor.zs`):
 
 ```bash
 zeus run examples/train/modern_lm.zs
 zeus build examples/train/wasm_lm.zs --wasm -o target/wasm_lm.js
 node examples/train/test_wasm_lm.mjs target/wasm_lm.js
 ```
+
+### Pieces of words
+
+A model that reads bytes must learn each word letter by letter. `bpe.zs` finds the pieces that come most often, such as `the ` or `with`, and gives each a number, a token. The model then sees further in as many places.
+
+```bash
+zeus run examples/train/train_bpe_lm.zs
+zeus run examples/train/train_bpe_lm.zs README.md 300 "Zeus " training.bin
+```
+
+The first line learns from the [specification](/docs/specification) in about 3 seconds. It keeps the end of the text aside, and neither the model nor the tokenizer learns from that part:
+
+| On the part kept aside | Loss |
+|---|---:|
+| a table of how often each token comes | 4.60 |
+| the model at its first step | 5.85 |
+| the model after 600 steps | 3.20 |
+
+Compare with the first row: a model that does no better has only learned which tokens are common. This one has 41,120 weights, so it writes pieces of our words and no sentences. The best weights are chosen on the part kept aside, so 3.20 is a little better than on a text that is really new.
+
+With a file as the last argument, the program saves the training there every 100 steps, and goes on from there the next time. The weights are then the same as without the stop.
 
 ## On several machines
 

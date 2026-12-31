@@ -42,6 +42,8 @@ const OP_MUL_ROW = 21
 const OP_GELU = 22
 const OP_ROPE = 23
 const OP_DROPOUT = 24
+const OP_LAYERNORM = 25
+const OP_CROSS_ENTROPY_MASKED = 26
 
 # A single tensor node stored in a Tape.
 struct Node
@@ -406,6 +408,37 @@ struct Tape
     @mul_row(@rmsnorm(a, eps), gamma)
   end
 
+  # Row-wise LayerNorm: (x - mean) / sqrt(var + eps).
+  def layernorm(a: Int, eps: Float) -> Int
+    na = @nodes[a]
+    rows = na.rows
+    cols = na.cols
+    let out: Float32[] = Array.new(na.data.length, 0)
+    for r in 0...rows
+      at = r * cols
+      total = 0.0
+      for c in 0...cols
+        total += na.data[at + c].to_f
+      end
+      mean = total / cols.to_f
+      var_sum = 0.0
+      for c in 0...cols
+        d = na.data[at + c].to_f - mean
+        var_sum += d * d
+      end
+      inv = 1.0 / (var_sum / cols.to_f + eps).sqrt
+      for c in 0...cols
+        out[at + c] = ((na.data[at + c].to_f - mean) * inv).to_f32
+      end
+    end
+    @_push(OP_LAYERNORM, rows, cols, a, -1, eps.to_f32, [], out)
+  end
+
+  # LayerNorm with learnable scale `gamma` [1, cols] and shift `beta` [1, cols].
+  def layernorm_weighted(a: Int, gamma: Int, beta: Int, eps: Float) -> Int
+    @add_bias(@mul_row(@layernorm(a, eps), gamma), beta)
+  end
+
   # GELU activation (tanh approximation).
   def gelu(a: Int) -> Int
     na = @nodes[a]
@@ -558,6 +591,39 @@ struct Tape
     end
     mean = total / rows.to_f
     @_push(OP_CROSS_ENTROPY, 1, 1, logits, -1, 0, targets, [mean.to_f32])
+  end
+
+  # Row-wise softmax cross-entropy skipping rows whose target equals `ignore_index`.
+  # Ignored rows contribute zero loss and zero gradient (useful for padded batches / SFT).
+  def cross_entropy_masked(logits: Int, targets: Int[], ignore_index: Int) -> Int
+    nl = @nodes[logits]
+    rows = nl.rows
+    cols = nl.cols
+    assert(targets.length == rows)
+    let kept: Int[] = Array.new(rows, -1)
+    total = 0.0
+    active = 0
+    for r in 0...rows
+      t = targets[r]
+      next if t == ignore_index
+      assert(t >= 0 and t < cols)
+      kept[r] = t
+      at = r * cols
+      best = nl.data[at]
+      for c in 1...cols
+        best = nl.data[at + c] if nl.data[at + c] > best
+      end
+      denom = 0.0
+      for c in 0...cols
+        denom += Math.exp(nl.data[at + c] - best).to_f
+      end
+      logp = (nl.data[at + t] - best).to_f - Math.log(denom)
+      total -= logp
+      active += 1
+    end
+    assert(active > 0)
+    mean = total / active.to_f
+    @_push(OP_CROSS_ENTROPY_MASKED, 1, 1, logits, -1, 0, kept, [mean.to_f32])
   end
 
   # Backpropagate from a scalar loss node to all ancestor tensors requiring gradients.
@@ -851,6 +917,71 @@ struct Tape
           na.grad[i] += n.grad[i] * scale if n.ids[i] == 1
         end
       end
+    elsif op == OP_LAYERNORM
+      na = @nodes[n.a]
+      if na.requires_grad
+        rows = n.rows
+        cols = n.cols
+        eps = n.scalar.to_f
+        for r in 0...rows
+          at = r * cols
+          total = 0.0
+          for c in 0...cols
+            total += na.data[at + c].to_f
+          end
+          mean = total / cols.to_f
+          var_sum = 0.0
+          dy_sum = 0.0
+          dy_y_sum = 0.0
+          for c in 0...cols
+            d = na.data[at + c].to_f - mean
+            var_sum += d * d
+            dy = n.grad[at + c].to_f
+            dy_sum += dy
+            dy_y_sum += dy * n.data[at + c].to_f
+          end
+          inv = 1.0 / (var_sum / cols.to_f + eps).sqrt
+          mean_dy = dy_sum / cols.to_f
+          mean_dy_y = dy_y_sum / cols.to_f
+          for c in 0...cols
+            grad = inv * (n.grad[at + c].to_f - mean_dy - n.data[at + c].to_f * mean_dy_y)
+            na.grad[at + c] += grad.to_f32
+          end
+        end
+      end
+    elsif op == OP_CROSS_ENTROPY_MASKED
+      nl = @nodes[n.a]
+      if nl.requires_grad
+        rows = nl.rows
+        cols = nl.cols
+        active = 0
+        for r in 0...rows
+          active += 1 if n.ids[r] >= 0
+        end
+        scale = (n.grad[0].to_f / active.to_f).to_f32
+        for r in 0...rows
+          t = n.ids[r]
+          next if t < 0
+          at = r * cols
+          best = nl.data[at]
+          for c in 1...cols
+            best = nl.data[at + c] if nl.data[at + c] > best
+          end
+          denom = 0.0
+          for c in 0...cols
+            denom += Math.exp(nl.data[at + c] - best).to_f
+          end
+          for c in 0...cols
+            p = (Math.exp(nl.data[at + c] - best).to_f / denom).to_f32
+            target = if c == t
+              1.0.to_f32
+            else
+              0.0.to_f32
+            end
+            nl.grad[at + c] += (p - target) * scale
+          end
+        end
+      end
     end
   end
 end
@@ -1012,6 +1143,50 @@ def sample_logits(data: Float32[], row: Int, cols: Int, temp: Float, top_k: Int,
     return order[i] if r <= acc
   end
   order[k - 1]
+end
+
+# Sample one token using temperature, optional top-k, and nucleus (top-p) truncation.
+# Delegates to the O(cols) fast path of `sample_logits` when `top_p >= 1.0` and no `top_k`.
+def sample_top_p(data: Float32[], row: Int, cols: Int, temp: Float, top_k: Int, top_p: Float, seed: Int) -> Int
+  assert(cols > 0 and top_p > 0.0 and top_p <= 1.0)
+  if temp <= 0.0 or top_k == 1
+    return sample_logits(data, row, cols, temp, top_k, seed)
+  end
+  if top_p >= 1.0 and (top_k <= 0 or top_k >= cols)
+    return sample_logits(data, row, cols, temp, 0, seed)
+  end
+  at = row * cols
+  limit = if top_k > 0 and top_k < cols
+    top_k
+  else
+    cols
+  end
+  let tokens: Int[] = Array.new(cols, 0)
+  for c in 0...cols
+    tokens[c] = c
+  end
+  order = tokens.sort_by { |c| -data[at + c] }
+  best = data[at + order[0]].to_f / temp
+  let probs: Float[] = Array.new(limit, 0.0)
+  total = 0.0
+  for i in 0...limit
+    probs[i] = Math.exp(data[at + order[i]].to_f / temp - best)
+    total += probs[i]
+  end
+  # The likeliest ones, until they have `top_p` of the chances.
+  keep = 0
+  kept = 0.0
+  while keep < limit and kept < top_p * total
+    kept += probs[keep]
+    keep += 1
+  end
+  r = _mix_seed(seed).to_f / 2_147_483_647.0 * kept
+  sum = 0.0
+  for i in 0...keep
+    sum += probs[i]
+    return order[i] if r <= sum
+  end
+  order[keep - 1]
 end
 
 # Create an empty autograd tape.
