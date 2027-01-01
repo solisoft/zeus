@@ -646,7 +646,13 @@ fn compare(made: &Made, args: &[&str], samples: &[Sample], want: impl Fn(&Path) 
             };
             let files: Vec<PathBuf> = some.iter().enumerate().map(place).collect();
             for ((s, file), got) in some.iter().zip(&files).zip(said(&made.exe, args, &files)) {
-                let want = want(file);
+                // Windows has words of its own for it, and this compiler repeats them.
+                let want = want(file)
+                    .replace("The system cannot find the file specified.", "No such file or directory")
+                    .replace(
+                        "The system cannot find the path specified. (os error 3)",
+                        "No such file or directory (os error 2)",
+                    );
                 code.fetch_add(want.starts_with("%str") as usize, std::sync::atomic::Ordering::Relaxed);
                 if got != want {
                     let at = got.lines().zip(want.lines()).find(|(a, b)| a != b);
@@ -826,7 +832,11 @@ fn builds_like_the_one_in_zeus() {
         }
         let files = |folder: &Path| -> Vec<(std::ffi::OsString, Vec<u8>)> {
             let all = std::fs::read_dir(folder).unwrap().map(|e| e.unwrap());
-            let mut all: Vec<_> = all.map(|e| (e.file_name(), std::fs::read(e.path()).unwrap())).collect();
+            // On a Mac, what a debugger needs is in a folder. The linker writes there,
+            // and in the program, where the objects were and when.
+            let same = |p: &Path| p.is_dir() || cfg!(target_os = "macos") && on("-g") && !on("--wasm");
+            let read = |p: PathBuf| if same(&p) { Vec::new() } else { std::fs::read(p).unwrap() };
+            let mut all: Vec<_> = all.map(|e| (e.file_name(), read(e.path()))).collect();
             all.sort();
             all
         };
@@ -838,7 +848,9 @@ fn builds_like_the_one_in_zeus() {
         }
     };
     let programs: [(&str, &str, &[&str]); 10] = [
-        ("compiler/main.zs", "compiler", &[]),
+        // With the name that `made` gave it: a Mac signs it with that, and this
+        // compiler takes the one it has kept.
+        ("compiler/main.zs", "zeus-in-zeus", &[]),
         ("tests/run/hashes.zs", "fast", &[]),
         ("tests/run/hashes.zs", "debug", &["-g", "-O0"]),
         ("tests/lib/compact.zs", "libcompact.so", &["--lib"]),
@@ -849,8 +861,11 @@ fn builds_like_the_one_in_zeus() {
         ("tests/lib/errors.zs", "errors.js", &["--wasm", "-g"]),
         ("tests/lib/writes.zs", "writes.js", &["--wasm"]),
     ];
+    // The clang of a Mac has no WebAssembly.
+    let targets = Command::new("clang").arg("--print-targets").output().unwrap().stdout;
+    let wasm = String::from_utf8_lossy(&targets).contains("wasm32");
     std::thread::scope(|s| {
-        for (file, out, words) in programs {
+        for (file, out, words) in programs.into_iter().filter(|p| wasm || !p.2.contains(&"--wasm")) {
             let same = &same;
             s.spawn(move || same(file, out, words));
         }
@@ -864,4 +879,12 @@ fn builds_like_the_one_in_zeus() {
         let done = run.current_dir(&made.folder).args(["check", file]).env("ZEUS_OWN", root("src")).output().unwrap();
         assert!(done.status.success(), "{file}: {}", String::from_utf8_lossy(&done.stderr));
     }
+    // Windows gives paths as it writes them.
+    std::fs::create_dir_all(made.folder.join("deep")).unwrap();
+    std::fs::write(made.folder.join("deep/c.zs"), "import \"./d.zs\"\n\nprint(two())\n").unwrap();
+    std::fs::write(made.folder.join("deep/d.zs"), "def two -> Int\n  2\nend\n").unwrap();
+    let mut run = Command::new(&made.exe);
+    run.current_dir(&made.folder).args(["check", "deep\\c.zs"]).env("ZEUS_OWN", root("src")).env("OS", "Windows_NT");
+    let done = run.output().unwrap();
+    assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
 }

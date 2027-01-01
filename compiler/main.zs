@@ -215,6 +215,13 @@ end
 const _OF_RUN = "--wrap --native -g -O0 --emit-ir"
 const _SWITCHES = "--json --lib --wasm --check --help -h --version"
 
+# Windows also writes a path with `\`, and everything here cuts it at `/`.
+def _path(word: String) -> String
+  return word if getenv("OS") != "Windows_NT"
+
+  word.split("\\").join("/")
+end
+
 def command_of(args: String[]) -> Command
   let words: String[] = []
   let on: String[] = []
@@ -234,14 +241,14 @@ def command_of(args: String[]) -> Command
     if a == "-o"
       throw "`-o` needs a file name" if i >= args.length
 
-      out = args[i]
+      out = _path(args[i])
       i += 1
     elsif of_run.includes?(a) or switches.includes?(a)
       on.push(a)
     elsif a.starts_with?("-")
       throw "unknown option `#{a}`\n\n#{_USAGE}"
     else
-      words.push(a)
+      words.push(_path(a))
     end
   end
   Command.new(words, on, out, [])
