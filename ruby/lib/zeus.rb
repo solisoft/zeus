@@ -138,10 +138,28 @@ module Zeus
         raise TypeError, "same array passed as #{entry[0]}[] and #{type}[]" unless entry[0] == type
         entry[3] ||= writes
       else
-        bytes = binary ? value.b : value.map { |x| number(name, type, x) }.pack(FORMATS.fetch(type) + "*")
+        bytes = binary ? value.b : packed(name, type, value)
         entry = @arrays[value] = [type, copy(bytes), bytes.bytesize / WIDTHS.fetch(type), writes]
       end
       [entry[1].to_i, entry[2]].pack("Qq")
+    end
+
+    # Ruby converts a whole array in C, but it cuts 1.5 to 1 and 300 to a byte. So
+    # the numbers are read again, and when they are not the same, each one is
+    # looked at, and refused with a message if it has to be.
+    def packed(name, type, value)
+      format = FORMATS.fetch(type) + "*"
+      # A Float32 has fewer digits than the Float that it comes from.
+      exact = type == "Float32" ? "d*" : format
+      begin
+        bytes = value.pack(exact)
+        if bytes.unpack(exact).eql?(value) || exact == "d*" && value.all? { |x| x.is_a?(Float) || x.is_a?(Integer) }
+          return exact == format ? bytes : value.pack(format)
+        end
+      rescue StandardError
+        # What is not a number has its message below.
+      end
+      value.map { |x| number(name, type, x) }.pack(format)
     end
 
     def read(type, ptr, length, binary)

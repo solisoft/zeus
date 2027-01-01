@@ -25,6 +25,7 @@ parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
 parser.add_argument("--rb2c", type=Path, required=True, help="a copy of its repository")
 parser.add_argument("--zeus", type=Path, default=ROOT / "target/release/zeus")
 parser.add_argument("--passes", type=int, default=2)
+parser.add_argument("--only", nargs="+", default=CASES, choices=CASES, help="some of the programs")
 parser.add_argument("--json", type=Path)
 args = parser.parse_args()
 args.rb2c = args.rb2c.resolve()
@@ -53,10 +54,10 @@ if shutil.which("go"):
     modes["Go"] = [work / "go"]
 modes["Zeus"] = [work / "zeus"]
 
-times = {case: {mode: [] for mode in modes} for case in CASES}
-answers = {case: {} for case in CASES}
+times = {case: {mode: [] for mode in modes} for case in args.only}
+answers = {case: {} for case in args.only}
 for turn in range(args.passes):
-    for case in CASES:
+    for case in args.only:
         names = list(modes)
         for mode in names[turn % len(names):] + names[: turn % len(names)]:
             if case == "report" and mode in ("Rust", "Go"):
@@ -68,7 +69,7 @@ for turn in range(args.passes):
             rows = [line.split() for line in out.splitlines()]
             times[case][mode] += [float(t) for t, _ in rows[warm:]]
             answers[case][mode] = float(rows[-1][1])
-for case in CASES:
+for case in args.only:
     if len(set(answers[case].values())) != 1:
         raise SystemExit(f"{case}: the answers are not the same: {answers[case]}")
 
@@ -80,9 +81,9 @@ def shown(values):
 print("Milliseconds, the best round. Less is better.\n")
 print("| | " + " | ".join(modes) + " |")
 print("|---|" + "---:|" * len(modes))
-for case in CASES:
+for case in args.only:
     print(f"| {case} | " + " | ".join(shown(times[case][m]) for m in modes) + " |")
-print("\nMedians:", {c: {m: round(statistics.median(t), 2) for m, t in times[c].items() if t} for c in CASES})
+print("\nMedians:", {c: {m: round(statistics.median(t), 2) for m, t in times[c].items() if t} for c in args.only})
 print("Load of the machine:", os.getloadavg()[0], "on", os.cpu_count(), "cores")
 if args.json:
     args.json.write_text(json.dumps(times))

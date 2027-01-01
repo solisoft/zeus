@@ -5,6 +5,7 @@ What each version brings, the newest first.
 ## After 1.4.0, not released yet
 
 - On macOS, `zeus test` on a folder could stop with "cannot create … File exists", when two files were built in the same microsecond.
+- The [Ruby binding](/docs/ruby#values-and-arrays) hands over large arrays two to three times as fast. A million floats take 18 ms instead of 45, and a million integers that change take 55 instead of 175.
 
 ## 1.4.0, January 1, 2027
 

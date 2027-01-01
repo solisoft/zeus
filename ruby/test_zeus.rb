@@ -95,6 +95,41 @@ class ZeusTest < Minitest::Test
     assert_equal [2.0, 4.0], xs
   end
 
+  # Ruby packs an array in one go, and would cut or round what does not fit.
+  def test_arrays_refuse_what_single_values_refuse
+    stats = library("stats")
+    out = [0.0, 0.0]
+    assert stats.summary([1, 2.5, -1, 0.5], out)
+    assert_equal 0.75, out[0]
+    assert stats.summary([2**70, 2**70], out)
+    assert_equal 2.0**70, out[0]
+    assert stats.summary([1.0, Float::NAN], out)
+    assert out[0].nan?
+    assert stats.summary([1, Float::INFINITY], out)
+    assert_equal Float::INFINITY, out[0]
+    [1r, Complex(1, 0), "1", nil, true, [1.0]].each do |wrong|
+      error = assert_raises(TypeError) { stats.summary([1.0, wrong], out) }
+      assert_equal "`xs` expected Float, got #{wrong.class}", error.message
+    end
+    whole = Object.new
+    def whole.to_int = 1
+    def whole.to_f = 1.0
+    compact = library("compact")
+    [1.5, 2.0, 1r, nil, "1", whole].each do |wrong|
+      assert_raises(TypeError) { stats.histogram("".b, [0, wrong]) }
+      assert_raises(TypeError) { compact.move([0, wrong], 1) }
+    end
+    assert_raises(RangeError) { stats.histogram("".b, [0, 2**63]) }
+    assert_raises(RangeError) { compact.move([0, 2**64 + 1], 1) }
+    counts = [-(2**63), 2**63 - 1]
+    stats.histogram("".b, counts)
+    assert_equal [-(2**63), 2**63 - 1], counts
+    singles = library("singles")
+    singles.scale(xs = [0.1, 3], 1.0)
+    assert_equal [[0.1].pack("f").unpack1("f"), 3.0], xs
+    assert_raises(TypeError) { singles.scale([0.1, 1r], 1.0) }
+  end
+
   def test_error_preserves_writes_and_allows_next_call
     stats = library("stats")
     out = [0]
