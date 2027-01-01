@@ -1,6 +1,12 @@
 # A page can use several cores, as a demo does, when no other site is in its
 # process. Links swap the body, so the first page that is opened decides.
 const ALONE = {"headers": {"Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp"}}
+const LOST = {"status": 404, "headers": ALONE["headers"]}
+const NO_PAGE = {
+  "title": "No such page",
+  "slug": "",
+  "sections": []
+}
 
 class DocsController < Controller
   static {
@@ -41,20 +47,13 @@ class DocsController < Controller
   # GET /docs/:page
   def show
     slug = req["params"]["page"]
-    return redirect("/") if slug == "overview"
+    return redirect(Pages.path(slug)) if ["overview", "blog"].includes?(slug)
     return redirect(Pages.old(slug)) if Pages.old(slug)
 
     @page = Pages.open(slug)
     if @page.nil?
-      @page = {
-        "title": "No such page",
-        "slug": "",
-        "sections": []
-      }
-      return render("docs/missing", {}, {
-        "status": 404,
-        "headers": ALONE["headers"]
-      })
+      @page = NO_PAGE
+      return render("docs/missing", {}, LOST)
     end
 
     render("docs/show", {}, ALONE)

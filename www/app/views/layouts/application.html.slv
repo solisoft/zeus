@@ -4,7 +4,18 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title><%= @page["slug"] == "overview" ? "Zeus documentation" : "#{@page["title"]} · Zeus" %></title>
-  <meta name="description" content="Zeus documentation for native programs, libraries and WebAssembly. Examples for Ruby, Python, Soli, JavaScript and C.">
+  <% post = @page["post"] %>
+  <% if post %>
+    <meta name="description" content="<%= post["summary"] %>">
+    <meta property="og:type" content="article">
+    <meta property="og:title" content="<%= @page["title"] %>">
+    <meta property="og:description" content="<%= post["summary"] %>">
+    <meta property="og:url" content="https://zeus.solisoft.net<%= Posts.path(post["slug"]) %>">
+    <meta property="og:image" content="https://zeus.solisoft.net<%= post["card"] %>">
+    <meta name="twitter:card" content="summary_large_image">
+  <% else %>
+    <meta name="description" content="Zeus documentation for native programs, libraries and WebAssembly. Examples for Ruby, Python, Soli, JavaScript and C.">
+  <% end %>
   <meta name="color-scheme" content="light dark">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="preload" href="/fonts/b612-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>

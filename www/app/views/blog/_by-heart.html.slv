@@ -1,0 +1,35 @@
+<figure class="plot"><div tabindex="0"><svg viewBox="0 0 680 330" role="img" aria-label="Line chart of the error as the model sees the same 1,000 games again and again. On these games it goes down all the time, from 0.944 to 0.748. On other games it goes down to 0.950 after 4 times, then up to 0.996 after 64, above the 0.983 of a model that always says 0.">
+<path class="grid" d="M52 284.0H530"/><text class="tick" x="43" y="288.5" text-anchor="end">0.7</text>
+<path class="grid" d="M52 208.0H530"/><text class="tick" x="43" y="212.5" text-anchor="end">0.8</text>
+<path class="grid" d="M52 132.0H530"/><text class="tick" x="43" y="136.5" text-anchor="end">0.9</text>
+<path class="grid" d="M52 56.0H530"/><text class="tick" x="43" y="60.5" text-anchor="end">1.0</text>
+<text class="tick" x="52.0" y="304" text-anchor="middle">1</text>
+<text class="tick" x="131.7" y="304" text-anchor="middle">2</text>
+<text class="tick" x="211.3" y="304" text-anchor="middle">4</text>
+<text class="tick" x="291.0" y="304" text-anchor="middle">8</text>
+<text class="tick" x="370.7" y="304" text-anchor="middle">16</text>
+<text class="tick" x="450.3" y="304" text-anchor="middle">32</text>
+<text class="tick" x="530.0" y="304" text-anchor="middle">64</text>
+<text class="tick" x="291" y="325" text-anchor="middle">times that it has seen each board</text>
+<path class="ref" d="M52 68.9H530"/><text x="58" y="61.9">a model that always says 0: 0.983</text>
+<path class="line s1" d="M52.0 98.6L131.7 113.8L211.3 127.4L291.0 148.7L370.7 176.8L450.3 210.3L530.0 247.5"/>
+<g><circle class="dot s1" cx="52.0" cy="98.6" r="4.5"/><circle class="hit" cx="52.0" cy="98.6" r="14"><title>Seen 1 time: error 0.944 on these games</title></circle></g>
+<g><circle class="dot s1" cx="131.7" cy="113.8" r="4.5"/><circle class="hit" cx="131.7" cy="113.8" r="14"><title>Seen 2 times: error 0.924 on these games</title></circle></g>
+<g><circle class="dot s1" cx="211.3" cy="127.4" r="4.5"/><circle class="hit" cx="211.3" cy="127.4" r="14"><title>Seen 4 times: error 0.906 on these games</title></circle></g>
+<g><circle class="dot s1" cx="291.0" cy="148.7" r="4.5"/><circle class="hit" cx="291.0" cy="148.7" r="14"><title>Seen 8 times: error 0.878 on these games</title></circle></g>
+<g><circle class="dot s1" cx="370.7" cy="176.8" r="4.5"/><circle class="hit" cx="370.7" cy="176.8" r="14"><title>Seen 16 times: error 0.841 on these games</title></circle></g>
+<g><circle class="dot s1" cx="450.3" cy="210.3" r="4.5"/><circle class="hit" cx="450.3" cy="210.3" r="14"><title>Seen 32 times: error 0.797 on these games</title></circle></g>
+<g><circle class="dot s1" cx="530.0" cy="247.5" r="4.5"/><circle class="hit" cx="530.0" cy="247.5" r="14"><title>Seen 64 times: error 0.748 on these games</title></circle></g>
+<text class="strong" x="544.0" y="252.0">0.748</text>
+<text x="544.0" y="270.0">on the games seen</text>
+<path class="line s2" d="M52.0 81.8L131.7 90.2L211.3 94.0L291.0 93.2L370.7 86.4L450.3 75.8L530.0 59.0"/>
+<g><circle class="dot s2" cx="52.0" cy="81.8" r="4.5"/><circle class="hit" cx="52.0" cy="81.8" r="14"><title>Seen 1 time: error 0.966 on other games</title></circle></g>
+<g><circle class="dot s2" cx="131.7" cy="90.2" r="4.5"/><circle class="hit" cx="131.7" cy="90.2" r="14"><title>Seen 2 times: error 0.955 on other games</title></circle></g>
+<g><circle class="dot s2" cx="211.3" cy="94.0" r="4.5"/><circle class="hit" cx="211.3" cy="94.0" r="14"><title>Seen 4 times: error 0.95 on other games</title></circle></g>
+<g><circle class="dot s2" cx="291.0" cy="93.2" r="4.5"/><circle class="hit" cx="291.0" cy="93.2" r="14"><title>Seen 8 times: error 0.951 on other games</title></circle></g>
+<g><circle class="dot s2" cx="370.7" cy="86.4" r="4.5"/><circle class="hit" cx="370.7" cy="86.4" r="14"><title>Seen 16 times: error 0.96 on other games</title></circle></g>
+<g><circle class="dot s2" cx="450.3" cy="75.8" r="4.5"/><circle class="hit" cx="450.3" cy="75.8" r="14"><title>Seen 32 times: error 0.974 on other games</title></circle></g>
+<g><circle class="dot s2" cx="530.0" cy="59.0" r="4.5"/><circle class="hit" cx="530.0" cy="59.0" r="14"><title>Seen 64 times: error 0.996 on other games</title></circle></g>
+<text class="strong" x="544.0" y="63.5">0.996</text>
+<text x="544.0" y="81.5">on other games</text>
+</svg></div><figcaption>The error of a model that sees the same 1,000 games again and again. Lower is better.</figcaption></figure>

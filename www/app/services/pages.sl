@@ -40,7 +40,11 @@ const DOC_GROUPS = [
     ["editors", "Editors"],
     ["errors", "Compiler errors"]
   ]},
-  {"name": "Project", "pages": [["internals", "Inside the compiler"], ["changelog", "Changelog"]]}
+  {"name": "Project", "pages": [
+    ["blog", "Blog"],
+    ["internals", "Inside the compiler"],
+    ["changelog", "Changelog"]
+  ]}
 ]
 
 # Pages that became a part of another one.
@@ -102,6 +106,7 @@ const DIVINE_NAMES = {
   "performance": ["ΚΕΡΑΥΝΙΟΣ", "Keraunios", "of the thunderbolt"],
   "benchmarks": ["ΑΓΩΝΙΟΣ", "Agonios", "who presides over contests"],
   "internals": ["ΚΑΤΑΙΒΑΤΗΣ", "Kataibates", "who comes down in the lightning"],
+  "blog": ["ΒΟΥΛΑΙΟΣ", "Boulaios", "who sits with the council"],
   "changelog": ["ΤΕΛΕΙΟΣ", "Teleios", "who brings things to completion"],
   "": ["ΝΕΦΕΛΗΓΕΡΕΤΑ", "Nephelegereta", "who gathers the clouds"]
 }
@@ -116,7 +121,10 @@ class Pages
   end
 
   static def path(slug)
-    slug == "overview" ? "/" : "/docs/#{slug}"
+    return "/" if slug == "overview"
+    return "/blog" if slug == "blog"
+
+    "/docs/#{slug}"
   end
 
   static def moved(slug)
@@ -142,31 +150,33 @@ class Pages
   static def search_index
     rows = []
     for page in Pages.list()
-      slug = page[0]
-      path = Pages.path(slug)
-      title = page[1]
-      url = path
-      words = []
-      for part in Markup.parts(Pages.source(slug))
-        for line in part["lines"]
-          if part["fence"].nil? && (line.starts_with?("## ") || line.starts_with?("### "))
-            rows.push([
-              page[1],
-              title,
-              url,
-              words.join(" ")
-            ])
-            heading = line.substring(line.starts_with?("### ") ? 4 : 3)
-            title = heading.replace("`", "")
-            url = "#{path}##{Markup.anchor(heading)}"
-            words = []
-          else
-            words.push(line)
-          end
+      rows = rows + Pages.search_rows(page[1], Pages.path(page[0]), Pages.source(page[0]))
+    end
+    for post in Posts.list()
+      rows = rows + Pages.search_rows(post["title"], Posts.path(post["slug"]), Posts.source(post["slug"]))
+    end
+    rows
+  end
+
+  static def search_rows(name, path, source)
+    rows = []
+    title = name
+    url = path
+    words = []
+    for part in Markup.parts(source)
+      for line in part["lines"]
+        if part["fence"].nil? && (line.starts_with?("## ") || line.starts_with?("### "))
+          rows.push([name, title, url, words.join(" ")])
+          heading = line.substring(line.starts_with?("### ") ? 4 : 3)
+          title = heading.replace("`", "")
+          url = "#{path}##{Markup.anchor(heading)}"
+          words = []
+        else
+          words.push(line)
         end
       end
-      rows.push([page[1], title, url, words.join(" ")])
     end
+    rows.push([name, title, url, words.join(" ")])
     rows
   end
 

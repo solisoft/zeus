@@ -382,6 +382,13 @@ fn trains_models() {
     assert_eq!(far.filter(|far| *far < 0.01).count(), 4, "{said}{}", text(&out.stderr));
 }
 
+/// `examples/four`, the model of the first post of the blog: its rules, and that it learns.
+#[test]
+fn learns_connect_four() {
+    let out = zeus(&["test", &root("examples/four").to_string_lossy()]);
+    assert!(out.status.success(), "{}{}", text(&out.stdout), text(&out.stderr));
+}
+
 /// The exchange between machines: sums, and machines that are gone, silent, or strangers.
 #[test]
 #[cfg(target_os = "linux")]
@@ -626,6 +633,7 @@ fn lays_out_programs() {
     for folder in folders.iter().chain(&[
         "bench/builds/router",
         "bench/rb2c",
+        "examples/four",
         "examples/writer",
         "examples/mural/src",
         "compiler",
@@ -1325,8 +1333,10 @@ fn agrees_with_the_documentation() {
     let ruby = has_ruby();
     let mut codes_shown = String::new();
     let mut pages = 0;
-    for entry in std::fs::read_dir(root("www/content")).unwrap() {
-        let page = entry.unwrap().path();
+    // The pages, and the posts of the blog.
+    let folders = ["www/content", "www/content/blog"].map(|f| std::fs::read_dir(root(f)).unwrap());
+    let files = folders.into_iter().flatten().map(|e| e.unwrap().path());
+    for page in files.filter(|f| f.extension().is_some_and(|e| e == "md")) {
         let page = page.to_str().unwrap();
         let mut last = String::new();
         for (info, body) in blocks(page) {
