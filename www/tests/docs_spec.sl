@@ -388,6 +388,15 @@ describe("the blog") do
     assert_eq(body.scan("js/race\\.js").length, 1)
   end
 
+  test("says the same of a call from Ruby in the chart and in the table") do
+    source = Posts.source("slower-ruby")
+    chart = res_body(get("/blog/slower-ruby")).split("<figure class=\"plot\"")[1].split("</figure>")[0]
+    for name in ["Add floats", "Count how often each byte occurs"]
+      row = source.lines.filter { |line| line.starts_with?("| #{name}") && line.includes?("times") }[0]
+      assert_contains(chart, ">#{row.split("|")[4].trim}</text>")
+    end
+  end
+
   test("shows the ten broken compilers, and what the post says of them") do
     body = res_body(get("/blog/random-programs"))
     chart = body.split("<figure class=\"plot\"")[1].split("</figure>")[0]

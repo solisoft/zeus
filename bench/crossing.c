@@ -6,7 +6,11 @@ static VALUE nothing(VALUE self, VALUE n) { return LL2NUM(NUM2LL(n)); }
 static VALUE total(VALUE self, VALUE xs) {
   Check_Type(xs, T_ARRAY);
   double sum = 0;
-  for (long i = 0; i < RARRAY_LEN(xs); i++) sum += NUM2DBL(RARRAY_AREF(xs, i));
+  for (long i = 0; i < RARRAY_LEN(xs); i++) {
+    // `NUM2DBL` alone takes any number, and almost twice as long.
+    VALUE x = RARRAY_AREF(xs, i);
+    sum += RB_FLOAT_TYPE_P(x) ? RFLOAT_VALUE(x) : NUM2DBL(x);
+  }
   return DBL2NUM(sum);
 }
 

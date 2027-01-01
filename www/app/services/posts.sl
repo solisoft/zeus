@@ -4,6 +4,15 @@
 # picture that other sites show next to a link, of 1200 by 630.
 const POSTS = [
   {
+    "slug": "slower-ruby",
+    "date": "January 2, 2027",
+    "summary":
+      "Ruby adds 131,072 floats in 1.2 ms. Our function took 0.01, and the call to it 2.2. Where the time went, how "
+      + "the same call came down to 0.34 ms, and how to know beforehand if native code can help you.",
+    "picture": "crossing",
+    "card": "/images/blog/slower-ruby.png"
+  },
+  {
     "slug": "random-programs",
     "date": "January 2, 2027",
     "summary":
@@ -41,7 +50,7 @@ const POSTS = [
 ]
 
 # The charts of the posts, and the game. `<!-- figure learning -->` in a post puts one there.
-const FIGURES = ["learning", "by-heart", "duel", "race", "day", "arena", "broken", "needle"]
+const FIGURES = ["learning", "by-heart", "duel", "race", "day", "arena", "crossing", "broken", "needle"]
 
 class Posts
   static def list

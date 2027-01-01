@@ -175,6 +175,10 @@ td:first-child { min-width: 11ch }
 .latest { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr); gap: 48px; align-items: center; margin-top: 44px }
 .latest h2 { margin: 0 0 12px; font-size: clamp(40px, 4.2vw, 56px); line-height: 1 }
 .latest .button { display: inline-block; margin-top: 10px }
+.latest .plot svg { min-width: 0 }
+.latest .plot :is(text, .dot):not(.strong, .key) { display: none }
+.latest .plot text { font-size: 21px }
+.latest .plot .line { stroke-width: 3 }
 .latest .button:hover { background: var(--ink); color: var(--paper) }
 .posts { margin-top: 72px; padding: 0; list-style: none }
 .posts li { display: grid; grid-template-columns: 150px minmax(0, 1fr) auto; gap: 0 28px; padding: 24px 0 8px; border-top: 1px solid var(--line) }
