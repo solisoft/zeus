@@ -26,12 +26,18 @@ struct Board
 
   # Whether the last stone made a line: whoever plays now has lost.
   def lost? -> Bool
+    self.line != 0
+  end
+
+  # The places of that line, a bit for each, or 0.
+  def line -> Int
     # from a place to the next one: up, across, and the two diagonals
     for way in [1, 7, 6, 8]
       pairs = @theirs & @theirs >> way
-      return true if pairs & pairs >> 2 * way != 0
+      starts = pairs & pairs >> 2 * way
+      return starts | starts << way | starts << 2 * way | starts << 3 * way if starts != 0
     end
-    false
+    0
   end
 
   def stones -> Int

@@ -317,7 +317,10 @@ describe("the blog") do
       assert_contains(body, "<h1>#{html_escape(post["title"])}</h1>\n  <p>#{post["date"]}</p>")
       # a chart whose name is wrong would leave its mark there, and nothing to see
       assert_not(body.includes?("<!-- figure"))
-      assert_eq(body.scan("<figure class=\"plot\">").length, Posts.source(post["slug"]).scan("<!-- figure").length)
+      assert_eq(
+        body.scan("<figure class=\"(?:plot|four duel)\"").length,
+        Posts.source(post["slug"]).scan("<!-- figure").length
+      )
     end
   end
 
@@ -339,6 +342,19 @@ describe("the blog") do
         "280 160"
       ])
     end
+  end
+
+  test("gives the game its seven columns, its program and its weights") do
+    body = res_body(get("/blog/train-a-model"))
+    assert_eq(body.scan("aria-label=\"Column [1-7]\"").length, 7)
+    assert_eq(body.scan("js/duel\\.js").length, 1)
+    for file in body.scan("data-(?:zeus|weights)=\"[^\"]+")
+      assert_eq(res_status(get(file.split("\"")[1])), 200)
+    end
+    assert_eq(res_header(get("/js/zeus/duel.wasm"), "content-type"), "application/wasm")
+    # 6,401 weights of four bytes
+    assert_eq(File.size("public/js/zeus/duel.bin"), 25604)
+    assert_not(res_body(get("/docs/memory")).includes?("js/duel.js"))
   end
 
   test("tells other sites what a post is about, with a picture that exists") do

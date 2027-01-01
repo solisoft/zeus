@@ -1,6 +1,7 @@
 // The demos of the site: each one compares two programs that do the same.
 // demos.mjs FOLDER OF ZEUS, FOLDER OF JAVASCRIPT
 import assert from "node:assert";
+import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 const [zeus, plain] = process.argv.slice(2);
 const both = (name) => Promise.all([zeus, plain].map((folder) => import(pathToFileURL(`${folder}/${name}.js`))));
@@ -12,6 +13,24 @@ const width = 90, size = width * 60;
   assert.deepEqual([...top([3,-5,9], 2)], [9n,3n]);
   assert.equal(initials("Zeus  runs here"), "ZRH");
   assert.throws(() => mean([]), /Enter at least/);
+}
+{
+  const { teach, answer, judge, won } = await import(pathToFileURL(zeus + "/duel.js"));
+  const bytes = readFileSync("www/public/js/zeus/duel.bin");
+  assert.throws(() => teach([1, 2]), /6401 weights, and not 2/);
+  const trap = [3, 3, 2, 2];
+  assert.equal(answer(trap, 1, true), answer(trap, 1, false));
+  teach(new Float32Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length)));
+  // What the post says of this board: one move ahead misses the win, four find it.
+  assert.equal(answer(trap, 1, true), 2);
+  assert.equal(answer(trap, 4, true), 1);
+  assert(judge(trap, true) > 0 && judge(trap, true) < 1);
+  assert.notEqual(judge(trap, true), judge(trap, false));
+  const game = [2, 0, 3, 4, 2, 5, 2, 2, 4, 4, 3, 5, 1, 1, 3, 3, 4];
+  assert.deepEqual([...won(game)], [7n, 15n, 23n, 31n]);
+  assert.equal(won(game.slice(0, -1)).length, 0);
+  assert.equal(answer(game, 4, true), -1);
+  assert.throws(() => answer([3, 3, 3, 3, 3, 3, 3], 1, true), /no stone can go in column 3/);
 }
 {
   const { engrave } = await import(pathToFileURL(zeus + "/engraving.js"));

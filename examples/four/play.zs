@@ -17,6 +17,17 @@ def new_dice(seed: Int) -> Int[]
   dice
 end
 
+# The board after these columns, of both players in the order of the game.
+def replay(played: Int[]) -> Board
+  board = new_board()
+  for column in played
+    throw "no stone can go in column #{column}" if !column.between?(0, COLUMNS - 1) or !board.open?(column)
+
+    board = board.drop(column)
+  end
+  board
+end
+
 # The move after which the other player is worst off, as the model judges it `further` moves later.
 # With 1, it judges the boards that come right after each move.
 def best_move(model: Model, board: Board, further: Int) -> Int

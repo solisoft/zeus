@@ -5,14 +5,14 @@
 const POSTS = [{
   "slug": "train-a-model",
   "date": "January 1, 2027",
-  "summary": "A small network learns Connect Four by playing against itself, in seven seconds and 386 lines of Zeus. "
+  "summary": "A small network learns Connect Four by playing against itself, in seven seconds and 399 lines of Zeus. "
   + "Then the same for chess and card games, and the mistakes that cost us the most time.",
   "picture": "four",
   "card": "/images/blog/train-a-model.png"
 }]
 
-# The charts of the posts. `<!-- figure learning -->` in a post puts one there.
-const FIGURES = ["learning", "by-heart"]
+# The charts of the posts, and the game. `<!-- figure learning -->` in a post puts one there.
+const FIGURES = ["learning", "by-heart", "duel"]
 
 class Posts
   static def list

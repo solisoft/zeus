@@ -2,7 +2,9 @@
 
 After 160,000 games against itself, a network of 6,401 numbers takes 80 points out of 100 at Connect Four from a player that wins when it can and stops your line when it cannot. Nobody told the network what a good board looks like. It found out in seven seconds, on the eight cores of a Ryzen 7 255.
 
-<!-- figure learning -->
+Here it is, in your browser. Play it as it was before its training, then after:
+
+<!-- figure duel -->
 
 This post builds that model from nothing. It needs no data to download, no graphics card and no library other than the one in the [examples of Zeus](https://github.com/solisoft/zeus/tree/main/examples/train). Then it tells what happened when we did the same for real, with chess and card games: what worked, and the mistakes that cost us the most time.
 
@@ -128,6 +130,8 @@ These are the four steps again, on 512 boards at a time:
 Looking 4 moves ahead instead of 1: 98 % against the careful player
 ```
 
+<!-- figure learning -->
+
 It starts at 67.7 % against a player that moves at random, before it has learned anything: the program takes a line of four when it sees one, and that alone beats chance. Against the careful player, the same program takes 10.7 %.
 
 Each figure comes from 4,000 games, so it can be off by a point or two: the 79.2 and the 77.3 in the middle say the same thing. The random numbers come from a seed, and the whole run gives the same weights each time, bit for bit, with sixteen threads or with one. With one it takes 14 seconds.
@@ -172,6 +176,14 @@ That is the last line of the run above: 80 % with one move, 98 % with four. A mo
 
 [Python](/docs/python), [Ruby](/docs/ruby) and [C](/docs/c) load the same library.
 
+The board at the top of this page has the same model again, [for the browser](/docs/browser):
+
+```bash
+zeus build examples/four/duel.zs --wasm
+```
+
+That makes 12 KB of WebAssembly. A page has no files, so JavaScript fetches the weights and hands them over. The rules, the search and the model are the same Zeus, and give the same moves.
+
 ## The same thing, for real
 
 [DefyCards](https://defycards.solisoft.net) is a site where you play cards and chess, against people or against programs. We have just trained its programs this way, in Zeus. Chess went the furthest:
@@ -202,7 +214,7 @@ Poker, tarot, belote and coinche got their own networks, which learned mostly by
 
 ## Try it
 
-The example is 386 lines long, without its tests. With [Zeus installed](/docs/getting-started):
+The example is 399 lines long, without its tests. With [Zeus installed](/docs/getting-started):
 
 ```bash
 git clone https://github.com/solisoft/zeus

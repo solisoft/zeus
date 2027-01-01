@@ -1112,6 +1112,7 @@ fn runs_in_webassembly() {
     for file in [
         "dust",
         "engraving",
+        "four/duel",
         "island",
         "network",
         "playground",
