@@ -1,0 +1,3 @@
+JSON: items[0].count is 300, which does not fit in a Byte at docs/texts/15.zs:12:20
+JSON: items[0] has no "count" at docs/texts/15.zs:12:20
+JSON, line 1, column 12: a value is needed here at docs/texts/15.zs:12:20

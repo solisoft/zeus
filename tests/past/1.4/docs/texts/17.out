@@ -1,0 +1,3 @@
+[id, tags]
+Json.Hash({"id": Json.Int(7), "tags": Json.Array([Json.String("a"), Json.Float(2.5), Json.Null])})
+[1,null]

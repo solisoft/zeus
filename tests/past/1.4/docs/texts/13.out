@@ -1,0 +1,3 @@
+Ada 36 no mail
+Bob 41 bob@example.org
+[{"name":"Ada","age":36,"mail":null},{"name":"Bob","age":41,"mail":"bob@example.org"}]
