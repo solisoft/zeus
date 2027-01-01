@@ -1,0 +1,24 @@
+<%# What `bench/memory/words.zs` does to the memory, with its arena and without it.
+    A row is the room of one turn of the loop: the line, then its five words. With
+    the arena each turn writes in the same one. The two sizes are those of the
+    post's table. %>
+<%
+turns = 12
+lanes = [{"name": "Arena", "kind": "s1", "size": "2 MB"}, {"name": "Without", "kind": "s2", "size": "506 MB"}]
+line = "M0 0h236"
+words = ""
+for word in 0...5
+  words = words + "M#{250 + word * 71} 0h60"
+end
+%>
+<figure class="race hold" role="group" aria-label="With an arena the program holds 2 MB at most, and 506 MB without it.">
+  <% for lane in lanes %>
+    <div class="lane <%= lane["kind"] %>">
+      <p><b><%= lane["name"] %></b> <span><%= lane["size"] %></span></p>
+      <% for turn in 0...turns %>
+        <div class="row" style="--n: <%= turn %>"><svg viewBox="0 -5 600 10" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0h600"/></svg><% if turn == 0 or lane["kind"] == "s2" %><svg class="read" viewBox="0 -5 600 10" preserveAspectRatio="none" aria-hidden="true"><path d="<%= line %>"/><path class="parts" d="<%= words %>"/></svg><% end %></div>
+      <% end %>
+    </div>
+  <% end %>
+  <figcaption>Twelve turns of the three million. Each one makes a line, then the list of its five words. <button type="button" data-again>Again</button></figcaption>
+</figure>

@@ -182,7 +182,14 @@ td:first-child { min-width: 11ch }
 /* the picture of an older post, small and still */
 .posts figure { width: 200px; margin: 6px 0 16px }
 .posts figcaption { display: none }
-.posts figure * { animation: none }
+.posts figure * { animation: none !important }
+.posts .race { gap: 6px 14px }
+.posts .race p { font-size: 14px; white-space: nowrap }
+.posts .plot svg { min-width: 0 }
+.posts .plot :is(text, .dot) { display: none }
+.posts .plot .line { stroke-width: 6 }
+.posts .plot .ref { stroke-width: 4; stroke-dasharray: 16 12 }
+.posts .plot .grid { stroke-width: 3 }
 .posts h2 { margin: 0 0 6px; font-size: 28px }
 .latest h2 a, .posts h2 a { color: inherit; text-decoration: none }
 .latest h2 a:hover, .posts h2 a:hover { text-decoration: underline; text-decoration-thickness: 3px }
@@ -245,9 +252,14 @@ td:first-child { min-width: 11ch }
 .race figcaption { grid-column: 1 / -1; font-size: 14px; color: var(--soft) }
 .race button { padding: 0; border: 0; background: none; color: var(--link); font: inherit; text-decoration: underline; cursor: pointer }
 .race.still p span, .race.still .read { animation: none }
+.hold { --row: .4s }
+.hold .row { height: 16px }
+.hold .s1 .read { animation-delay: 0s; animation-iteration-count: 12 }
+.hold .read .parts { opacity: .55 }
+.hold p span { animation: none }
 @keyframes read { from { clip-path: inset(0 100% 0 0) } to { clip-path: inset(0) } }
 @keyframes told { from { opacity: 0 } }
-@media (max-width: 600px) { .race { gap: 20px } .race .row { height: 10px } }
+@media (max-width: 600px) { .race { gap: 20px } .race .row { height: 10px } .hold .row { height: 12px } .hold p { font-size: 21px } }
 @media (prefers-reduced-motion: reduce) { .race p span, .race .read { animation: none } .race button { display: none } }
 .plot { --s1: light-dark(#4155d6, #6f80f0); --s2: light-dark(#b3541e, #c86f2e); margin: 8px 0 30px }
 .plot div { overflow-x: auto }

@@ -4,6 +4,15 @@
 # picture that other sites show next to a link, of 1200 by 630.
 const POSTS = [
   {
+    "slug": "no-garbage-collector",
+    "date": "January 1, 2027",
+    "summary":
+      "One word gives the memory of a loop back at each turn: 2 MB in place of 506. How the compiler makes sure that "
+      + "nothing uses it afterwards, without a sign in the types, and the right programs that it refuses.",
+    "picture": "arena",
+    "card": "/images/blog/no-garbage-collector.png"
+  },
+  {
     "slug": "faster-than-ollama",
     "date": "January 1, 2027",
     "summary":
@@ -23,7 +32,7 @@ const POSTS = [
 ]
 
 # The charts of the posts, and the game. `<!-- figure learning -->` in a post puts one there.
-const FIGURES = ["learning", "by-heart", "duel", "race", "day"]
+const FIGURES = ["learning", "by-heart", "duel", "race", "day", "arena"]
 
 class Posts
   static def list
