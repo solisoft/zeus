@@ -18,12 +18,8 @@ keep player = _trained("four.bin")
 # The column to play, from 0 to 6, after these ones: `played` has the columns of both players, in
 # the order of the game. -1 when the game is over.
 export def answer(played: Int[]) -> Int
-  board = new_board()
-  for column in played
-    throw "no stone can go in column #{column}" if !column.between?(0, COLUMNS - 1) or !board.open?(column)
+  board = replay(played)
+  return -1 if board.lost?
 
-    board = board.drop(column)
-    return -1 if board.lost?
-  end
   best_move(player, board, 4)
 end

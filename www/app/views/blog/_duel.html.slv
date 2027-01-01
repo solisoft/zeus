@@ -1,0 +1,45 @@
+<%# A game against the model of the post, played by public/js/duel.js with
+    examples/four/duel.zs in WebAssembly. Without a script it is an empty board. %>
+<%
+holes = ""
+for column in 0...7
+  for row in 0...6
+    holes = holes + "M#{16 + column * 60} #{40 + row * 60}a24 24 0 1 0 48 0a24 24 0 1 0-48 0"
+  end
+end
+%>
+<figure class="four duel" data-duel data-zeus="<%= public_path("js/zeus/duel.js") %>" data-weights="<%= public_path("js/zeus/duel.bin") %>">
+  <div class="table-top">
+    <svg viewBox="0 0 440 380" role="img" aria-label="An empty board of Connect Four">
+      <g></g>
+      <path class="plate" fill-rule="evenodd" d="M14 0H426a14 14 0 0 1 14 14V366a14 14 0 0 1-14 14H14a14 14 0 0 1-14-14V14a14 14 0 0 1 14-14Z<%= holes %>"/>
+    </svg>
+    <div class="columns">
+      <% for column in 1..7 %>
+        <button type="button" aria-label="Column <%= column %>"></button>
+      <% end %>
+    </div>
+  </div>
+  <figcaption>
+    <div role="status">
+      <p class="said">Your turn.</p>
+      <p class="took">Choose a column.</p>
+    </div>
+    <fieldset>
+      <legend>The model plays</legend>
+      <label><input type="radio" name="duel-model" value="fresh"> before its training</label>
+      <label><input type="radio" name="duel-model" value="trained" checked> after 160,000 games</label>
+    </fieldset>
+    <fieldset>
+      <legend>It looks ahead</legend>
+      <label><input type="radio" name="duel-further" value="1" checked> 1 move</label>
+      <label><input type="radio" name="duel-further" value="4"> 4 moves</label>
+    </fieldset>
+    <div class="judged">
+      <p>What the model thinks of this board</p>
+      <div class="scale"><i></i></div>
+      <p class="ends"><span><i class="careful"></i> You win</span><span>It wins <i class="model"></i></span></p>
+    </div>
+    <button class="again" type="button">New game</button>
+  </figcaption>
+</figure>

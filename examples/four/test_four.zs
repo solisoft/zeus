@@ -39,6 +39,7 @@ describe("a board") do
 
           lines += 1
           assert(Board.new(mine: 0, theirs: line).lost?)
+          assert_eq(Board.new(mine: 0, theirs: line).line, line)
           assert(!Board.new(mine: line, theirs: 0).lost?)
           # without one of its places it is not a line any more
           assert(!Board.new(mine: 0, theirs: line & line - 1).lost?)
@@ -93,6 +94,14 @@ describe("the model") do
     said = tape.nodes[model.predict(tape, tape.value(count, INPUTS, x))].data
     for i in 0...count
       assert((said[i].to_f - model.judge(lessons.boards[i])).abs < 0.0001)
+    end
+  end
+
+  test("plays a game again from its columns, and refuses one that cannot be") do
+    assert_eq(replay([3, 3, 2, 2]).mine, 1 << 21 | 1 << 14)
+    assert_eq(replay([3, 3, 2, 2]).theirs, 1 << 22 | 1 << 15)
+    for wrong in [[7], [-1], [0, 0, 0, 0, 0, 0, 0]]
+      assert_raises("no stone can go") { replay(wrong) }
     end
   end
 
