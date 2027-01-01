@@ -1,0 +1,38 @@
+<%# A game that the model of the post won against its careful player: `answer` of
+    examples/four/four.zs, trained by learn.zs, against `careful_move` with the
+    dice of `new_dice(121)`. The stones fall behind the board, in their order. %>
+<%
+played = [2, 0, 3, 4, 2, 5, 2, 2, 4, 4, 3, 5, 1, 1, 3, 3, 4]
+struck = ["1 0", "2 1", "3 2", "4 3"]
+heights = [0, 0, 0, 0, 0, 0, 0]
+stones = []
+for column, turn in played
+  row = heights[column]
+  heights[column] = row + 1
+  y = 340 - row * 60
+  stones.push({
+    "x": 40 + column * 60,
+    "y": y,
+    "player": turn % 2 == 0 ? "model" : "careful",
+    "struck": struck.includes?("#{column} #{row}"),
+    "turn": turn,
+    "fall": (0.18 + y * 0.0007).round(3)
+  })
+end
+holes = ""
+for column in 0...7
+  for row in 0...6
+    holes = holes + "M#{16 + column * 60} #{40 + row * 60}a24 24 0 1 0 48 0a24 24 0 1 0-48 0"
+  end
+end
+%>
+<figure class="four" style="--turns: <%= played.length %>">
+  <svg viewBox="0 0 440 380" role="img" aria-label="A finished game of Connect Four. The model has four stones on a diagonal.">
+    <% for stone in stones %>
+      <circle class="stone <%= stone["player"] %><% if stone["struck"] %> struck<% end %>" cx="<%= stone["x"] %>" cy="<%= stone["y"] %>" r="26" style="--turn: <%= stone["turn"] %>; --from: -<%= stone["y"] + 30 %>px; --fall: <%= stone["fall"] %>s"/>
+    <% end %>
+    <path class="plate" fill-rule="evenodd" d="M14 0H426a14 14 0 0 1 14 14V366a14 14 0 0 1-14 14H14a14 14 0 0 1-14-14V14a14 14 0 0 1 14-14Z<%= holes %>"/>
+    <path class="flash" d="M352 0L306 96L330 104L262 176L282 188L204 236L226 250L148 292L166 306L92 346"/>
+  </svg>
+  <figcaption><i class="model"></i> The model beats <i class="careful"></i> the careful player in <%= played.length %> moves.</figcaption>
+</figure>

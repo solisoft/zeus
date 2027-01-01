@@ -1,11 +1,13 @@
 # The posts of the blog, newest first: one Markdown file each in `content/blog/`.
 # `tests/suite.rs` of the compiler checks their examples, as it does for the pages.
-# `card` is the picture that other sites show next to a link, of 1200 by 630.
+# `picture` is the view that the list shows beside the newest one. `card` is the
+# picture that other sites show next to a link, of 1200 by 630.
 const POSTS = [{
   "slug": "train-a-model",
   "date": "January 1, 2027",
   "summary": "A small network learns Connect Four by playing against itself, in seven seconds and 386 lines of Zeus. "
   + "Then the same for chess and card games, and the mistakes that cost us the most time.",
+  "picture": "four",
   "card": "/images/blog/train-a-model.png"
 }]
 
