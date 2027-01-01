@@ -51,6 +51,12 @@ def _told(p: Parser, d: Diag) -> String
   STOP
 end
 
+# Writes down a mistake after which the rest can be read as it is.
+def _report(p: Parser, d: Diag)
+  p.diags.push(d)
+  throw STOP unless p.mends
+end
+
 def _wrong(p: Parser, t: Token, message: String) -> Diag
   mistake("E0101", t.start, t.stop, message)
 end
@@ -900,7 +906,8 @@ def _simple(p: Parser) -> StmtForm
     on = p.tree.exprs[target]
     unless path?(p.tree, target)
       d = mistake("E0207", on.start, on.stop, "`??=` is for a variable, or a field of one")
-      throw _told(p, helped(d, "write the test with `if … == nil`"))
+      _report(p, helped(d, "write the test with `if … == nil`"))
+      return StmtForm.Value(target)
     end
     none = _node(p, ExprForm.Nil, on.start, on.stop)
     cond = _node(p, ExprForm.Bin(BinOp.Eq, target, none), on.start, on.stop)
@@ -1462,7 +1469,7 @@ def _pairs(p: Parser) -> Int[]
         ExprForm.Name(n) => begin
           e = p.tree.exprs[key]
           d = mistake("E0101", e.start, e.stop, "is this key a text or a variable?")
-          throw _told(p, helped(d, "write `\"#{n}\": …` for the text, or `#{n} => …` for the variable"))
+          _report(p, helped(d, "write `\"#{n}\": …` for the text, or `#{n} => …` for the variable"))
         end
         _ => begin
         end
@@ -1499,7 +1506,7 @@ def _named(p: Parser, t: Token) -> Int
     name = a.name
     if name != nil
       d = mistake("E0101", name.start, name.stop, "only `Struct.new` and `with` take named arguments")
-      throw _told(p, d)
+      _report(p, d)
     end
     args.push(a.value)
   end

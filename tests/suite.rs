@@ -1384,7 +1384,7 @@ fn agrees_with_the_documentation() {
                         .output()
                         .unwrap();
                     assert!(out.status.success(), "{at}\n{}", text(&out.stderr));
-                    last = text(&out.stdout);
+                    last = text(&out.stdout).replace("\r\n", "\n");
                 }
                 ["python"] if has_python() => {
                     let out = python(&["-c", &body], &tmp.0);

@@ -153,6 +153,15 @@ impl<'a> Parser<'a> {
 
     // ---- mistakes -----------------------------------------------------------
 
+    /// Reports a mistake after which the rest can be read as it is.
+    fn report(&mut self, d: Diag) -> Res<()> {
+        if self.mend.is_none() {
+            return Err(d);
+        }
+        self.diags.push(d);
+        Ok(())
+    }
+
     /// Reads something. If it cannot, and has to go on, reports why and goes to
     /// the next thing.
     fn or_skip(&mut self, read: impl FnOnce(&mut Self) -> Res<()>) -> Res<()> {
@@ -1005,8 +1014,9 @@ impl<'a> Parser<'a> {
                 self.newlines();
                 let value = self.expr()?;
                 if !is_path(&target) {
-                    return Err(Diag::new("E0207", target.span, "`??=` is for a variable, or a field of one")
-                        .help("write the test with `if … == nil`"));
+                    let d = Diag::new("E0207", target.span, "`??=` is for a variable, or a field of one");
+                    self.report(d.help("write the test with `if … == nil`"))?;
+                    return Ok(StmtKind::Expr(target));
                 }
                 let span = target.span;
                 let nil = Expr { kind: ExprKind::Nil, span };
@@ -1287,7 +1297,7 @@ impl<'a> Parser<'a> {
                 let mut args = Vec::new();
                 for a in self.args()? {
                     if let Some((_, span)) = a.name {
-                        return Err(Diag::new("E0101", span, "only `Struct.new` and `with` take named arguments"));
+                        self.report(Diag::new("E0101", span, "only `Struct.new` and `with` take named arguments"))?;
                     }
                     args.push(a.value);
                 }
@@ -1319,8 +1329,9 @@ impl<'a> Parser<'a> {
                 while !self.eat_op("}") {
                     let key = self.expr()?;
                     if let (ExprKind::Name(n), Tok::Op(":")) = (&key.kind, self.peek()) {
-                        return Err(Diag::new("E0101", key.span, "is this key a text or a variable?")
-                            .help(format!("write `\"{n}\": …` for the text, or `{n} => …` for the variable")));
+                        let d = Diag::new("E0101", key.span, "is this key a text or a variable?");
+                        let help = format!("write `\"{n}\": …` for the text, or `{n} => …` for the variable");
+                        self.report(d.help(help))?;
                     }
                     if !self.eat_op("=>") && !self.eat_op(":") {
                         return self.unexpected("`:` or `=>`");
