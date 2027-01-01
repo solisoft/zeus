@@ -234,7 +234,7 @@ class Difference(unittest.TestCase):
         shift(xs, out)
         self.assertEqual(list(out[1:]), list(xs[:-1]))
         view = memoryview(xs)
-        for a, b in [(xs, xs), (view[:5], view[4:9])]:
+        for a, b in [(xs, xs), (view[:5], view[4:9]), (view[4:9], view[:5])]:
             with self.assertRaisesRegex(zeus.Error, "are the same array"):
                 shift(a, b)
         shift(view[:5], view[5:])

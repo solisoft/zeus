@@ -9,6 +9,7 @@ Loud(n: 1) Q Q [Q]
 false true true true
 {a => null} {"a": null} true false {} true
 "q\"uo\\te\t\r\n\u{1}\u{1f}é\0\u{7f} \#{x} #x"
+"\u{e}\u{f}\u{10}"
 4 AB
 true true false [97, 98, 99]
 false [0.5] true
