@@ -904,7 +904,10 @@ impl<'a> Gen<'a> {
             Places::InFile => file as u32 + part as u32 * self.src.files.len() as u32,
             Places::InFunction(salt) => {
                 let elsewhere = if file == home { 0 } else { file + 1 };
-                mix(salt, &format!("{} {part} {elsewhere}", self.m.fns[self.id].symbol)) as u32
+                // A program can have its own `main`, beside the lines at its top.
+                let top = self.id + 1 == self.m.fns.len();
+                let symbol = if top { "" } else { &self.m.fns[self.id].symbol };
+                mix(salt, &format!("{symbol} {part} {elsewhere}")) as u32
             }
         };
         let known = *self.starts.entry(number).or_insert((file, from));

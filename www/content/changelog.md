@@ -6,6 +6,7 @@ What each version brings, the newest first.
 
 - Search the documentation with **Ctrl K** or **Cmd K**. Try the [playground](/docs/playground), follow the [tutorial](/docs/tutorial), browse the [standard library](/docs/api) and [cookbook](/docs/cookbook), or [choose a host](/docs/integrations).
 - Errors have [the colors of your terminal](/docs/command-line), and are plain in a file or a pipe.
+- Correction: a large program with a function called `main` was never done compiling.
 - `System.status` [runs another program](/docs/texts#other-programs), and `System.warn` writes on the error output.
 - When `clang` is missing, Zeus says the command that installs it on your system.
 - [Neovim with LazyVim](/docs/editors#neovim), as on Omarchy: how to add the plugin, which the page did not say, and `:checkhealth zeus` to see what is missing.

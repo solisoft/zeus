@@ -439,7 +439,8 @@ fn trains_a_model_on_several_machines() {
 }
 
 /// Long enough to be compiled in several units, with calls from one to another,
-/// to small functions and to large ones, and a failure in the last unit.
+/// to small functions and to large ones, and a failure in the last unit. The
+/// lines at the top have the same name as `main`, and another number.
 #[test]
 fn builds_a_long_program_in_units() {
     let tmp = Temp::new("units");
@@ -458,6 +459,7 @@ fn builds_a_long_program_in_units() {
         let digits = k.to_string().len() as i64;
         want += 2 * (digits + 1 + 2 + 3 - if 9 > k { 3 } else { 0 });
     }
+    src += "def main(xs: Int[]) -> Int\n  xs[0]\nend\nassert(main([4]) == 4)\n";
     src += "print(step399(9, [8, 9, 10]))\nprint(step399(9, [8])[0])\n";
     let src = src.replace("print(step399(9, [8])[0])", "print([1, 2][step399(9, [8])])");
     let f = tmp.file("long.zs");
