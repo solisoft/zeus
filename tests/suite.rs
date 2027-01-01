@@ -626,6 +626,7 @@ fn lays_out_programs() {
     for folder in folders.iter().chain(&[
         "examples/writer",
         "examples/mural/src",
+        "compiler",
         "tests/run/parts",
         "tests/run/parts/deep",
         "tests/soli/parts",

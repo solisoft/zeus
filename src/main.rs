@@ -15,6 +15,8 @@ mod fmt;
 mod grids;
 mod held;
 mod ir;
+#[cfg(test)]
+mod itself;
 mod json;
 mod lexer;
 mod lsp;
