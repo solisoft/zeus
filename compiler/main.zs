@@ -1,5 +1,5 @@
-# The compiler of Zeus, written in Zeus. For now it lays out programs, and checks
-# them:
+# The compiler of Zeus, written in Zeus. For now it lays out programs, checks them,
+# and writes what LLVM gets:
 #
 #   zeus build compiler/main.zs -o zeus-in-zeus
 #   ./zeus-in-zeus fmt FILE.zs... [--check]
@@ -12,6 +12,7 @@
 #
 #   ./zeus-in-zeus tree FILE.zs...
 #   ./zeus-in-zeus typed FOLDER FILE.zs...
+#   ./zeus-in-zeus ir FOLDER HOW FILE.zs...
 import "./diag.zs"
 import "./lexer.zs"
 import "./layout.zs"
@@ -22,6 +23,8 @@ import "./show.zs"
 import "./ir.zs"
 import "./check.zs"
 import "./show_typed.zs"
+import "./gen.zs"
+import "./units.zs"
 
 # Writes the mistakes on the error output, for a person.
 def report(s: Sources, diags: Diag[])
@@ -131,6 +134,30 @@ def show_typed(file: String, own: String) -> String
   f.diags.map { |d| show_diag(d) }.join("")
 end
 
+# The LLVM IR of a program, or its mistakes. `how` has the names of what to turn
+# on: `fast,wasm,threads,debug,wrap,units,aarch64`.
+def show_ir(file: String, own: String, how: String[]) -> String
+  f = front(file, own)
+  return f.diags.map { |d| show_diag(d) }.join("") unless f.diags.empty?
+
+  # There is no code for it yet.
+  wasm = how.includes?("wasm")
+  threads = how.includes?("threads")
+  return "the graphics card\n" if (threads or not wasm) and f.m.loops.any? { |p| p.card }
+
+  opts = Options.new(
+    overflow: not how.includes?("wrap"),
+    debug: how.includes?("debug"),
+    fast: how.includes?("fast"),
+    wasm: wasm,
+    threads: threads,
+    arm: how.includes?("aarch64")
+  )
+  return units(f.m, f.src, opts).join("== unit\n") if how.includes?("units")
+
+  generate(f.m, f.src, opts)
+end
+
 def check_file(file: String, json: Bool) -> Int
   let all: Front? = nil
   try
@@ -169,6 +196,14 @@ def run(args: String[]) -> Int
     for file in files.slice(1)
       arena
         print(show_typed(file, files[0]) + "== next")
+      end
+    end
+    return 0
+  end
+  if files.length > 2 and args[0] == "ir"
+    for file in files.slice(2)
+      arena
+        print(show_ir(file, files[0], files[1].split(",")) + "== next")
       end
     end
     return 0

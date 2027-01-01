@@ -15,6 +15,7 @@ struct Native
   gives: String
   makes: Bool
   shares: Bool
+  fails: Bool
   reads: Bool
   changes: Bool
 end
@@ -36,6 +37,7 @@ def new_natives -> Native[]
         gives: p[5],
         makes: does.includes?("m"),
         shares: does.includes?("s"),
+        fails: does.includes?("f"),
         reads: does.includes?("R") or does.includes?("V"),
         changes: does.includes?("C")
     )
@@ -93,25 +95,25 @@ def _lines -> String[]
     "CALLS getenv 1 getenv s p mR",
     "CALLS hasenv 1 hasenv s b R",
     "CALLS mkdir_p 1 mkdir_p s n fC",
-    "ONE WRITE_BYTES 0 file_write_bytes sa n fC",
-    "ONE APPEND_BYTES 0 file_append_bytes sa n fC",
-    "ONE QUOTE 0 str_quote s s m",
     "ONE REPEAT 0 str_repeat si s mf",
     "ONE READ_INT 0 str_int s i f",
     "ONE READ_FLOAT 0 str_float s f f",
     "ONE CHR 0 int_chr i s mf",
+    "ONE CBRT 0 cbrt f f -",
     "ONE GCD 0 gcd ii i f",
     "ONE LCM 0 lcm ii i f",
-    "ONE CBRT 0 cbrt f f -",
     "ONE RANDOM 0 random - f V",
     "ONE TO_BASE 0 int_base ii s mf",
     "ONE ROUND_TO 0 round_to fib f -",
-    "ONE SAME 0 array_same aai b -",
     "ONE JOIN 0 array_text asi s m",
+    "ONE SAME 0 array_same aai b -",
     "ONE TAKE 0 array_take xi x msf",
     "ONE DROP 0 array_drop xi x msf",
     "ONE SLICE 0 array_slice xii x ms",
     "ONE REVERSE 0 array_reverse x x ms",
-    "ONE ADD 0 array_add xx x ms"
+    "ONE ADD 0 array_add xx x ms",
+    "ONE WRITE_BYTES 0 file_write_bytes sa n fC",
+    "ONE APPEND_BYTES 0 file_append_bytes sa n fC",
+    "ONE QUOTE 0 str_quote s s m"
   ]
 end

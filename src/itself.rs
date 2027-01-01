@@ -8,7 +8,7 @@ use std::process::Command;
 use crate::ast::*;
 use crate::diag::{Diag, Span};
 use crate::json::json_str;
-use crate::{build, fmt, lexer, parser, source};
+use crate::{build, codegen, fmt, lexer, parser, source};
 
 mod typed;
 
@@ -346,17 +346,30 @@ fn programs(folder: &Path, to: &mut Vec<PathBuf>) {
     }
 }
 
-/// The compiler in Zeus, compiled by this one.
-fn made(folder: &Path) -> PathBuf {
+/// The compiler in Zeus, compiled by this one, in a folder that goes away with it.
+struct Made {
+    folder: PathBuf,
+    exe: PathBuf,
+}
+
+impl Drop for Made {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
+}
+
+fn made(what: &str) -> Made {
+    let folder = std::env::temp_dir().join(format!("zeus-itself-{what}-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
     let main = root("compiler/main.zs");
     let (src, prog, diags) = source::load(main.to_str().unwrap(), &Default::default()).unwrap();
     assert!(diags.is_empty(), "{}", crate::diag::render_all(&src, &diags, false));
     let module =
         crate::check::check(&src, &prog).unwrap_or_else(|d| panic!("{}", crate::diag::render_all(&src, &d, false)));
-    let out = folder.join("zeus-in-zeus").with_extension(std::env::consts::EXE_EXTENSION);
+    let exe = folder.join("zeus-in-zeus").with_extension(std::env::consts::EXE_EXTENSION);
     let opts = build::Options { overflow: true, native: false, lib: false, debug: false, fast: true };
-    build::compile_to(&module, &src, &main, &out, &opts).unwrap();
-    out
+    build::compile_to(&module, &src, &main, &exe, &opts).unwrap();
+    Made { folder, exe }
 }
 
 /// Numbers below the one it is given, always the same ones for a seed.
@@ -451,6 +464,60 @@ fn altered(text: &str, seed: u64) -> String {
     out
 }
 
+/// The same program with other operators and other numbers. Most of them are right,
+/// and loops do not check the same things before their first turn.
+fn turned(text: &str, seed: u64) -> String {
+    const KINDS: [&[&str]; 7] = [
+        &["+", "-", "*"],
+        &["<", "<=", ">", ">="],
+        &["==", "!="],
+        &["&", "|", "^"],
+        &["<<", ">>"],
+        &["and", "or"],
+        &["+=", "-=", "*="],
+    ];
+    const NUMBERS: [&str; 16] = [
+        "0",
+        "1",
+        "2",
+        "3",
+        "7",
+        "8",
+        "16",
+        "63",
+        "255",
+        "1000",
+        "65536",
+        "2147483647",
+        "4294967295",
+        "4294967296",
+        "4611686018427387904",
+        "9223372036854775807",
+    ];
+    let mut pick = numbers(seed ^ 0x7a9e ^ text.len() as u64);
+    let mut words: Vec<String> = text.split(' ').map(String::from).collect();
+    let number = |w: &str| w.len() < 19 && w.trim_end_matches(['\n', ')', ']', ',']).parse::<u32>().is_ok();
+    let at: Vec<usize> = (0..words.len())
+        .filter(|i| {
+            number(&words[*i]) || KINDS.iter().any(|k| k.contains(&words[*i].as_str())) || words[*i].contains("..")
+        })
+        .collect();
+    for _ in 0..if at.is_empty() { 0 } else { 1 + pick(6) } {
+        let w = &mut words[at[pick(at.len())]];
+        if let Some(kind) = KINDS.iter().find(|k| k.contains(&w.as_str())) {
+            *w = kind[pick(kind.len())].into();
+        } else if w.contains("...") {
+            *w = w.replace("...", "..");
+        } else if w.contains("..") {
+            *w = w.replace("..", "...");
+        } else {
+            let digits = w.bytes().take_while(u8::is_ascii_digit).count();
+            w.replace_range(..digits, NUMBERS[pick(NUMBERS.len())]);
+        }
+    }
+    words.join(" ")
+}
+
 /// The same text with a piece missing, twice, or with something else in it.
 fn damaged(text: &str, seed: u64) -> String {
     let mut pick = numbers(seed ^ text.len() as u64);
@@ -521,8 +588,12 @@ fn samples(more: impl Fn(&str, u64) -> Vec<(String, String)>) -> Vec<Sample> {
         programs(&root(f), &mut files);
     }
     let mut all = Vec::new();
-    // `ZEUS_DAMAGED=100` makes more of them.
-    let count = std::env::var("ZEUS_DAMAGED").ok().and_then(|n| n.parse().ok()).unwrap_or(4);
+    // `ZEUS_DAMAGED=100` makes more of them. A compiler that is not optimised is slow.
+    let count = std::env::var("ZEUS_DAMAGED").ok().and_then(|n| n.parse().ok()).unwrap_or(if cfg!(debug_assertions) {
+        1
+    } else {
+        4
+    });
     for f in &files {
         let text = std::fs::read_to_string(f).unwrap();
         // The programs of the past are like those of today.
@@ -538,7 +609,8 @@ fn samples(more: impl Fn(&str, u64) -> Vec<(String, String)>) -> Vec<Sample> {
 /// What the compiler in Zeus writes for these programs. One that stops it stops it
 /// alone.
 fn said(exe: &Path, args: &[&str], files: &[PathBuf]) -> Vec<String> {
-    let out = Command::new(exe).args(args).args(files).output().unwrap();
+    let here = std::env::current_dir().unwrap();
+    let out = Command::new(exe).args(args).args(files).env("PWD", here).output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
     let all: Vec<&str> = text.split("== next\n").collect();
     if all.len() == files.len() + 1 {
@@ -552,17 +624,15 @@ fn said(exe: &Path, args: &[&str], files: &[PathBuf]) -> Vec<String> {
 
 /// The compiler in Zeus has to write with `args` what `want` gives for the same
 /// file.
-fn compare(what: &str, args: &[&str], samples: &[Sample], want: impl Fn(&Path) -> String + Sync) {
-    let folder = std::env::temp_dir().join(format!("zeus-itself-{what}-{}", std::process::id()));
-    std::fs::create_dir_all(&folder).unwrap();
-    let exe = made(&folder);
-    let keep = std::env::temp_dir().join(format!("zeus-itself-{what}.zs"));
+fn compare(made: &Made, args: &[&str], samples: &[Sample], want: impl Fn(&Path) -> String + Sync) {
+    let keep = std::env::temp_dir().join(format!("zeus-itself-{}.zs", args[0]));
     // The files of the compiler are the longest ones, and come one after the other.
     let next = std::sync::atomic::AtomicUsize::new(0);
+    let code = std::sync::atomic::AtomicUsize::new(0);
     let some: Vec<&[Sample]> = samples.chunks(25).collect();
     let work = |n: usize| {
         // Always the same files: thousands of them would fill a small disk.
-        let folder = folder.join(n.to_string());
+        let folder = made.folder.join(n.to_string());
         std::fs::create_dir_all(&folder).unwrap();
         let mut wrong = Vec::new();
         while let Some(some) = some.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
@@ -575,8 +645,9 @@ fn compare(what: &str, args: &[&str], samples: &[Sample], want: impl Fn(&Path) -
                 }
             };
             let files: Vec<PathBuf> = some.iter().enumerate().map(place).collect();
-            for ((s, file), got) in some.iter().zip(&files).zip(said(&exe, args, &files)) {
+            for ((s, file), got) in some.iter().zip(&files).zip(said(&made.exe, args, &files)) {
                 let want = want(file);
+                code.fetch_add(want.starts_with("%str") as usize, std::sync::atomic::Ordering::Relaxed);
                 if got != want {
                     let at = got.lines().zip(want.lines()).find(|(a, b)| a != b);
                     let _ = std::fs::copy(file, &keep);
@@ -593,8 +664,7 @@ fn compare(what: &str, args: &[&str], samples: &[Sample], want: impl Fn(&Path) -
         let all: Vec<_> = (0..8).map(start).collect();
         all.into_iter().flat_map(|t| t.join().unwrap()).collect()
     });
-    std::fs::remove_dir_all(&folder).unwrap();
-    println!("{} texts", samples.len());
+    println!("{}: {} texts, {} with code", args.join(" "), samples.len(), code.into_inner());
     let all = samples.len();
     assert!(wrong.is_empty(), "{} of {all} are not the same\n{:.9000}", wrong.len(), wrong.join("\n\n"));
 }
@@ -608,7 +678,7 @@ fn reads_like_the_one_in_zeus() {
         out.push(("untidy".into(), untidy(text, text.len() as u64)));
         out
     });
-    compare("tree", &["tree"], &all, |file| tree(&std::fs::read_to_string(file).unwrap()));
+    compare(&made("tree"), &["tree"], &all, |file| tree(&std::fs::read_to_string(file).unwrap()));
 }
 
 /// The checker in Zeus gives the same types, or the same mistakes, to every program
@@ -620,7 +690,9 @@ fn checks_like_the_one_in_zeus() {
         let count = if text.contains("import \"") { 0 } else { count };
         (0..count).map(|seed| (format!("altered {seed}"), altered(text, seed))).collect()
     });
-    compare("typed", &["typed", root("src").to_str().unwrap()], &all, |file| typed_text(file.to_str().unwrap()));
+    let own = root("src");
+    let args = ["typed", own.to_str().unwrap()];
+    compare(&made("typed"), &args, &all, |file| typed_text(file.to_str().unwrap()));
 }
 
 /// What `main.zs` writes for `typed`: the program once checked, or its mistakes.
@@ -630,6 +702,53 @@ fn typed_text(path: &str) -> String {
         crate::tests::keep(&mut prog);
         match crate::check::check_types(&src, &prog) {
             Ok(m) => return typed::module(&m),
+            Err(all) => diags = all,
+        }
+    }
+    diags.iter().map(diag).collect()
+}
+
+/// The generator in Zeus writes the same LLVM IR for every program here, and for
+/// those that are altered too.
+#[test]
+fn compiles_like_the_one_in_zeus() {
+    let wanted = std::env::var("ZEUS_HOW");
+    let ways = ["fast", "", "fast,wasm", "debug", "fast,wrap", "fast,wasm,threads", "fast,units"];
+    let made = made("ir");
+    // The first way has the most to get wrong.
+    for how in ways.iter().filter(|w| wanted.as_ref().is_ok_and(|x| x == **w) || wanted.is_err()) {
+        let all = samples(|text, count| {
+            let count = if text.contains("import \"") { 0 } else { count };
+            let count = if *how == "fast" { count } else { count.div_ceil(4) };
+            let more = (0..count).map(|seed| (format!("turned {seed}"), turned(text, seed)));
+            let wrong = (0..if *how == "fast" { count } else { 0 }).map(|s| (format!("altered {s}"), altered(text, s)));
+            more.chain(wrong).collect()
+        });
+        let (own, turned_on) = (root("src"), format!("{how},{}", std::env::consts::ARCH));
+        let args = ["ir", own.to_str().unwrap(), &turned_on];
+        compare(&made, &args, &all, |file| ir_text(file.to_str().unwrap(), how));
+    }
+}
+
+/// What `main.zs` writes for `ir`: the program for LLVM, or its mistakes.
+fn ir_text(path: &str, how: &str) -> String {
+    let (src, mut prog, mut diags) = source::load(path, &Default::default()).unwrap();
+    if diags.is_empty() {
+        crate::tests::keep(&mut prog);
+        match crate::check::check_types(&src, &prog) {
+            Ok(m) => {
+                let on = |name: &str| how.split(',').any(|h| h == name);
+                let (wasm, threads) = (on("wasm"), on("threads"));
+                let opts =
+                    codegen::Options { overflow: !on("wrap"), debug: on("debug"), fast: on("fast"), wasm, threads };
+                if (threads || !wasm) && !crate::card::all(&m).is_empty() {
+                    return "the graphics card\n".into();
+                }
+                if on("units") {
+                    return codegen::units(&m, &src, &opts).join("== unit\n");
+                }
+                return codegen::generate(&m, &src, &opts);
+            }
             Err(all) => diags = all,
         }
     }

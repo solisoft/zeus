@@ -1245,8 +1245,19 @@ def _same_number(c: Checker, r: Int, name: String, given: Int, at: Span) -> Int
 
     count?(c, "`to_f16`", 0, given, at)
     r = coerce(c, r, FLOAT) unless whole
-    # A `Float32` is not written as one any more.
-    return moved(c, coerce(c, r, FLOAT16), at) if whole or real and ty == FLOAT
+    # It is known by now if it was computed from numbers that are written.
+    known = false
+    match form_of(c, r)
+      TForm.Int(_) => begin
+        known = true
+      end
+      TForm.Float(_) => begin
+        known = true
+      end
+      _ => begin
+      end
+    end
+    return moved(c, coerce(c, r, FLOAT16), at) if known
     return plain(c, TForm.Builtin(Builtin.ToFloat, [r]), FLOAT16, at)
   when "to_f32"
     return -1 if ty == FLOAT and not real
