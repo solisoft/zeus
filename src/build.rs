@@ -54,8 +54,12 @@ pub struct Scratch(pub PathBuf);
 
 impl Scratch {
     pub fn new() -> Result<Self, String> {
+        // Several threads make one at the same time, and the clock of macOS only
+        // counts microseconds.
+        static MADE: AtomicUsize = AtomicUsize::new(0);
+        let made = MADE.fetch_add(1, Ordering::Relaxed);
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
-        let dir = std::env::temp_dir().join(format!("zeus-{}-{nanos}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("zeus-{}-{nanos}-{made}", std::process::id()));
         std::fs::create_dir(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
         Ok(Scratch(dir))
     }
@@ -657,7 +661,17 @@ fn manifest(m: &Module, src: &Sources, name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::gets_clang;
+    use super::{Scratch, gets_clang};
+
+    /// `zeus test` builds its files at the same time, each in a folder.
+    #[test]
+    fn threads_do_not_share_a_folder() {
+        std::thread::scope(|s| {
+            let make = || (0..100).map(|_| Scratch::new()).collect::<Vec<_>>();
+            let all: Vec<_> = (0..8).map(|_| s.spawn(make)).collect();
+            assert!(all.into_iter().flat_map(|t| t.join().unwrap()).all(|made| made.is_ok()));
+        });
+    }
 
     #[test]
     fn says_how_to_install_clang() {

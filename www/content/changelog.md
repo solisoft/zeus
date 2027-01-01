@@ -2,6 +2,10 @@
 
 What each version brings, the newest first.
 
+## After 1.4.0, not released yet
+
+- On macOS, `zeus test` on a folder could stop with "cannot create … File exists", when two files were built in the same microsecond.
+
 ## 1.4.0, January 1, 2027
 
 A program can start others, a function can be proved to change nothing, Ruby loads a library of Zeus, and a small library trains models.

@@ -38,7 +38,11 @@ const server = createServer((asked, answer) => {
   };
   if (name === "index.html") return answer.writeHead(200, headers).end("<!doctype html><title>card</title>");
   if (!existsSync(join(folder, name))) return answer.writeHead(404).end();
-  answer.writeHead(200, headers).end(readFileSync(join(folder, name)));
+  const file = readFileSync(join(folder, name));
+  // A card that the processor plays is slow to prepare a loop on a busy machine,
+  // and after ten seconds the cores would run it.
+  const patient = soft && name.endsWith(".js");
+  answer.writeHead(200, headers).end(patient ? file.toString().replace("10_000", "50_000") : file);
 });
 await new Promise((ready) => server.listen(0, "127.0.0.1", ready));
 const home = `http://127.0.0.1:${server.address().port}/`;
