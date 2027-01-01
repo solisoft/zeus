@@ -14,9 +14,11 @@ import "./structs.zs"
 import "./methods.zs"
 import "./stmts.zs"
 import "./blocks.zs"
+import "./lexer.zs"
+import "./json.zs"
 
 # More would not help to understand the mistake.
-const SHOWN = 3
+const _SHOWN = 3
 
 # ---- enums ------------------------------------------------------------------
 
@@ -91,13 +93,6 @@ def _size_rank(ty: Int) -> Int
   when INT32, FLOAT32 then 2
   else 3
   end
-end
-
-def place_in(all: Int[], one: Int) -> Int
-  for k in 0...all.length
-    return k if all[k] == one
-  end
-  0
 end
 
 # `Shape.Circle(2.0)`
@@ -285,7 +280,7 @@ struct Seen
 end
 
 # A way of a `match`: its test, or -1, and its lines.
-struct Way
+struct Taking
   test: Int
   body: Int[]
 end
@@ -300,7 +295,7 @@ def matching(c: Checker, on: Int, arms: Arm[], at: Span, out: Int[])
   # What the arms so far take: one shape in each row.
   let above: Int[][] = []
   no_nil = false
-  let made: Way[] = []
+  let made: Taking[] = []
   let after_: Int[]? = nil
   for arm in arms
     seen = Seen.new([], [])
@@ -383,7 +378,7 @@ def matching(c: Checker, on: Int, arms: Arm[], at: Span, out: Int[])
         after_ = only_in(after_, known)
       end
     end
-    made.push(Way.new(test, body))
+    made.push(Taking.new(test, body))
   end
   c.now[0].known = after_ if after_ != nil
   _forgotten(c, all, above, ty, Span.new(at.start, expr_at(c, on).stop)) if sound
@@ -412,7 +407,7 @@ end
 
 def _forgotten(c: Checker, all: Shapes, above: Int[][], ty: Int, at: Span)
   let missing: String[] = []
-  while missing.length <= SHOWN
+  while missing.length <= _SHOWN
     row = _left(c, all, above, _any(all, 1), [ty])
     break if row == nil
 
@@ -428,8 +423,8 @@ def _forgotten(c: Checker, all: Shapes, above: Int[][], ty: Int, at: Span)
     return
   end
   and_ = ""
-  and_ = " and others" if missing.length > SHOWN
-  names = missing.slice(0, [missing.length, SHOWN].min).map { |m| "`#{m}`" }
+  and_ = " and others" if missing.length > _SHOWN
+  names = missing.slice(0, [missing.length, _SHOWN].min).map { |m| "`#{m}`" }
   help = "add an arm, `#{first} => …`, or `_ => …` for all the others"
   err_help(c, "E0216", at, "this `match` forgets #{names.join(", ")}#{and_}", help)
 end

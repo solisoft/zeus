@@ -10,6 +10,7 @@ import "./exprs.zs"
 import "./absent.zs"
 import "./stmts.zs"
 import "./blocks.zs"
+import "./parallel.zs"
 
 # Names that no program can write: the values an assertion was given.
 const GOT = "(got)"
@@ -213,27 +214,21 @@ end
 
 # `assert_raises("fragment") do … end` gives the message of the error.
 def _raises(c: Checker, args: Int[], at: Span, out: Int[]) -> Int
-  let names: Name[] = []
   let body: Int[] = []
-  block_ = false
   match c.tree.exprs[args[-1]].form
     ExprForm.Block(vars, lines) => begin
-      names = vars
       body = lines
-      block_ = true
+      unless vars.empty?
+        err(c, "E0203", name_at(vars[0]), "the block of `assert_raises` takes no argument")
+      end
     end
     _ => begin
+      for a in args
+        expr(c, a, NONE)
+      end
+      help = "write `assert_raises(\"part of the message\") do … end`"
+      return refuse_help(c, "E0203", at, "`assert_raises` takes a block", help)
     end
-  end
-  unless block_
-    for a in args
-      expr(c, a, NONE)
-    end
-    help = "write `assert_raises(\"part of the message\") do … end`"
-    return refuse_help(c, "E0203", at, "`assert_raises` takes a block", help)
-  end
-  unless names.empty?
-    err(c, "E0203", name_at(names[0]), "the block of `assert_raises` takes no argument")
   end
   for s in body
     way = leaves_by(c.tree, s, ["break", "next"])

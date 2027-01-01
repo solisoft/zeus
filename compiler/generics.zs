@@ -13,6 +13,7 @@ import "./structs.zs"
 import "./methods.zs"
 import "./blocks.zs"
 import "./check.zs"
+import "./kept.zs"
 
 # More versions than that come from a function that calls itself with a larger
 # type each time.

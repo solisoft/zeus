@@ -11,6 +11,7 @@ import "./exprs.zs"
 import "./places.zs"
 import "./absent.zs"
 import "./stmts.zs"
+import "./generics.zs"
 
 const STRAY = "nothing takes a block here"
 
@@ -37,31 +38,44 @@ end
 # The same statements, whose last expression is the value of a block, in each
 # way.
 def ending(t: Tree, body: Int[]) -> Int[]
+  _with_last(t, body, true)
+end
+
+# The same for a function, which returns it.
+def returning(t: Tree, body: Int[]) -> Int[]
+  _with_last(t, body, false)
+end
+
+def _with_last(t: Tree, body: Int[], gives: Bool) -> Int[]
   return body if body.empty?
 
   out = body.slice(0, body.length - 1)
-  out.push(_ended(t, body[body.length - 1]))
+  out.push(_ended(t, body[body.length - 1], gives))
   out
 end
 
-def _ended(t: Tree, id: Int) -> Int
+def _ended(t: Tree, id: Int, gives: Bool) -> Int
   s = t.stmts[id]
   form = match s.form
     StmtForm.Value(e) => begin
       return id if _diverges?(t, e)
 
-      StmtForm.Give(e)
+      if gives
+        StmtForm.Give(e)
+      else
+        StmtForm.Return(e)
+      end
     end
-    StmtForm.If(cond, yes, no) => StmtForm.If(cond, ending(t, yes), ending(t, no)),
+    StmtForm.If(cond, yes, no) => StmtForm.If(cond, _with_last(t, yes, gives), _with_last(t, no, gives)),
     StmtForm.Match(on, arms) => begin
-      StmtForm.Match(on, arms.map { |a| Arm.new(a.pats, a.guard, ending(t, a.body)) })
+      StmtForm.Match(on, arms.map { |a| Arm.new(a.pats, a.guard, _with_last(t, a.body, gives)) })
     end
-    StmtForm.Arena(body) => StmtForm.Arena(ending(t, body)),
-    StmtForm.Group(body) => StmtForm.Group(ending(t, body)),
+    StmtForm.Arena(body) => StmtForm.Arena(_with_last(t, body, gives)),
+    StmtForm.Group(body) => StmtForm.Group(_with_last(t, body, gives)),
     StmtForm.Try(body, caught, last) => begin
       let other: Catch? = nil
-      other = Catch.new(caught.name, ending(t, caught.body)) if caught != nil
-      StmtForm.Try(ending(t, body), other, last)
+      other = Catch.new(caught.name, _with_last(t, caught.body, gives)) if caught != nil
+      StmtForm.Try(_with_last(t, body, gives), other, last)
     end
     _ => return id,
   end
@@ -245,11 +259,12 @@ def only_first_items(c: Checker, each: Int, out: Int[])
     TStmtForm.ForEach(v, index, arr, body) => begin
       if _resizes?(c, body)
         at = at_of(c, arr)
-        arr = hold(c, arr, out)
-        len = hold(c, length_of(c, arr, at), out)
-        index = new_var(c, "", INT, nowhere(), SetBy.Loop) if index < 0
-        turns = [_stop_after(c, index, len, at)] + body
-        out.push(add_stmt(c, TStmtForm.ForEach(v, index, arr, turns)))
+        items = hold(c, arr, out)
+        len = hold(c, length_of(c, items, at), out)
+        i = index
+        i = new_var(c, "", INT, nowhere(), SetBy.Loop) if i < 0
+        turns = [_stop_after(c, i, len, at)] + body
+        out.push(add_stmt(c, TStmtForm.ForEach(v, i, items, turns)))
         return
       end
     end
@@ -339,8 +354,9 @@ def give(c: Checker, e: Int, out: Int[])
   if caller
     match to
       Give.Caller(ret, deep, all) => begin
-        ret = ty_of(c, value) if ret < 0
-        c.now[0].give = Give.Caller(ret, deep, join_regions(all, reg))
+        gives = ret
+        gives = ty_of(c, value) if ret < 0
+        c.now[0].give = Give.Caller(gives, deep, join_regions(all, reg))
       end
       _ => begin
       end

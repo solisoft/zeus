@@ -10,6 +10,8 @@ use crate::diag::{Diag, Span};
 use crate::json::json_str;
 use crate::{build, fmt, lexer, parser, source};
 
+mod typed;
+
 struct Shower(String);
 
 impl Shower {
@@ -385,6 +387,70 @@ fn untidy(text: &str, seed: u64) -> String {
     out
 }
 
+/// The same program with other names, types, values or lines. Most of them can be
+/// read, and are wrong.
+fn altered(text: &str, seed: u64) -> String {
+    let mut pick = numbers(seed ^ 0xa17e ^ text.len() as u64);
+    let mut out = text.to_string();
+    for _ in 0..1 + pick(2) {
+        let mut lines: Vec<&str> = out.split('\n').collect();
+        let (a, b) = (pick(lines.len()), pick(lines.len()));
+        let moved = match pick(10) {
+            0 => Some(lines.remove(a)),
+            1 => {
+                lines.insert(b, lines[a]);
+                None
+            }
+            2 => {
+                lines.swap(a, b);
+                None
+            }
+            _ => Some(""),
+        };
+        if moved != Some("") {
+            out = lines.join("\n");
+            continue;
+        }
+        // The words, the numbers and the texts of the program, and what else
+        // could be there.
+        let mut all: Vec<(usize, &str)> = Vec::new();
+        let mut from = 0;
+        while from < out.len() {
+            let rest = &out[from..];
+            let word = |c: char| c.is_alphanumeric() || c == '_';
+            let size = match rest.chars().next().unwrap() {
+                '"' => rest[1..].find(['"', '\n']).map_or(rest.len(), |n| n + 2),
+                '#' => rest.find('\n').unwrap_or(rest.len()),
+                c if word(c) => rest.find(|c| !word(c)).unwrap_or(rest.len()),
+                c => c.len_utf8(),
+            };
+            if size > 1 || rest.starts_with(word) {
+                all.push((from, &rest[..size]));
+            }
+            from += size;
+        }
+        all.retain(|(_, w)| !w.starts_with('#') && !w.contains('\n'));
+        if all.is_empty() {
+            continue;
+        }
+        let kind = |w: &str| match w.chars().next() {
+            Some('"' | '0'..='9') => 0,
+            Some(c) if c.is_uppercase() => 1,
+            _ => 2,
+        };
+        let (at, old) = all[pick(all.len())];
+        let others = match kind(old) {
+            0 => &["0", "-1", "300", "1.5", "\"a\"", "nil", "true", "[]", "{}", "[1, 2]", "2.5.to_f32"][..],
+            1 => &["Int", "Float", "Bool", "String", "Byte", "Int32", "Float32", "Float16", "Int[]", "Float?", "Void"],
+            _ => &["and", "or", "not", "return", "x", "self", "length", "nil", "throw", "push", "map"],
+        };
+        let same: Vec<&str> = all.iter().map(|w| w.1).filter(|w| kind(w) == kind(old)).collect();
+        let new = if pick(3) == 0 { others[pick(others.len())] } else { same[pick(same.len())] }.to_string();
+        out.replace_range(at..at + old.len(), &new);
+    }
+    out
+}
+
 /// The same text with a piece missing, twice, or with something else in it.
 fn damaged(text: &str, seed: u64) -> String {
     let mut pick = numbers(seed ^ text.len() as u64);
@@ -441,65 +507,131 @@ fn damaged(text: &str, seed: u64) -> String {
     out
 }
 
-/// The lexer, the parser and the formatter in Zeus do with every program here
-/// what these do, and with those that are untidy or damaged too.
-#[test]
-fn reads_like_the_one_in_zeus() {
-    let folder = std::env::temp_dir().join(format!("zeus-itself-{}", std::process::id()));
-    std::fs::create_dir_all(&folder).unwrap();
-    let exe = made(&folder);
+/// A program of the repository, or this one in its place.
+struct Sample {
+    name: String,
+    text: Option<String>,
+}
+
+/// Every program here, each with what `more` makes of its text. The second number
+/// it is given is how many of them are wanted.
+fn samples(more: impl Fn(&str, u64) -> Vec<(String, String)>) -> Vec<Sample> {
     let mut files = Vec::new();
     for f in ["bench", "compiler", "examples", "ruby", "src", "tests"] {
         programs(&root(f), &mut files);
     }
-    let mut texts: Vec<(String, String)> = Vec::new();
+    let mut all = Vec::new();
     // `ZEUS_DAMAGED=100` makes more of them.
     let count = std::env::var("ZEUS_DAMAGED").ok().and_then(|n| n.parse().ok()).unwrap_or(4);
     for f in &files {
         let text = std::fs::read_to_string(f).unwrap();
         // The programs of the past are like those of today.
-        let more = if f.to_str().unwrap().contains("past") { count.min(1) } else { count };
+        let count = if f.to_str().unwrap().contains("past") { count.min(1) } else { count };
         let name = f.strip_prefix(root("")).unwrap().display().to_string();
-        texts.extend((0..more).map(|seed| (format!("{name}, damaged {seed}"), damaged(&text, seed))));
-        texts.push((format!("{name}, untidy"), untidy(&text, text.len() as u64)));
-        texts.push((name, text));
+        let made = more(&text, count).into_iter();
+        all.extend(made.map(|(what, text)| Sample { name: format!("{name}, {what}"), text: Some(text) }));
+        all.push(Sample { name, text: None });
     }
-    let threads = 8;
-    let parts: Vec<&[(String, String)]> = texts.chunks(texts.len().div_ceil(threads)).collect();
-    let wrong: Vec<String> = std::thread::scope(|s| {
-        let work = |(n, part): (usize, &[(String, String)])| {
-            let folder = folder.join(n.to_string());
-            std::fs::create_dir_all(&folder).unwrap();
-            let mut wrong = Vec::new();
-            for some in part.chunks(100) {
-                // Always the same files: thousands of them would fill a small disk.
-                let names: Vec<_> = (0..some.len()).map(|i| folder.join(format!("{i}.zs"))).collect();
-                names.iter().zip(some).for_each(|(n, (_, t))| std::fs::write(n, t).unwrap());
-                let out = Command::new(&exe).arg("tree").args(&names).output().unwrap();
-                let said = String::from_utf8_lossy(&out.stdout).into_owned();
-                let said: Vec<&str> = said.split("== next\n").collect();
-                for (i, (name, text)) in some.iter().enumerate() {
-                    let want = tree(text);
-                    let got = said.get(i).copied().unwrap_or("");
-                    if got != want {
-                        let at = got.lines().zip(want.lines()).find(|(a, b)| a != b);
-                        let err = String::from_utf8_lossy(&out.stderr);
-                        let keep = std::env::temp_dir().join("zeus-itself-wrong.zs");
-                        let _ = std::fs::write(&keep, text);
-                        wrong.push(format!("{name}:\n{at:?}\n{err}(the text is in {})", keep.display()));
-                    }
+    all
+}
+
+/// What the compiler in Zeus writes for these programs. One that stops it stops it
+/// alone.
+fn said(exe: &Path, args: &[&str], files: &[PathBuf]) -> Vec<String> {
+    let out = Command::new(exe).args(args).args(files).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    let all: Vec<&str> = text.split("== next\n").collect();
+    if all.len() == files.len() + 1 {
+        return all[..files.len()].iter().map(|s| s.to_string()).collect();
+    }
+    if files.len() == 1 {
+        return vec![format!("it stops: {}", String::from_utf8_lossy(&out.stderr))];
+    }
+    files.iter().flat_map(|f| said(exe, args, std::slice::from_ref(f))).collect()
+}
+
+/// The compiler in Zeus has to write with `args` what `want` gives for the same
+/// file.
+fn compare(what: &str, args: &[&str], samples: &[Sample], want: impl Fn(&Path) -> String + Sync) {
+    let folder = std::env::temp_dir().join(format!("zeus-itself-{what}-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let exe = made(&folder);
+    let keep = std::env::temp_dir().join(format!("zeus-itself-{what}.zs"));
+    // The files of the compiler are the longest ones, and come one after the other.
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let some: Vec<&[Sample]> = samples.chunks(25).collect();
+    let work = |n: usize| {
+        // Always the same files: thousands of them would fill a small disk.
+        let folder = folder.join(n.to_string());
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut wrong = Vec::new();
+        while let Some(some) = some.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+            let place = |(i, s): (usize, &Sample)| match &s.text {
+                None => root(&s.name),
+                Some(text) => {
+                    let file = folder.join(format!("{i}.zs"));
+                    std::fs::write(&file, text).unwrap();
+                    file
+                }
+            };
+            let files: Vec<PathBuf> = some.iter().enumerate().map(place).collect();
+            for ((s, file), got) in some.iter().zip(&files).zip(said(&exe, args, &files)) {
+                let want = want(file);
+                if got != want {
+                    let at = got.lines().zip(want.lines()).find(|(a, b)| a != b);
+                    let _ = std::fs::copy(file, &keep);
+                    wrong.push(format!("{}:\n{at:?}\n(the text is in {})", s.name, keep.display()));
                 }
             }
-            wrong
-        };
-        let all: Vec<_> = parts
-            .into_iter()
-            .enumerate()
-            .map(|p| std::thread::Builder::new().stack_size(64 << 20).spawn_scoped(s, move || work(p)).unwrap())
-            .collect();
+        }
+        wrong
+    };
+    let wrong: Vec<String> = std::thread::scope(|s| {
+        let work = &work;
+        let start =
+            move |n: usize| std::thread::Builder::new().stack_size(64 << 20).spawn_scoped(s, move || work(n)).unwrap();
+        let all: Vec<_> = (0..8).map(start).collect();
         all.into_iter().flat_map(|t| t.join().unwrap()).collect()
     });
     std::fs::remove_dir_all(&folder).unwrap();
-    println!("{} texts", texts.len());
-    assert!(wrong.is_empty(), "{} of {} are read otherwise\n{:.9000}", wrong.len(), texts.len(), wrong.join("\n\n"));
+    println!("{} texts", samples.len());
+    let all = samples.len();
+    assert!(wrong.is_empty(), "{} of {all} are not the same\n{:.9000}", wrong.len(), wrong.join("\n\n"));
+}
+
+/// The lexer, the parser and the formatter in Zeus do with every program here
+/// what these do, and with those that are untidy or damaged too.
+#[test]
+fn reads_like_the_one_in_zeus() {
+    let all = samples(|text, count| {
+        let mut out: Vec<_> = (0..count).map(|seed| (format!("damaged {seed}"), damaged(text, seed))).collect();
+        out.push(("untidy".into(), untidy(text, text.len() as u64)));
+        out
+    });
+    compare("tree", &["tree"], &all, |file| tree(&std::fs::read_to_string(file).unwrap()));
+}
+
+/// The checker in Zeus gives the same types, or the same mistakes, to every program
+/// here, and to those that are altered too.
+#[test]
+fn checks_like_the_one_in_zeus() {
+    let all = samples(|text, count| {
+        // Alone in a folder, it would not find the files that it needs.
+        let count = if text.contains("import \"") { 0 } else { count };
+        (0..count).map(|seed| (format!("altered {seed}"), altered(text, seed))).collect()
+    });
+    compare("typed", &["typed", root("src").to_str().unwrap()], &all, |file| typed_text(file.to_str().unwrap()));
+}
+
+/// What `main.zs` writes for `typed`: the program once checked, or its mistakes.
+fn typed_text(path: &str) -> String {
+    let (src, mut prog, mut diags) = source::load(path, &Default::default()).unwrap();
+    if diags.is_empty() {
+        crate::tests::keep(&mut prog);
+        match crate::check::check_types(&src, &prog) {
+            Ok(m) => return typed::module(&m),
+            Err(all) => diags = all,
+        }
+    }
+    diags.iter().map(diag).collect()
 }

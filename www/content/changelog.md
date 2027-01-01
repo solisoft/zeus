@@ -2,6 +2,11 @@
 
 What each version brings, the newest first.
 
+## After 1.4.1, not released yet
+
+- "`area` is a method of Square" names the first type of the program that has it. When several had one, the answer changed from one run to the next.
+- The [compiler in Zeus](/docs/internals#a-compiler-in-zeus) has the checker too.
+
 ## 1.4.1, January 1, 2027
 
 A repair for macOS, and a faster binding for Ruby.

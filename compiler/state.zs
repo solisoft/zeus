@@ -120,6 +120,12 @@ struct Kept
   maker: Int
 end
 
+# A call to an exported function.
+struct KeptCall
+  fn_: Int
+  at: Span
+end
+
 struct Now
   # The function being checked, or -1 for the program itself.
   here: Int
@@ -192,7 +198,7 @@ struct Checker
   # What the function being checked uses: the variable, and who makes it.
   kept_here: Filled[]
   # The calls to an exported function that would be wrong if it kept something.
-  kept_calls: Filled[]
+  kept_calls: KeptCall[]
   # The functions of the runtime.
   natives: Native[]
 end
@@ -567,6 +573,14 @@ end
 
 def not_in(a: Int[], b: Int[]) -> Int[]
   a.filter { |v| not b.includes?(v) }
+end
+
+# Where a number is in an array, or -1.
+def place_in(all: Int[], one: Int) -> Int
+  for k in 0...all.length
+    return k if all[k] == one
+  end
+  -1
 end
 
 # ---- a name for another -----------------------------------------------------

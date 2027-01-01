@@ -15,7 +15,7 @@ import "./numbers.zs"
 import "./blocks.zs"
 import "./choose.zs"
 import "./library.zs"
-import "./system.zs"
+import "./kept.zs"
 import "./json.zs"
 import "./lanes.zs"
 import "./asserts.zs"
@@ -1030,7 +1030,7 @@ def _method(c: Checker, recv: Int, name: String, name_at: Span, args: Arg[], hin
   extreme = name == "min" or name == "max"
   match c.tree.exprs[recv].form
     ExprForm.Array(items) => begin
-      return extreme_of(c, items, name, args, at) if extreme and not items.empty?
+      return extreme_of(c, items, name, name_at, args, at) if extreme and not items.empty?
     end
     _ => begin
     end
@@ -1244,8 +1244,10 @@ def _same_number(c: Checker, r: Int, name: String, given: Int, at: Span) -> Int
     return -1 if ty != INT and not real
 
     count?(c, "`to_f16`", 0, given, at)
-    return moved(c, coerce(c, r, FLOAT16), at) if whole or real
-    return plain(c, TForm.Builtin(Builtin.ToFloat, [coerce(c, r, FLOAT)]), FLOAT16, at)
+    r = coerce(c, r, FLOAT) unless whole
+    # A `Float32` is not written as one any more.
+    return moved(c, coerce(c, r, FLOAT16), at) if whole or real and ty == FLOAT
+    return plain(c, TForm.Builtin(Builtin.ToFloat, [r]), FLOAT16, at)
   when "to_f32"
     return -1 if ty == FLOAT and not real
 

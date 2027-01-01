@@ -27,9 +27,16 @@ Some of the language is made in Zeus, in files that come with the compiler. `src
 
 ### A compiler in Zeus
 
-`compiler` has the first steps of the compiler again, in 4,000 lines of Zeus: the lexer, the parser, the imports, the messages of errors and `zeus fmt`. The `zeus` that you install does not use them. They are a large program to write in the language, and they show what it lacks: `System.status` and `System.warn` come from there.
+`compiler` has the first steps of the compiler again, in 16,000 lines of Zeus: the lexer, the parser, the imports, the checker, the messages of errors and `zeus fmt`. What is left is the code that LLVM gets, and the one of the graphics card. The `zeus` that you install does not use them. They are a large program to write in the language, and they show what it lacks: `System.status` and `System.warn` come from there.
 
-`src/itself.rs` builds them and compares them with the Rust: the same tree or the same errors, for each program of the repository and for thousands of damaged copies.
+```bash
+zeus build compiler/main.zs -o zeus-in-zeus
+./zeus-in-zeus check compiler/main.zs
+```
+
+It checks itself in 46 ms, where the Rust takes 97, with 120 MB of memory instead of 35.
+
+`src/itself.rs` builds them and compares them with the Rust: the same tree, the same types or the same errors, for each program of the repository and for thousands of damaged copies.
 
 ## Why a build is quick
 

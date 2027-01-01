@@ -1,11 +1,17 @@
-# The compiler of Zeus, written in Zeus. For now it lays out programs:
+# The compiler of Zeus, written in Zeus. For now it lays out programs, and checks
+# them:
 #
 #   zeus build compiler/main.zs -o zeus-in-zeus
 #   ./zeus-in-zeus fmt FILE.zs... [--check]
+#   ./zeus-in-zeus check FILE.zs [--json]
 #
-# And it shows how it reads them, for the tests:
+# `check` reads the files that come with the compiler, such as `prelude.zs`, from
+# the folder that `ZEUS_OWN` names, or from `src`.
+#
+# And it shows how it reads programs, and what it makes of them, for the tests:
 #
 #   ./zeus-in-zeus tree FILE.zs...
+#   ./zeus-in-zeus typed FOLDER FILE.zs...
 import "./diag.zs"
 import "./lexer.zs"
 import "./layout.zs"
@@ -13,6 +19,9 @@ import "./tree.zs"
 import "./parser.zs"
 import "./sources.zs"
 import "./show.zs"
+import "./ir.zs"
+import "./check.zs"
+import "./show_typed.zs"
 
 # Writes the mistakes on the error output, for a person.
 def report(s: Sources, diags: Diag[])
@@ -96,9 +105,57 @@ def show(src: String) -> String
   s.out.join("")
 end
 
+# A program and its tests, once checked.
+struct Front
+  src: Sources
+  m: Module
+  diags: Diag[]
+end
+
+def front(file: String, own: String) -> Front
+  l = load(file, own)
+  return Front.new(l.src, new_module(), l.diags) unless l.diags.empty?
+
+  for t in l.prog.tests
+    l.prog.fns.push(t.run)
+  end
+  done = check(l.src, l.tree, l.prog)
+  Front.new(l.src, done.m, done.diags)
+end
+
+# What a program is once checked, or its mistakes.
+def show_typed(file: String, own: String) -> String
+  f = front(file, own)
+  return show_module(f.m) if f.diags.empty?
+
+  f.diags.map { |d| show_diag(d) }.join("")
+end
+
+def check_file(file: String, json: Bool) -> Int
+  let all: Front? = nil
+  try
+    all = front(file, getenv("ZEUS_OWN") ?? "src")
+  catch e
+    System.warn("zeus: cannot read #{file}: #{e}")
+    return 1
+  end
+  return 1 if all == nil
+
+  if json
+    print(to_json(all.src, all.diags))
+  elsif not all.diags.empty?
+    report(all.src, all.diags)
+  end
+  return 0 if all.diags.empty?
+
+  1
+end
+
 def run(args: String[]) -> Int
-  files = args.drop([args.length, 1].min).filter { |a| a != "--check" }
+  files = args.drop([args.length, 1].min).filter { |a| a != "--check" and a != "--json" }
   return fmt(files, args.includes?("--check")) if not files.empty? and args[0] == "fmt"
+
+  return check_file(files[0], args.includes?("--json")) if files.length == 1 and args[0] == "check"
 
   if not files.empty? and args[0] == "tree"
     for file in files
@@ -108,7 +165,15 @@ def run(args: String[]) -> Int
     end
     return 0
   end
-  System.warn("zeus: write `fmt FILE.zs... [--check]`")
+  if files.length > 1 and args[0] == "typed"
+    for file in files.slice(1)
+      arena
+        print(show_typed(file, files[0]) + "== next")
+      end
+    end
+    return 0
+  end
+  System.warn("zeus: write `fmt FILE.zs... [--check]` or `check FILE.zs [--json]`")
   1
 end
 

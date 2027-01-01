@@ -296,7 +296,9 @@ impl Checker<'_> {
     /// A function that does not exist, but a method has its name.
     pub fn method_named(&mut self, name: &str, at: Span) -> bool {
         let own = self.own_method(name).then(|| self.lookup("self").map(|v| self.vars[v].ty.clone())).flatten();
-        let owner = own.or_else(|| self.methods.iter().find(|(_, m)| m.contains_key(name)).map(|(t, _)| t.clone()));
+        // The one that is declared first, when several have it.
+        let all = self.methods.iter().filter_map(|(t, m)| Some((m.get(name)?, t)));
+        let owner = own.or_else(|| all.min_by_key(|(i, _)| **i).map(|(_, t)| t.clone()));
         let Some(owner) = owner else { return false };
         let mine = self.own_method(name);
         let d = Diag::new("E0201", at, format!("`{name}` is a method of {}", self.name(&owner)));

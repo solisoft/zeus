@@ -6,18 +6,18 @@ import "./ir.zs"
 
 # The parts that `visit` meets: a statement, what an assignment changes, and an
 # expression.
-enum Part
+enum Piece
   Stmt(id: Int)
   Target(id: Int)
   Expr(id: Int)
 end
 
-def visit(t: Tree, body: Int[], see: Fn(Part) -> Void)
+def visit(t: Tree, body: Int[], see: Fn(Piece) -> Void)
   for s in body
-    see(Part.Stmt(s))
+    see(Piece.Stmt(s))
     form = t.stmts[s].form
     match form
-      StmtForm.Assign(target, _, _) => see(Part.Target(target)),
+      StmtForm.Assign(target, _, _) => see(Piece.Target(target)),
       _ => begin
       end
     end
@@ -30,8 +30,8 @@ def visit(t: Tree, body: Int[], see: Fn(Part) -> Void)
   end
 end
 
-def visit_expr(t: Tree, id: Int, see: Fn(Part) -> Void)
-  see(Part.Expr(id))
+def visit_expr(t: Tree, id: Int, see: Fn(Piece) -> Void)
+  see(Piece.Expr(id))
   match t.exprs[id].form
     ExprForm.Block(_, body) => visit(t, body, see),
     ExprForm.Choice(s) => visit(t, [s], see),

@@ -80,7 +80,14 @@ const TYPES: &[&str] = &[
 ];
 
 pub fn check(src: &Sources, prog: &Program) -> Result<Module, Vec<Diag>> {
-    checked(&mut checker(src, prog), prog)
+    checked(&mut checker(src, prog), prog, true)
+}
+
+/// The same without what the graphics card refuses, which comes from the code
+/// that is made for it.
+#[cfg(test)]
+pub fn check_types(src: &Sources, prog: &Program) -> Result<Module, Vec<Diag>> {
+    checked(&mut checker(src, prog), prog, false)
 }
 
 /// The same, with what each name stands for. A part of the program can be
@@ -89,7 +96,7 @@ pub fn look(src: &Sources, prog: &Program) -> (Uses, Result<Module, Vec<Diag>>) 
     let mut c = checker(src, prog);
     c.notes = Some(notes::Notes::default());
     c.note_declarations(prog);
-    let module = checked(&mut c, prog);
+    let module = checked(&mut c, prog, true);
     (c.notes.take().unwrap_or_default().done(), module)
 }
 
@@ -131,7 +138,7 @@ fn checker<'a>(src: &'a Sources, prog: &'a Program) -> Checker<'a> {
     }
 }
 
-fn checked(c: &mut Checker, prog: &Program) -> Result<Module, Vec<Diag>> {
+fn checked(c: &mut Checker, prog: &Program, card: bool) -> Result<Module, Vec<Diag>> {
     c.declare(prog);
     let mut first: HashMap<usize, Func> = HashMap::new();
     for i in c.makers() {
@@ -158,7 +165,9 @@ fn checked(c: &mut Checker, prog: &Program) -> Result<Module, Vec<Diag>> {
     let m = Module { structs: std::mem::take(&mut c.structs), fns };
     let mut errs = check_pure(&m);
     errs.extend(crate::writes::races(&m));
-    errs.extend(crate::card::refused(&m));
+    if card {
+        errs.extend(crate::card::refused(&m));
+    }
     if errs.is_empty() {
         return Ok(m);
     }

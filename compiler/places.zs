@@ -6,8 +6,10 @@ import "./types.zs"
 import "./ir.zs"
 import "./state.zs"
 import "./exprs.zs"
+import "./kept.zs"
+import "./absent.zs"
 
-enum Place
+enum Target
   Var(var: Int, path: Int[], ty: Int)
   Elem(arr: Int, at: Int, path: Int[], ty: Int)
   Bad
@@ -54,7 +56,7 @@ def assign(c: Checker, target: Int, op: BinOp?, value: Int, out: Int[])
     place = once(c, place, out)
     now = read_place(c, place, at)
     match place
-      Place.Var(v, path, _) => now = inner(c, now) if path.empty? and c.now[0].known.includes?(v),
+      Target.Var(v, path, _) => now = inner(c, now) if path.empty? and c.now[0].known.includes?(v),
       _ => begin
       end
     end
@@ -70,19 +72,19 @@ def assign(c: Checker, target: Int, op: BinOp?, value: Int, out: Int[])
   there = not opt?(c.m.types, given)
   new = coerce(c, new, ty)
   match place
-    Place.Var(v, path, _) => begin
+    Target.Var(v, path, _) => begin
       fits_var(c, v, new)
       now_holds(c, v, there) if path.empty?
       out.push(add_stmt(c, TStmtForm.Set(v, path, new)))
     end
-    Place.Elem(arr, idx, path, _) => begin
+    Target.Elem(arr, idx, path, _) => begin
       added = hash_ty?(c.m.types, ty_of(c, arr)) and path.empty?
       c.now[0].effects.allocates = true if added
       # A hash copies a text that would not live as long as it does.
       fits_array(c, arr, new, nil) unless added and ty_of(c, new) == STR
       out.push(add_stmt(c, TStmtForm.Store(arr, idx, path, new, false)))
     end
-    Place.Bad => begin
+    Target.Bad => begin
     end
   end
 end
@@ -97,20 +99,20 @@ def declare_var(c: Checker, name: String, at: Span, value: Int, there: Bool) -> 
   set_var(c, v, value)
 end
 
-def place_ty(p: Place) -> Int
+def place_ty(p: Target) -> Int
   match p
-    Place.Var(_, _, ty) => ty,
-    Place.Elem(_, _, _, ty) => ty,
-    Place.Bad => NONE,
+    Target.Var(_, _, ty) => ty,
+    Target.Elem(_, _, _, ty) => ty,
+    Target.Bad => NONE,
   end
 end
 
 # `a[f()] += 1` runs `f` once: names the array and the index.
-def once(c: Checker, place: Place, out: Int[]) -> Place
+def once(c: Checker, place: Target, out: Int[]) -> Target
   match place
-    Place.Elem(arr, idx, path, ty) => begin
+    Target.Elem(arr, idx, path, ty) => begin
       first = _once(c, arr, out)
-      Place.Elem(first, _once(c, idx, out), path, ty)
+      Target.Elem(first, _once(c, idx, out), path, ty)
     end
     _ => place,
   end
@@ -125,12 +127,12 @@ def _once(c: Checker, e: Int, out: Int[]) -> Int
 end
 
 # Goes to the value of a variable that is known not to be nil.
-def open_place(c: Checker, place: Place) -> Place
+def open_place(c: Checker, place: Target) -> Target
   match place
-    Place.Var(v, path, ty) => begin
+    Target.Var(v, path, ty) => begin
       of = inner_ty(c.m.types, ty)
       if path.empty? and of >= 0 and c.now[0].known.includes?(v)
-        Place.Var(v, [1], of)
+        Target.Var(v, [1], of)
       else
         place
       end
@@ -141,7 +143,7 @@ end
 
 # The place of a value when only a part of it changes. In a parameter, the change
 # would be lost at the end of the function.
-def part_of(c: Checker, e: Int) -> Place
+def part_of(c: Checker, e: Int) -> Target
   match c.tree.exprs[e].form
     ExprForm.Name(n) => begin
       v = lookup(c, n)
@@ -150,7 +152,7 @@ def part_of(c: Checker, e: Int) -> Place
         if s >= 0
           help = "write a method of `#{c.m.structs[s].name}`, which changes the value it is called on, or change a variable: `copy = #{n}`"
           err_help(c, "E0207", expr_at(c, e), "`#{n}` is a copy, so the caller would not see this change", help)
-          return Place.Bad
+          return Target.Bad
         end
       end
     end
@@ -160,7 +162,7 @@ def part_of(c: Checker, e: Int) -> Place
   place_of(c, e)
 end
 
-def place_of(c: Checker, e: Int) -> Place
+def place_of(c: Checker, e: Int) -> Target
   at = expr_at(c, e)
   match c.tree.exprs[e].form
     ExprForm.Name(n) => _place_named(c, n, at),
@@ -170,7 +172,7 @@ def place_of(c: Checker, e: Int) -> Place
       ty = ty_of(c, arr)
       of = item_of(c, ty)
       of = value_ty(c.m.types, ty) if of < 0
-      return Place.Elem(arr, idx, [], of) if of >= 0
+      return Target.Elem(arr, idx, [], of) if of >= 0
 
       if ty != WRONG
         d = mistake(
@@ -184,40 +186,40 @@ def place_of(c: Checker, e: Int) -> Place
         end
         c.diags.push(d)
       end
-      Place.Bad
+      Target.Bad
     end
     ExprForm.Method(recv, name, args) => begin
       if not args.empty?
         err(c, "E0207", at, "this cannot be assigned")
-        return Place.Bad
+        return Target.Bad
       end
       # The value of a variable that is not nil, or an error.
       base = open_place(c, part_of(c, recv))
       ty = place_ty(base)
-      return Place.Bad if ty < 0
+      return Target.Bad if ty < 0
 
       if opt?(c.m.types, ty)
         present(c, read_place(c, base, expr_at(c, recv)))
-        return Place.Bad
+        return Target.Bad
       end
       i = field(c, ty, name.text, name_at(name))
-      return Place.Bad if i < 0
+      return Target.Bad if i < 0
 
       of = c.m.structs[struct_id(c, ty)].fields[i].ty
       match base
-        Place.Var(v, path, _) => Place.Var(v, path + [i], of),
-        Place.Elem(a, x, path, _) => Place.Elem(a, x, path + [i], of),
-        Place.Bad => Place.Bad,
+        Target.Var(v, path, _) => Target.Var(v, path + [i], of),
+        Target.Elem(a, x, path, _) => Target.Elem(a, x, path + [i], of),
+        Target.Bad => Target.Bad,
       end
     end
     _ => begin
       err(c, "E0207", at, "this cannot be assigned")
-      Place.Bad
+      Target.Bad
     end
   end
 end
 
-def _place_named(c: Checker, n: String, at: Span) -> Place
+def _place_named(c: Checker, n: String, at: Span) -> Target
   v = lookup(c, n)
   if v < 0
     if constant(c, n, at) >= 0
@@ -225,27 +227,27 @@ def _place_named(c: Checker, n: String, at: Span) -> Place
     else
       undefined(c, n, at)
     end
-    return Place.Bad
+    return Target.Bad
   end
   ty = c.vars[v].ty
   if c.vars[v].set_by == SetBy.Pattern
     help = "it is a copy of what the value holds: copy it to another variable"
     err_help(c, "E0207", at, "`#{n}` is set by its pattern", help)
-    return Place.Bad
+    return Target.Bad
   end
   if c.vars[v].set_by == SetBy.Loop
     if fn_ty?(c.m.types, ty)
       err(c, "E0207", at, "`#{n}` is a block, and cannot be assigned")
-      return Place.Bad
+      return Target.Bad
     end
     help = "copy it to another variable, or use `while`"
     if struct_id(c, ty) >= 0
       help = "it is a copy of the element: to change the array, go through its indexes and use `xs[i]`"
     end
     err_help(c, "E0207", at, "`#{n}` is set by its loop", help)
-    return Place.Bad
+    return Target.Bad
   end
-  Place.Var(v, [], ty)
+  Target.Var(v, [], ty)
 end
 
 # What goes between the brackets: a key for a hash.
@@ -257,17 +259,17 @@ def index(c: Checker, over: Int, i: Int) -> Int
   typed(c, i, INT)
 end
 
-def read_place(c: Checker, p: Place, at: Span) -> Int
+def read_place(c: Checker, p: Target, at: Span) -> Int
   match p
-    Place.Var(v, path, _) => _follow(c, read(c, v, at), path, at),
-    Place.Elem(a, i, path, _) => begin
+    Target.Var(v, path, _) => _follow(c, read(c, v, at), path, at),
+    Target.Elem(a, i, path, _) => begin
       of = item_of(c, ty_of(c, a))
       of = value_ty(c.m.types, ty_of(c, a)) if of < 0
       return bad(c, at) if of < 0
 
       _follow(c, mk(c, TForm.Index(a, i), of, reg_of(c, a), at), path, at)
     end
-    Place.Bad => bad(c, at),
+    Target.Bad => bad(c, at),
   end
 end
 

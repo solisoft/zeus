@@ -513,3 +513,17 @@ def _test_of(
   f = FnDecl.new(FnKind.Normal, false, called, nil, [], 0, [], nil, at.stop, lines, s.start, s.stop)
   to.push(TestDecl.new(whole, f))
 end
+
+# How the file `from` writes the path of the file `to`.
+def route(s: Sources, from: Int, to: Int) -> String
+  here = folder(s.files[from].path).split("/").filter { |p| p != "" and p != "." }
+  there = s.files[to].path.split("/").filter { |p| p != "" and p != "." }
+  shared = 0
+  while shared < here.length and shared < there.length - 1 and here[shared] == there[shared]
+    shared += 1
+  end
+  rest = there.slice(shared).join("/")
+  return "./" + rest if shared == here.length
+
+  "../" * (here.length - shared) + rest
+end

@@ -101,13 +101,13 @@ end
 def _writes(c: Checker, f: Int, owner: Int, own: Int[], through: Through[])
   visit(c.tree, c.fns[f].body) do |p|
     match p
-      Part.Target(t) => begin
+      Piece.Target(t) => begin
         at = _inside_self(c, t, owner)
         if at != nil and not at.path.empty?
           own.push(at.path[0]) unless own.includes?(at.path[0])
         end
       end
-      Part.Expr(e) => begin
+      Piece.Expr(e) => begin
         match c.tree.exprs[e].form
           ExprForm.Method(recv, name, _) => begin
             at = _inside_self(c, recv, owner)
@@ -336,15 +336,15 @@ def call_method(
     new = whole
     new = mk(c, TForm.Field(whole, n), fields[i].ty, reg_of(c, whole), at) unless alone
     match place
-      Place.Var(v, path, _) => begin
+      Target.Var(v, path, _) => begin
         fits_var(c, v, new)
         out.push(add_stmt(c, TStmtForm.Set(v, path + [i], new)))
       end
-      Place.Elem(arr, idx, path, _) => begin
+      Target.Elem(arr, idx, path, _) => begin
         fits_array(c, arr, new, nil)
         out.push(add_stmt(c, TStmtForm.Store(arr, idx, path + [i], new, false)))
       end
-      Place.Bad => begin
+      Target.Bad => begin
       end
     end
   end
@@ -358,9 +358,9 @@ def call_method(
 end
 
 # Refuses a block that changes the variable that the method changes too.
-def _both_change(c: Checker, place: Place, passed: Int[], name: String)
+def _both_change(c: Checker, place: Target, passed: Int[], name: String)
   changed = match place
-    Place.Var(v, _, _) => v,
+    Target.Var(v, _, _) => v,
     _ => -1,
   end
   return if changed < 0

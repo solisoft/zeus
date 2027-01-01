@@ -254,14 +254,7 @@ end
 
 # What the runtime calls the type of an item, or -1.
 def _kind(ty: Int) -> Int
-  place_of([INT, FLOAT, FLOAT32, BYTE, STR, BOOL, INT8, INT16, INT32, FLOAT16], ty)
-end
-
-def place_of(all: Int[], one: Int) -> Int
-  for k in 0...all.length
-    return k if all[k] == one
-  end
-  -1
+  place_in([INT, FLOAT, FLOAT32, BYTE, STR, BOOL, INT8, INT16, INT32, FLOAT16], ty)
 end
 
 # The texts of the items, with `by` between them.

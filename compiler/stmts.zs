@@ -12,6 +12,8 @@ import "./blocks.zs"
 import "./choose.zs"
 import "./parallel.zs"
 import "./methods.zs"
+import "./json.zs"
+import "./asserts.zs"
 
 def block(c: Checker, stmts: Int[]) -> Int[]
   open_scope(c)

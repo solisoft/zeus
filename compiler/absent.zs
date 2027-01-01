@@ -14,6 +14,8 @@ import "./exprs.zs"
 import "./stmts.zs"
 import "./json.zs"
 import "./choose.zs"
+import "./kept.zs"
+import "./blocks.zs"
 
 # ---- making and opening -----------------------------------------------------
 
@@ -306,7 +308,7 @@ def forget(c: Checker, body: Int[])
   let gone: Int[] = []
   visit(c.tree, body) do |p|
     match p
-      Part.Target(e) => begin
+      Piece.Target(e) => begin
         match c.tree.exprs[e].form
           ExprForm.Name(n) => gone.push(lookup(c, n)),
           _ => begin
