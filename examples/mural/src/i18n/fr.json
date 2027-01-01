@@ -1,4 +1,8 @@
 {
+  "%1, at dawn": "%1, à l'aube",
+  "%1, at night": "%1, la nuit",
+  "%1, by day": "%1, le jour",
+  "%1, in the evening": "%1, le soir",
   "Bloom": "Éclosion",
   "Change the style": "Changer de style",
   "Contours": "Courbes",
@@ -7,6 +11,7 @@
   "Omarchy isn't here to set it. Saved in %1": "Omarchy n'est pas là pour le poser. Enregistré dans %1",
   "Paint another one": "En peindre un autre",
   "Painting it for your screen…": "Peinture pour votre écran…",
+  "Places": "Lieux",
   "Quit": "Quitter",
   "Ridges": "Crêtes",
   "Save": "Enregistrer",

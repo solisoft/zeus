@@ -35,6 +35,7 @@ ApplicationWindow {
     Shortcut { sequence: "3"; onActivated: backend.style = 2 }
     Shortcut { sequence: "4"; onActivated: backend.style = 3 }
     Shortcut { sequence: "5"; onActivated: backend.style = 4 }
+    Shortcut { sequence: "6"; enabled: backend.hasPlaces; onActivated: backend.style = 5 }
 
     // Right-to-left languages mirror the window; the Translator sets the
     // application's layout direction.
@@ -97,76 +98,87 @@ ApplicationWindow {
                 }
             }
 
-            RowLayout {
+            // Side by side, or one above the other where the window is narrow.
+            GridLayout {
                 Layout.fillWidth: true
                 Layout.margins: 12
-                spacing: 4
+                columns: win.narrow ? 1 : 2
+                columnSpacing: 4
+                rowSpacing: 0
 
-                Repeater {
-                    model: [qsTr("Silk"), qsTr("Ridges"), qsTr("Contours"), qsTr("Waves"), qsTr("Bloom")]
-                    delegate: Button {
-                        id: styleButton
-                        required property int index
-                        required property string modelData
-                        readonly property bool current: backend.style === index
-                        objectName: "style" + index
-                        flat: true
-                        focusPolicy: Qt.NoFocus
-                        Material.roundedScale: theme.radius
-                        leftPadding: 12
-                        rightPadding: 12
-                        onClicked: backend.style = index
-                        contentItem: Label {
-                            text: styleButton.modelData
-                            color: styleButton.current ? theme.accent : theme.foreground
-                            font.bold: styleButton.current
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
+                RowLayout {
+                    spacing: 4
+
+                    Repeater {
+                        model: [qsTr("Silk"), qsTr("Ridges"), qsTr("Contours"), qsTr("Waves"), qsTr("Bloom")]
+                            .concat(backend.hasPlaces ? [qsTr("Places")] : [])
+                        delegate: Button {
+                            id: styleButton
+                            required property int index
+                            required property string modelData
+                            readonly property bool current: backend.style === index
+                            objectName: "style" + index
+                            flat: true
+                            focusPolicy: Qt.NoFocus
+                            Material.roundedScale: theme.radius
+                            leftPadding: 12
+                            rightPadding: 12
+                            onClicked: backend.style = index
+                            contentItem: Label {
+                                text: styleButton.modelData
+                                color: styleButton.current ? theme.accent : theme.foreground
+                                font.bold: styleButton.current
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                            }
                         }
                     }
                 }
 
-                Label {
-                    objectName: "facts"
+                RowLayout {
                     Layout.fillWidth: true
-                    Layout.leftMargin: 12
-                    Layout.rightMargin: 12
-                    horizontalAlignment: Text.AlignRight
-                    elide: Text.ElideRight
-                    visible: !win.narrow
-                    opacity: 0.75
-                    text: qsTr("No. %1, painted in %2 ms")
-                        .arg(backend.number.toLocaleString(Qt.locale(), 'f', 0))
-                        .arg(backend.milliseconds.toLocaleString(Qt.locale(), 'f', 0))
-                }
-                Item { Layout.fillWidth: true; visible: win.narrow }
+                    spacing: 4
 
-                Button {
-                    objectName: "save"
-                    text: qsTr("Save")
-                    flat: true
-                    enabled: !backend.saving
-                    focusPolicy: Qt.NoFocus
-                    Material.roundedScale: theme.radius
-                    onClicked: backend.save()
-                }
-                Button {
-                    id: wallpaperButton
-                    objectName: "wallpaper"
-                    text: qsTr("Set as wallpaper")
-                    highlighted: true
-                    enabled: !backend.saving
-                    focusPolicy: Qt.NoFocus
-                    Material.roundedScale: theme.radius
-                    onClicked: backend.setAsWallpaper()
-                    // A highlighted button colors its caption by Material's own
-                    // rule, not Material.foreground, so it can't read on every accent.
-                    contentItem: Label {
-                        text: wallpaperButton.text
-                        font: wallpaperButton.font
-                        color: theme.accentForeground
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
+                    Label {
+                        objectName: "facts"
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 12
+                        Layout.rightMargin: 12
+                        horizontalAlignment: Text.AlignRight
+                        elide: Text.ElideRight
+                        opacity: 0.75
+                        text: backend.place || qsTr("No. %1, painted in %2 ms")
+                            .arg(backend.number.toLocaleString(Qt.locale(), 'f', 0))
+                            .arg(backend.milliseconds.toLocaleString(Qt.locale(), 'f', 0))
+                    }
+
+                    Button {
+                        objectName: "save"
+                        text: qsTr("Save")
+                        flat: true
+                        enabled: !backend.saving
+                        focusPolicy: Qt.NoFocus
+                        Material.roundedScale: theme.radius
+                        onClicked: backend.save()
+                    }
+                    Button {
+                        id: wallpaperButton
+                        objectName: "wallpaper"
+                        text: qsTr("Set as wallpaper")
+                        highlighted: true
+                        enabled: !backend.saving
+                        focusPolicy: Qt.NoFocus
+                        Material.roundedScale: theme.radius
+                        onClicked: backend.setAsWallpaper()
+                        // A highlighted button colors its caption by Material's own
+                        // rule, not Material.foreground, so it can't read on every accent.
+                        contentItem: Label {
+                            text: wallpaperButton.text
+                            font: wallpaperButton.font
+                            color: theme.accentForeground
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                        }
                     }
                 }
             }
@@ -198,7 +210,7 @@ ApplicationWindow {
             Repeater {
                 model: [
                     { keys: "Space", action: qsTr("Paint another one") },
-                    { keys: "1 – 5", action: qsTr("Change the style") },
+                    { keys: backend.hasPlaces ? "1 – 6" : "1 – 5", action: qsTr("Change the style") },
                     { keys: "← →", action: qsTr("Go back and forward") },
                     { keys: "W", action: qsTr("Set as wallpaper") },
                     { keys: "S", action: qsTr("Save in your pictures") },

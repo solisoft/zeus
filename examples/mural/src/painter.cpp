@@ -3,6 +3,7 @@
 #include <QElapsedTimer>
 
 #include "paint.h"
+#include "places.h"
 
 namespace Painter {
 
@@ -27,6 +28,8 @@ QList<qint32> inks(const QHash<QString, QColor> &colors) {
 }
 
 Painted paint(const Order &order) {
+    if (!order.file.isEmpty())
+        return PlaceFolder::open(order.file, order.size);
     Painted done;
     done.image = QImage(order.size, QImage::Format_RGB32);
     if (done.image.isNull()) {

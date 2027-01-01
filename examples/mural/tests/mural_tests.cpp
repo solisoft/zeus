@@ -15,6 +15,7 @@
 
 #include "backend.h"
 #include "painter.h"
+#include "places.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -23,6 +24,17 @@ namespace {
 bool write(const QString &path, const QByteArray &contents) {
     QFile file(path);
     return file.open(QIODevice::WriteOnly) && file.write(contents) == contents.size();
+}
+
+// A folder of places, each in one color.
+bool places(const QString &folder, const QStringList &names, QSize size = QSize(160, 90)) {
+    bool good = QDir().mkpath(folder);
+    for (int i = 0; i < names.size(); ++i) {
+        QImage image(size, QImage::Format_RGB32);
+        image.fill(QColor::fromHsv(i * 60, 255, 255));
+        good = image.save(folder + '/' + names[i]) && good;
+    }
+    return good;
 }
 
 int lines(const QString &path) {
@@ -274,6 +286,95 @@ private slots:
         QCOMPARE(QDir(dir.path() + "/pictures").entryList(QDir::Files).size(), 1);
     }
 
+    void readsThePlaces() {
+        QTemporaryDir dir;
+        QVERIFY(places(dir.path(), {"hong-kong-day.png", "kyoto-day.png", "kyoto-evening.png", "my-street.png"}));
+        QVERIFY(write(dir.path() + "/notes.txt", "x"));
+        const QList<Place> found = PlaceFolder::read(dir.path());
+        QCOMPARE(found.size(), 4);
+        QCOMPARE(found[0].name, QString("Hong Kong"));
+        QCOMPARE(found[0].time, QString("day"));
+        QCOMPARE(found[3].name, QString("My Street"));
+        QCOMPARE(found[3].time, QString());
+        QVERIFY(PlaceFolder::read({}).isEmpty());
+        QVERIFY(PlaceFolder::read(dir.path() + "/none").isEmpty());
+
+        // The place of the theme first, else one in the light of the theme.
+        QCOMPARE(PlaceFolder::first(found, "kyoto", false), 2);
+        QCOMPARE(PlaceFolder::first(found, "kyoto", true), 1);
+        QCOMPARE(PlaceFolder::first(found, "gruvbox", false), 2);
+        QCOMPARE(PlaceFolder::first(found, "", true), 0);
+    }
+
+    void opensAPlaceInTheShapeOfTheScreen() {
+        // Three bands, of which a taller screen only keeps the middle one.
+        QTemporaryDir dir;
+        QImage bands(300, 100, QImage::Format_RGB32);
+        for (int x = 0; x < 300; ++x)
+            for (int y = 0; y < 100; ++y)
+                bands.setPixelColor(x, y, x < 100 ? Qt::red : x < 200 ? Qt::green : Qt::blue);
+        const QString file = dir.path() + "/bands.png";
+        QVERIFY(bands.save(file));
+        const Painted done = PlaceFolder::open(file, QSize(50, 50));
+        QVERIFY2(done.error.isEmpty(), qPrintable(done.error));
+        QCOMPARE(done.image.size(), QSize(50, 50));
+        for (int x : {3, 25, 46})
+            QCOMPARE(done.image.pixelColor(x, 25), QColor(Qt::green));
+        // A larger screen than the picture is filled too.
+        QCOMPARE(PlaceFolder::open(file, QSize(640, 360)).image.size(), QSize(640, 360));
+
+        QVERIFY(write(dir.path() + "/broken.png", "not a picture"));
+        QVERIFY(PlaceFolder::open(dir.path() + "/broken.png", QSize(50, 50)).error.contains("broken.png"));
+    }
+
+    void walksThroughThePlaces() {
+        QTemporaryDir dir;
+        QVERIFY(places(dir.path() + "/places", {"kyoto-day.png", "kyoto-evening.png", "paris-night.png"}));
+        QVERIFY(write(dir.path() + "/theme.name", "kyoto\n"));
+        QVERIFY(QDir(dir.path()).mkpath("theme"));
+        Theme theme(dir.path());
+        Backend backend(&theme, {dir.path() + "/pictures", {}, dir.path() + "/theme.name", {}, dir.path() + "/places"},
+                        QSize(128, 72));
+        QSignalSpy painted(&backend, &Backend::painted);
+        QVERIFY(backend.hasPlaces());
+        QCOMPARE(backend.place(), QString());
+        backend.setStyle(5);
+        QCOMPARE(backend.place(), QString("Kyoto, in the evening"));
+        backend.showAt(64, 36);
+        QTRY_COMPARE(painted.size(), 1);
+        QCOMPARE(backend.image().size(), QSize(64, 36));
+        backend.another();
+        QCOMPARE(backend.place(), QString("Paris, at night"));
+        // After the last one comes the first.
+        backend.another();
+        QCOMPARE(backend.place(), QString("Kyoto, by day"));
+        backend.back();
+        QCOMPARE(backend.place(), QString("Paris, at night"));
+        QTRY_COMPARE(backend.image().pixelColor(30, 18), QColor(Qt::green));
+
+        // A place keeps its colors when the theme changes.
+        QSignalSpy changed(&theme, &Theme::changed);
+        const QString shown = backend.source();
+        QVERIFY(write(dir.path() + "/theme/colors.toml", "background = \"#faf4ed\"\n"));
+        QTRY_VERIFY(!changed.isEmpty());
+        QTest::qWait(100);
+        QCOMPARE(backend.source(), shown);
+
+        backend.save();
+        QTRY_VERIFY(!backend.saving());
+        QCOMPARE(QImage(dir.path() + "/pictures/mural-paris-night.png").size(), QSize(128, 72));
+
+        backend.setStyle(0);
+        QCOMPARE(backend.style(), 0);
+        QCOMPARE(backend.place(), QString());
+
+        // Without a folder there are only the styles of Zeus.
+        Backend none(&theme, {dir.path() + "/pictures", {}, {}, {}}, QSize(128, 72));
+        QVERIFY(!none.hasPlaces());
+        none.setStyle(5);
+        QCOMPARE(none.style(), 1);
+    }
+
     void themeFallsBack() {
         QTemporaryDir dir;
         Theme theme(dir.path());
@@ -467,7 +568,8 @@ private slots:
         Translator translator(dir.path() + "/language");
         QCoreApplication::installTranslator(&translator);
         Theme theme(dir.path());
-        Backend backend(&theme, {dir.path() + "/pictures", {}, {}, {}}, QSize(320, 180));
+        QVERIFY(places(dir.path() + "/places", {"kyoto-evening.png"}));
+        Backend backend(&theme, {dir.path() + "/pictures", {}, {}, {}, dir.path() + "/places"}, QSize(320, 180));
 
         QQmlApplicationEngine engine;
         engine.addImageProvider("mural", new PictureProvider(&backend));
@@ -508,6 +610,13 @@ private slots:
         QVERIFY(waves);
         QTest::mouseClick(window, Qt::LeftButton, {}, waves->mapToScene(QPointF(waves->width() / 2, waves->height() / 2)).toPoint());
         QCOMPARE(backend.style(), 3);
+
+        QTest::keyClick(window, Qt::Key_6);
+        QCOMPARE(backend.style(), 5);
+        QVERIFY(item(window->contentItem(), "style5"));
+        auto *facts = item(window->contentItem(), "facts");
+        QVERIFY(facts);
+        QCOMPARE(facts->property("text").toString(), QString("Kyoto, in the evening"));
 
         QTest::keyClick(window, Qt::Key_S);
         auto *message = item(window->contentItem(), "message");

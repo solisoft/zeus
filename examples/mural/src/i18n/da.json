@@ -1,4 +1,8 @@
 {
+  "%1, at dawn": "%1 ved daggry",
+  "%1, at night": "%1 om natten",
+  "%1, by day": "%1 om dagen",
+  "%1, in the evening": "%1 om aftenen",
   "Bloom": "Blomst",
   "Change the style": "Skift stil",
   "Contours": "Højdekurver",
@@ -7,6 +11,7 @@
   "Omarchy isn't here to set it. Saved in %1": "Omarchy er her ikke til at sætte det. Gemt i %1",
   "Paint another one": "Mal et nyt",
   "Painting it for your screen…": "Maler det til din skærm…",
+  "Places": "Steder",
   "Quit": "Afslut",
   "Ridges": "Bjerge",
   "Save": "Gem",

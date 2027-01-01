@@ -7,15 +7,18 @@
 #include <QSize>
 #include <QString>
 
-// What paint.zs, the Zeus program beside this file, needs for one picture.
+// What paint.zs, the Zeus program beside this file, needs for one picture, or
+// the file of a place, which is only opened.
 struct Order {
     int style = 0;
     int number = 1;
     QSize size;
     QList<qint32> theme;
+    QString file = {};
 
     bool operator==(const Order &other) const {
-        return style == other.style && number == other.number && size == other.size && theme == other.theme;
+        return style == other.style && number == other.number && size == other.size && theme == other.theme
+            && file == other.file;
     }
 };
 
@@ -27,7 +30,8 @@ struct Painted {
 
 namespace Painter {
 
-// The styles as the command line and the file names spell them.
+// The styles that Zeus paints, as the command line and the file names spell
+// them. The places come after the last one.
 const QStringList &styles();
 
 // The colors of a theme in the order paint.zs expects: the background, the

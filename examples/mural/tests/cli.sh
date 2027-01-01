@@ -24,7 +24,15 @@ grep -q '"height":180' <<<"$said" || fail "--json said $said"
 "$mural" render "$folder/b.png" --style waves --number 7 --size 320x180 --theme "$folder/colors.toml"
 cmp "$folder/a.png" "$folder/b.png" || fail "the same number gave another picture"
 
-for wrong in "--style mud" "--number 0" "--size 10" "--theme $folder/none.toml" "--what"; do
+# A place is a picture of the user's own.
+export XDG_DATA_HOME=$folder/data
+mkdir -p "$XDG_DATA_HOME/mural/places"
+cp "$folder/a.png" "$XDG_DATA_HOME/mural/places/kyoto-night.png"
+said=$("$mural" render "$folder/p.png" --place kyoto-night --size 160x90 --json)
+grep -q '"place":"kyoto-night"' <<<"$said" || fail "--place said $said"
+[[ -s $folder/p.png ]] || fail "--place left no picture"
+
+for wrong in "--place atlantis" "--style mud" "--number 0" "--size 10" "--theme $folder/none.toml" "--what"; do
   # shellcheck disable=SC2086
   if "$mural" render "$folder/c.png" $wrong 2>"$folder/error"; then fail "$wrong was accepted"; fi
   grep -q '^mural: ' "$folder/error" || fail "$wrong has no error"

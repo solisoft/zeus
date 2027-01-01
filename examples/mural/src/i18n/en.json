@@ -1,4 +1,8 @@
 {
+  "%1, at dawn": "%1, at dawn",
+  "%1, at night": "%1, at night",
+  "%1, by day": "%1, by day",
+  "%1, in the evening": "%1, in the evening",
   "Bloom": "Bloom",
   "Change the style": "Change the style",
   "Contours": "Contours",
@@ -7,6 +11,7 @@
   "Omarchy isn't here to set it. Saved in %1": "Omarchy isn't here to set it. Saved in %1",
   "Paint another one": "Paint another one",
   "Painting it for your screen…": "Painting it for your screen…",
+  "Places": "Places",
   "Quit": "Quit",
   "Ridges": "Ridges",
   "Save": "Save",

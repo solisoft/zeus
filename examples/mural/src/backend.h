@@ -10,6 +10,7 @@
 #include <QThreadPool>
 
 #include "painter.h"
+#include "places.h"
 
 class Theme;
 
@@ -20,6 +21,8 @@ class Backend : public QObject {
     Q_PROPERTY(int style READ style WRITE setStyle NOTIFY pictureChanged)
     Q_PROPERTY(int number READ number NOTIFY pictureChanged)
     Q_PROPERTY(bool canGoBack READ canGoBack NOTIFY pictureChanged)
+    Q_PROPERTY(bool hasPlaces READ hasPlaces CONSTANT)
+    Q_PROPERTY(QString place READ place NOTIFY pictureChanged)
     Q_PROPERTY(QSize wallpaperSize READ wallpaperSize CONSTANT)
     Q_PROPERTY(QString source READ source NOTIFY painted)
     Q_PROPERTY(double milliseconds READ milliseconds NOTIFY painted)
@@ -33,6 +36,8 @@ public:
         QString backgrounds;
         QString themeName;
         QString setBackground;
+        // The user's own pictures of places; without any, that style isn't offered.
+        QString placeFolder = {};
     };
     static Places places();
 
@@ -43,6 +48,9 @@ public:
     int style() const { return m_pictures[m_at].style; }
     int number() const { return m_pictures[m_at].number; }
     bool canGoBack() const { return m_at > 0; }
+    bool hasPlaces() const { return !m_placeList.isEmpty(); }
+    // The place shown and its time of day, or nothing for a style of Zeus.
+    QString place() const;
     QSize wallpaperSize() const { return m_wallpaper; }
     QString source() const { return m_source; }
     double milliseconds() const { return m_milliseconds; }
@@ -59,8 +67,11 @@ public:
     Q_INVOKABLE void forward();
     Q_INVOKABLE void save();
     Q_INVOKABLE void setAsWallpaper();
-    // The message is rebuilt, since it is translated here.
-    void retranslate() { emit messageChanged(); }
+    // The message and the place are rebuilt, since they are translated here.
+    void retranslate() {
+        emit messageChanged();
+        emit pictureChanged();
+    }
 
 signals:
     void pictureChanged();
@@ -75,6 +86,9 @@ private:
         int number;
     };
 
+    bool inPlaces() const;
+    QString themeName() const;
+    Order order(QSize size) const;
     void add(Picture picture);
     void paint();
     void write(const QString &folder, bool wallpaper);
@@ -82,6 +96,7 @@ private:
 
     Theme *m_theme;
     Places m_places;
+    QList<Place> m_placeList;
     QSize m_wallpaper;
     QList<Picture> m_pictures;
     int m_at = 0;

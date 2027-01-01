@@ -46,12 +46,12 @@ Backend::Places Backend::places() {
     return {QStandardPaths::writableLocation(QStandardPaths::PicturesLocation),
             QDir::homePath() + "/.config/omarchy/backgrounds",
             QDir::homePath() + "/.local/state/omarchy/current/theme.name",
-            QStandardPaths::findExecutable("omarchy-theme-bg-set")};
+            QStandardPaths::findExecutable("omarchy-theme-bg-set"), PlaceFolder::standard()};
 }
 
 Backend::Backend(Theme *theme, const Places &places, QSize wallpaper, QObject *parent)
-    : QObject(parent), m_theme(theme), m_places(places), m_wallpaper(wallpaper.isEmpty() ? screenSize() : wallpaper),
-      m_pictures{{1, anyNumber()}} {
+    : QObject(parent), m_theme(theme), m_places(places), m_placeList(PlaceFolder::read(places.placeFolder)),
+      m_wallpaper(wallpaper.isEmpty() ? screenSize() : wallpaper), m_pictures{{1, anyNumber()}} {
     m_pool.setMaxThreadCount(1);
     connect(theme, &Theme::changed, this, &Backend::paint);
     connect(&m_setting, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
@@ -90,6 +90,39 @@ QString Backend::message() const {
     return {};
 }
 
+bool Backend::inPlaces() const {
+    return style() == Painter::styles().size();
+}
+
+QString Backend::place() const {
+    if (!inPlaces())
+        return {};
+    const Place &place = m_placeList[number() - 1];
+    if (place.time == "dawn")
+        return tr("%1, at dawn").arg(place.name);
+    if (place.time == "day")
+        return tr("%1, by day").arg(place.name);
+    if (place.time == "evening")
+        return tr("%1, in the evening").arg(place.name);
+    if (place.time == "night")
+        return tr("%1, at night").arg(place.name);
+    return place.name;
+}
+
+QString Backend::themeName() const {
+    if (m_places.themeName.isEmpty())
+        return {};
+    QFile file(m_places.themeName);
+    return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()).trimmed() : QString();
+}
+
+Order Backend::order(QSize size) const {
+    // A place keeps its own colors, so a change of theme leaves it alone.
+    if (inPlaces())
+        return {style(), number(), size, {}, m_placeList[number() - 1].file};
+    return {style(), number(), size, Painter::inks(colorsOf(m_theme)), {}};
+}
+
 void Backend::say(Said said, const QString &detail) {
     m_said = said;
     m_detail = detail;
@@ -107,12 +140,17 @@ void Backend::add(Picture picture) {
 }
 
 void Backend::setStyle(int style) {
-    if (style != this->style() && style >= 0 && style < Painter::styles().size())
+    if (style == this->style() || style < 0)
+        return;
+    if (style < Painter::styles().size())
         add({style, number()});
+    else if (style == Painter::styles().size() && hasPlaces())
+        add({style, PlaceFolder::first(m_placeList, themeName(), m_theme->light()) + 1});
 }
 
 void Backend::another() {
-    add({style(), anyNumber()});
+    // There are few places: the next one, rather than any.
+    add({style(), inPlaces() ? number() % int(m_placeList.size()) + 1 : anyNumber()});
 }
 
 void Backend::back() {
@@ -145,7 +183,7 @@ void Backend::paint() {
     // One at a time: what is asked meanwhile is painted once this one is there.
     if (m_busy || m_shown.isEmpty())
         return;
-    const Order order{style(), number(), m_shown, Painter::inks(colorsOf(m_theme))};
+    const Order order = this->order(m_shown);
     if (order == m_painting)
         return;
     m_painting = order;
@@ -174,8 +212,7 @@ void Backend::save() {
 void Backend::setAsWallpaper() {
     // Omarchy looks for the pictures of a theme in a folder with its name, and
     // offers them when the user picks a background.
-    QFile file(m_places.themeName);
-    const QString theme = file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()).trimmed() : QString();
+    const QString theme = themeName();
     if (theme.isEmpty() || theme.contains('/') || m_places.setBackground.isEmpty())
         write(m_places.pictures, true);
     else
@@ -187,8 +224,10 @@ void Backend::write(const QString &folder, bool wallpaper) {
         return;
     m_saving = true;
     emit savingChanged();
-    const Order order{style(), number(), m_wallpaper, Painter::inks(colorsOf(m_theme))};
-    const QString path = QStringLiteral("%1/mural-%2-%3.png").arg(folder, Painter::styles()[order.style]).arg(order.number);
+    const Order order = this->order(m_wallpaper);
+    const QString name = inPlaces() ? m_placeList[number() - 1].id
+                                    : Painter::styles()[order.style] + '-' + QString::number(order.number);
+    const QString path = QStringLiteral("%1/mural-%2.png").arg(folder, name);
     const bool omarchy = folder != m_places.pictures;
     // The picture is finished even when the window closes before it.
     auto locker = std::make_shared<QEventLoopLocker>();
