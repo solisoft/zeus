@@ -2,7 +2,7 @@
   "name": "zeus-language",
   "displayName": "Zeus",
   "description": "The Zeus language: errors while you write, completion, types, definitions, renaming and formatting, by the compiler itself.",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "publisher": "solilang",
   "license": "MIT",
   "homepage": "https://zeus.solisoft.net/docs/editors",

@@ -35,7 +35,7 @@ mise use --global github:solisoft/zeus
 sudo pacman -S --needed clang     # on Omarchy and Arch, which come without it
 ```
 
-mise waits about a day before it takes a new release for the latest one. To have it at once, name it: `github:solisoft/zeus@1.4.0`.
+mise waits about a day before it takes a new release for the latest one. To have it at once, name it: `github:solisoft/zeus@1.4.1`.
 
 ### On Arch
 
