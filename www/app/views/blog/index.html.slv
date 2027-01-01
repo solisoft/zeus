@@ -1,11 +1,25 @@
 <%- partial("docs/title", {"title": @page["title"]}) %>
 <%- @page["html"] %>
-<ul class="posts">
-  <% for post in @posts %>
-    <li>
-      <h2><a href="<%= Posts.path(post["slug"]) %>"><%= post["title"] %></a></h2>
-      <p class="date"><%= post["date"] %></p>
-      <p><%= post["summary"] %></p>
-    </li>
-  <% end %>
-</ul>
+<% latest = @posts[0] %>
+<article class="latest">
+  <div>
+    <h2><a href="<%= Posts.path(latest["slug"]) %>"><%= latest["title"] %></a></h2>
+    <p class="date"><%= latest["date"] %></p>
+    <p><%= latest["summary"] %></p>
+    <a class="button" href="<%= Posts.path(latest["slug"]) %>">Read the post</a>
+  </div>
+  <%- partial("blog/#{latest["picture"]}", {}) %>
+</article>
+<% if @posts.length > 1 %>
+  <ul class="posts">
+    <% for post in @posts.drop(1) %>
+      <li>
+        <p class="date"><%= post["date"] %></p>
+        <div>
+          <h2><a href="<%= Posts.path(post["slug"]) %>"><%= post["title"] %></a></h2>
+          <p><%= post["summary"] %></p>
+        </div>
+      </li>
+    <% end %>
+  </ul>
+<% end %>

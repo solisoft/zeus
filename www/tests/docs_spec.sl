@@ -321,6 +321,26 @@ describe("the blog") do
     end
   end
 
+  test("opens its list on the newest post, with the game that the model won") do
+    body = res_body(get("/blog"))
+    newest = Posts.list()[0]
+    latest = body.split("<article class=\"latest\">")[1].split("</article>")[0]
+    assert_contains(latest, "<a class=\"button\" href=\"#{Posts.path(newest["slug"])}\">Read the post</a>")
+    if newest["picture"] == "four"
+      assert_eq(latest.scan("<circle class=\"stone model").length, 9)
+      assert_eq(latest.scan("<circle class=\"stone careful\"").length, 8)
+      # the four that end the game are the model's, on a diagonal
+      struck = latest.scan("stone model struck\" cx=\"\\d+\" cy=\"\\d+")
+      places = struck.map { |stone| stone.replace("stone model struck\" cx=\"", "").replace("\" cy=\"", " ") }
+      assert_eq(places.sort, [
+        "100 340",
+        "160 280",
+        "220 220",
+        "280 160"
+      ])
+    end
+  end
+
   test("tells other sites what a post is about, with a picture that exists") do
     for post in Posts.list()
       body = res_body(get(Posts.path(post["slug"])))
