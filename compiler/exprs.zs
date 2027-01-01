@@ -985,7 +985,7 @@ def check_args(c: Checker, args: Arg[])
   end
 end
 
-def _no_names(c: Checker, args: Arg[])
+def no_names(c: Checker, args: Arg[])
   for a in args
     name = a.name
     if name != nil
@@ -1054,7 +1054,7 @@ def _method(c: Checker, recv: Int, name: String, name_at: Span, args: Arg[], hin
     counts = name == "count" and args.length == 1 and _block_form?(c, args[0].value)
     return array_block(c, r, name, name_at, args, hint, at) if block_method?(name) or counts
   end
-  _no_names(c, args)
+  no_names(c, args)
   r = in_place(c, [r], before)[0] if extreme
   let given: Int[] = []
   for a in args

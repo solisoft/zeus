@@ -8,6 +8,7 @@ import "./tree.zs"
 import "./types.zs"
 import "./ir.zs"
 import "./sources.zs"
+import "./natives.zs"
 
 # A name that stands for a type, or for NONE while nobody knows it.
 struct Named
@@ -192,6 +193,8 @@ struct Checker
   kept_here: Filled[]
   # The calls to an exported function that would be wrong if it kept something.
   kept_calls: Filled[]
+  # The functions of the runtime.
+  natives: Native[]
 end
 
 def no_effects -> Effects
@@ -246,7 +249,8 @@ def new_checker(src: Sources, tree: Tree, prog: Program) -> Checker
     keep_calls: [],
     kept: [],
     kept_here: [],
-    kept_calls: []
+    kept_calls: [],
+    natives: new_natives()
   )
 end
 
