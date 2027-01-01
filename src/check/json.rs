@@ -45,12 +45,12 @@ impl Checker<'_> {
     pub fn is_json(&self, e: &Expr) -> bool {
         matches!(&e.kind, ExprKind::Name(n) if n == "JSON")
             && !self.consts.contains_key("JSON")
-            && self.structs.iter().all(|s| s.name != "JSON")
+            && self.struct_names.of("JSON").is_empty()
     }
 
     /// The type `Json`, unless the program has one of its own.
     pub fn any_json(&self) -> Option<Ty> {
-        self.structs.iter().position(|s| s.name == "Json" && self.is_own(s.span)).map(Ty::Struct)
+        self.struct_names.of("Json").iter().copied().find(|s| self.is_own(self.structs[*s].span)).map(Ty::Struct)
     }
 
     /// What to do with a `Json` where another type is needed.

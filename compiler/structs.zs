@@ -87,8 +87,10 @@ def type_names(c: Checker, all: Name[], outer: Int) -> Name[]
     end
     # A program can give another meaning to `Json`.
     taken = type_taken?(name.text)
-    for s in c.m.structs
-      taken = true if s.name == name.text and not own?(c, s.at)
+    s = c.struct_names.first_of(name.text)
+    while s >= 0
+      taken = true unless own?(c, c.m.structs[s].at)
+      s = c.struct_names.next[s]
     end
     for k in 0...i
       taken = true if all[k].text == name.text
@@ -225,7 +227,7 @@ def instance(c: Checker, t: Int, types: Int[], at: Span) -> Int
       return t
     end
     open = types.any? { |a| unknown_ty?(c, a) }
-    c.m.structs.push(TStruct.new(name, [], t, types, open, [], [], c.m.structs[t].at))
+    add_struct(c, TStruct.new(name, [], t, types, open, [], [], c.m.structs[t].at))
     i = c.m.structs.length - 1
     c.made[key] = i
     c.unfilled.push(i)

@@ -38,17 +38,22 @@ end
 # The value of a constant that the code at `from` can use, or -1.
 def constant(c: Checker, name: String, from: Span) -> Int
   private = name.starts_with?("_")
-  for one in c.consts
-    return one.value if one.name == name and sees?(c, from, one.at, private)
+  i = c.const_names.first_of(name)
+  while i >= 0
+    return c.consts[i].value if sees?(c, from, c.consts[i].at, private)
+
+    i = c.const_names.next[i]
   end
   -1
 end
 
 # The struct of this name that the code at `from` can use, or -1.
 def struct_named(c: Checker, name: String, from: Span) -> Int
-  for i in 0...c.m.structs.length
-    s = c.m.structs[i]
-    return i if s.name == name and sees?(c, from, s.at, false)
+  i = c.struct_names.first_of(name)
+  while i >= 0
+    return i if sees?(c, from, c.m.structs[i].at, false)
+
+    i = c.struct_names.next[i]
   end
   -1
 end
@@ -127,11 +132,10 @@ def _ty_named(c: Checker, n: String, at: Span) -> Int
 end
 
 def no_type(c: Checker, name: String, others: String[], at: Span)
-  for s in c.m.structs
-    if s.name == name
-      out_of_sight(c, name, at, s.at, false)
-      return
-    end
+  first = c.struct_names.first_of(name)
+  if first >= 0
+    out_of_sight(c, name, at, c.m.structs[first].at, false)
+    return
   end
   names = others.slice(0)
   for s in c.m.structs
@@ -420,7 +424,7 @@ def undefined(c: Checker, n: String, at: Span)
   near = nearest(n, names)
   function = builtin?(n)
   if not function and near.empty?
-    function = c.sigs.any? { |s| s.name == n and sees?(c, at, s.at, s.private) }
+    function = sig_named(c, n, at) >= 0
   end
   if function
     err_help(c, "E0201", at, "`#{n}` is a function", "call it: `#{n}(…)`")
@@ -854,11 +858,10 @@ def no_function(c: Checker, name: String, at: Span)
   for s in c.sigs
     names.push(s.name) if s.owner < 0 and sees?(c, at, s.at, s.private)
   end
-  for s in c.sigs
-    if s.name == name
-      out_of_sight(c, name, at, s.at, s.private)
-      return
-    end
+  first = c.sig_names.first_of(name)
+  if first >= 0
+    out_of_sight(c, name, at, c.sigs[first].at, c.sigs[first].private)
+    return
   end
   message = "there is no function `#{name}`"
   if name == "min" or name == "max"
@@ -885,10 +888,9 @@ def _call(c: Checker, name: String, name_at: Span, args: Int[], at: Span) -> Int
   return assertion(c, name, args, at) if assert?(name)
   return _builtin_call(c, name, args, at) if builtin?(name)
 
-  for f in 0...c.sigs.length
-    s = c.sigs[f]
-    return call_function(c, f, name, args, -1, at) if s.name == name and sees?(c, name_at, s.at, s.private)
-  end
+  f = sig_named(c, name, name_at)
+  return call_function(c, f, name, args, -1, at) if f >= 0
+
   for a in args
     expr(c, a, NONE)
   end

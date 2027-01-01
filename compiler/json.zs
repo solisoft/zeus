@@ -57,7 +57,7 @@ end
 def json?(c: Checker, e: Int) -> Bool
   return false if c.tree.exprs[e].form != ExprForm.Name("JSON")
 
-  not c.consts.any? { |one| one.name == "JSON" } and not c.m.structs.any? { |s| s.name == "JSON" }
+  c.const_names.first_of("JSON") < 0 and c.struct_names.first_of("JSON") < 0
 end
 
 # The type `Json`, or NONE. The program can have one of its own, which is another.

@@ -247,7 +247,7 @@ def _callable?(c: Checker, name: String, from: Span) -> Bool
   v = lookup(c, name)
   return fn_ty?(c.m.types, c.vars[v].ty) if v >= 0
 
-  c.sigs.any? { |s| s.name == name and sees?(c, from, s.at, s.private) }
+  sig_named(c, name, from) >= 0
 end
 
 # ---- blocks copied in place -------------------------------------------------

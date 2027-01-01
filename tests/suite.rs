@@ -481,6 +481,27 @@ fn builds_a_long_program_in_units() {
     );
 }
 
+/// The numbers of the units change with an edit, and what is in the cache does not.
+#[test]
+fn makes_the_same_file_whatever_the_cache_has() {
+    let tmp = Temp::new("same");
+    let step =
+        |k: usize| format!("def step{k}(x: Int) -> Int\n  n = \"{k}\".length\n  assert(n > x - {k})\n  n * x\nend\n");
+    let steps = |from: usize, to: usize| (from..to).map(step).collect::<String>();
+    let calls: String = (200..800).map(|k| format!("s += step{k}(1)\n")).collect();
+    let (long, short) = (steps(0, 800) + "s = 0\n" + &calls, steps(200, 800) + "s = 0\n" + &calls);
+    let f = tmp.file("steps.zs");
+    let build = |src: &str, cache: &str| {
+        std::fs::write(&f, format!("{src}print(s)\n")).unwrap();
+        let exe = tmp.file("steps");
+        let out = compiler().env("XDG_CACHE_HOME", tmp.file(cache)).args(["build", &f, "-o", &exe]).output().unwrap();
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        std::fs::read(if cfg!(windows) { exe + ".exe" } else { exe }).unwrap()
+    };
+    build(&long, "used");
+    assert!(build(&short, "used") == build(&short, "new"));
+}
+
 /// What did not change is not compiled again, and still says the right line.
 #[test]
 fn compiles_only_what_changed() {
