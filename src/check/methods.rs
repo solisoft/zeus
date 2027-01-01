@@ -142,8 +142,7 @@ impl Checker<'_> {
             _ => {
                 // No program can write a name with a dot.
                 let (name, open) = (name.to_string(), fields.iter().any(|(_, t)| self.unknown_type(t)));
-                self.structs.push(Struct { name, fields, open, span, ..Struct::default() });
-                Ty::Struct(self.structs.len() - 1)
+                Ty::Struct(self.add_struct(Struct { name, fields, open, span, ..Struct::default() }))
             }
         }
     }

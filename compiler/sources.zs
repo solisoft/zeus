@@ -24,6 +24,10 @@ struct Sources
   files: SourceFile[]
   # Where each line starts.
   lines: Int[]
+  # The texts that come after `text`, and are not in it yet.
+  waiting: String[]
+  # How long all of them are.
+  size: Int[]
 end
 
 # A place as a person counts: the file, the line in it and the column, in
@@ -35,18 +39,32 @@ struct Place
 end
 
 def no_sources -> Sources
-  Sources.new("", [], [])
+  Sources.new("", [], [], [], [0])
 end
 
-# The texts are added one by one, and joined when something reads them.
 def add_source(s: Sources, path: String, text: String, own: Bool) -> Sources
-  start = s.text.bytesize
+  _announce(s, path, text, own)
+  _joined(s)
+end
+
+# The texts are added one by one, and joined when something reads them: a program
+# with many files would be copied again and again.
+def _announce(s: Sources, path: String, text: String, own: Bool)
+  start = s.size[0]
   s.files.push(SourceFile.new(path, start, s.lines.length, [], own))
   s.lines.push(start)
   for i in 0...text.bytesize
     s.lines.push(start + i + 1) if text.byte(i) == 10
   end
-  Sources.new(s.text + text + "\n", s.files, s.lines)
+  s.waiting.push(text)
+  s.waiting.push("\n")
+  s.size[0] = start + text.bytesize + 1
+end
+
+def _joined(s: Sources) -> Sources
+  return s if s.waiting.empty?
+
+  Sources.new(s.text + s.waiting.join(""), s.files, s.lines, [], s.size)
 end
 
 # Where the text of a file ends, without the line break added after it.
@@ -62,11 +80,17 @@ end
 
 # The file an offset belongs to.
 def file_at(s: Sources, offset: Int) -> Int
-  file = s.files.length - 1
-  while file > 0 and s.files[file].start > offset
-    file -= 1
+  low = 1
+  high = s.files.length
+  while low < high
+    half = (low + high) / 2
+    if s.files[half].start <= offset
+      low = half + 1
+    else
+      high = half
+    end
   end
-  file
+  low - 1
 end
 
 # The line of an offset, counted from 1 in all the files.
@@ -211,22 +235,24 @@ def load(root: String, own: String) -> Loaded
   tree = new_tree()
   let diags: Diag[] = []
   let parsed: Program[] = []
+  let known: Hash<String, Int> = {}
+  known[root] = 0
+  known[tidy(root)] = 0
   while parsed.length < src.files.length
     here = parsed.length
+    src = _joined(src) if src.files[here].start >= src.text.bytesize
     prog = _parsed(src, here, tree, diags)
     take_tests(tree, prog, diags)
     for path in prog.imports
       shown = tidy(folder(src.files[here].path) + path.text)
       shown = tidy(path.text) if path.text.starts_with?("/")
-      file = -1
-      for i in 0...src.files.length
-        file = i if src.files[i].path == shown
-      end
+      file = known.get(shown, -1)
       if file < 0
         try
           text = read_source(shown)
           file = src.files.length
-          src = add_source(src, shown, text, false)
+          _announce(src, shown, text, false)
+          known[shown] = file
         catch e
           d = mistake("E0104", path.start, path.stop, "cannot read `#{path.text}`: #{e}")
           diags.push(helped(d, "the path starts from the folder of the file that imports it"))
@@ -256,9 +282,10 @@ def load(root: String, own: String) -> Loaded
     names.push("json.zs")
     names.push("any_json.zs") unless all.structs.any? { |d| d.name.text == "Json" }
   end
-  for name in names
-    file = src.files.length
-    src = add_source(src, "zeus", File.read(own + "/" + name), true)
+  first = src.files.length
+  names.each { |name| _announce(src, "zeus", File.read(own + "/" + name), true) }
+  src = _joined(src)
+  for file in first...src.files.length
     _add_own(src, file, tree, all, diags)
   end
   Loaded.new(src, tree, all, diags)

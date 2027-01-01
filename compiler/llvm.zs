@@ -1,7 +1,9 @@
 # The parts of the LLVM IR that are the same for every program.
 
-# The types, and what the runtime has.
-const HEADER = "%str = type { ptr, i64 }
+# The types, and what the runtime has. An object from the cache would show its old
+# number without a `source_filename`, which is the same for every unit.
+const HEADER = "source_filename = \"zeus\"
+%str = type { ptr, i64 }
 %arr = type { ptr, i64, i64, ptr }
 %arena = type { ptr, ptr, ptr, ptr, ptr }
 %fn = type { ptr, ptr }

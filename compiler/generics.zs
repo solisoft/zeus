@@ -355,7 +355,7 @@ def version_of(c: Checker, f: Int, known: Named[], call: Span) -> Int
   name = "#{name}<#{names.slice(decl.outer).join(", ")}>" if names.length > decl.outer
   at = name_at(decl.name)
   packed = packed_of(c, owner, changes, name, ret, at)
-  c.sigs.push(Sig.new(name, c.sigs[f].private, params, ret, at, false, owner, changes, packed))
+  add_sig(c, Sig.new(name, c.sigs[f].private, params, ret, at, false, owner, changes, packed))
   c.versions.push(Version.new(f, types, call, c.now[0].current))
   c.sigs.length - 1
 end

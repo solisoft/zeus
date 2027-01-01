@@ -276,9 +276,9 @@ impl<'a> Checker<'a> {
             changes,
             packed,
         };
-        self.sigs.push(sig);
+        let version = self.add_sig(sig);
         self.versions.push(Version { of: f, types, call, from: self.current });
-        Some(self.sigs.len() - 1)
+        Some(version)
     }
 
     /// Checks the versions that the calls need, which may need others.

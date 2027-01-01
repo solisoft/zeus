@@ -121,6 +121,94 @@ def _uses(m: Module) -> Use[][]
   out
 end
 
+# A function that a library gives, and whether it may write each of its arrays.
+struct Exported
+  fn_: Int
+  writes: Bool[]
+end
+
+def exports(m: Module) -> Exported[]
+  let out: Exported[] = []
+  hits = details(m)
+  for i in 0...m.fns.length
+    out.push(Exported.new(i, hits[i].map { |h| h.how != How.Nothing })) if m.fns[i].kind == FnKind.Export
+  end
+  out
+end
+
+# The functions that a page can come to: those it can call, the program itself,
+# which is the last one, and what they call.
+def _reached(m: Module) -> Int[]
+  let out: Int[] = []
+  seen = Array.new(m.fns.length, false)
+  for i in 0...m.fns.length
+    seen[i] = m.fns[i].kind == FnKind.Export or i == m.fns.length - 1
+    out.push(i) if seen[i]
+  end
+  i = 0
+  while i < out.length
+    for f in m.fns[out[i]].calls
+      out.push(f) unless seen[f]
+      seen[f] = true
+    end
+    i += 1
+  end
+  out
+end
+
+# Where a program first uses the files, the input, the environment or its
+# arguments, or ends itself, or -1. A page has none of them.
+def uses_system(m: Module) -> Int
+  # What only varies, as `Math.random`, a page has too.
+  uses = new_natives().filter { |n| (n.reads or n.changes) and n.name != "random" and n.name != "card_ready" }
+  names = uses.map { |n| n.name }
+  first = [FAR]
+  for f in _reached(m)
+    walk(m, m.fns[f].body) do |n|
+      match n
+        Node.Expr(e) => begin
+          first[0] = [first[0], m.exprs[e].at.start].min if _of_system?(m.exprs[e].form, names)
+        end
+        _ => begin
+        end
+      end
+    end
+  end
+  return -1 if first[0] == FAR
+
+  first[0]
+end
+
+def _of_system?(form: TForm, names: String[]) -> Bool
+  match form
+    TForm.Builtin(op, _) => begin
+      match op
+        Builtin.Exit => true,
+        Builtin.Native(name) => names.includes?(name),
+        _ => false,
+      end
+    end
+    _ => false,
+  end
+end
+
+# Does it have a parallel loop?
+def uses_threads?(m: Module) -> Bool
+  any = [false]
+  for f in _reached(m)
+    walk(m, m.fns[f].body) do |n|
+      match n
+        Node.Parallel(_) => begin
+          any[0] = true
+        end
+        _ => begin
+        end
+      end
+    end
+  end
+  any[0]
+end
+
 # ---- parallel loops ---------------------------------------------------------
 
 # The errors of the parallel loops that write more than their own elements, or

@@ -105,7 +105,7 @@ impl Checker<'_> {
     fn callable(&self, name: &str, from: Span) -> bool {
         match self.lookup(name) {
             Some(v) => matches!(self.vars[v].ty, Ty::Fn(..)),
-            None => self.sigs.iter().any(|s| s.name == name && self.sees(from, s.name_span, s.private)),
+            None => self.sigs_named(name).any(|s| self.sees(from, s.name_span, s.private)),
         }
     }
 

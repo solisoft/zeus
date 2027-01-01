@@ -31,7 +31,11 @@ pub struct Options {
     pub threads: bool,
 }
 
-const HEADER: &str = "%str = type { ptr, i64 }
+/// The object that clang makes has the name of its source. The same text always has
+/// the same one, or an object from the cache would show that it was another unit
+/// once.
+const HEADER: &str = "source_filename = \"zeus\"
+%str = type { ptr, i64 }
 %arr = type { ptr, i64, i64, ptr }
 %arena = type { ptr, ptr, ptr, ptr, ptr }
 %fn = type { ptr, ptr }
@@ -480,8 +484,18 @@ struct Loop {
     arenas: usize,
 }
 
+/// How LLVM writes the type of a struct.
+fn struct_name(s: &Struct) -> String {
+    let name = &s.name;
+    let simple = name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.');
+    if simple { format!("%S.{name}") } else { format!("%\"S.{name}\"") }
+}
+
 struct Gen<'a> {
     m: &'a Module,
+    /// By the names that LLVM has for them: the structs, and the functions of C.
+    structs: HashMap<String, usize>,
+    externs: HashMap<&'a str, usize>,
     src: &'a Sources,
     opts: &'a Options,
     debug: Option<Debug>,
@@ -534,8 +548,13 @@ struct Gen<'a> {
 impl<'a> Gen<'a> {
     fn new(m: &'a Module, src: &'a Sources, opts: &'a Options, places: Places) -> Self {
         let cards = if opts.threads || !opts.wasm { card::all(m) } else { Vec::new() };
+        // The first of several functions counts.
+        let externs = m.fns.iter().enumerate().rev().filter(|(_, f)| f.kind == FnKind::Extern);
+        let structs = m.structs.iter().enumerate().filter(|(_, s)| !s.open);
         Gen {
             m,
+            structs: structs.map(|(i, s)| (struct_name(s), i)).collect(),
+            externs: externs.map(|(i, f)| (f.name.as_str(), i)).collect(),
             src,
             opts,
             held: (!cards.is_empty()).then(|| Held::new(m)),
@@ -586,11 +605,10 @@ impl<'a> Gen<'a> {
         let mut out = String::new();
         natives::all().for_each(|n| out.push_str(&n.declaration()));
         // A program can declare them too, with `extern def`. Then its line is the one.
-        let declared = |n: &str| self.m.fns.iter().position(|f| f.kind == FnKind::Extern && f.name == n);
         for (n, count) in OF_C {
             for (n, t) in [(n.to_string(), "double"), (format!("{n}f"), "float")] {
-                match declared(&n) {
-                    Some(id) => out.push_str(&pieces[id].code),
+                match self.externs.get(n.as_str()) {
+                    Some(id) => out.push_str(&pieces[*id].code),
                     None => {
                         let _ = writeln!(out, "declare {t} @{n}({}) nounwind", vec![t; count].join(", "));
                     }
@@ -739,8 +757,6 @@ impl<'a> Gen<'a> {
     /// The structs that a text uses, and those that are in them. The others are
     /// left out: they may change, and this text does not.
     fn struct_types(&self, text: &str) -> String {
-        let names: HashMap<String, usize> =
-            (0..self.m.structs.len()).filter(|i| !self.m.structs[*i].open).map(|i| (self.struct_name(i), i)).collect();
         let used = |text: &str| -> Vec<usize> {
             let end = |at: usize| match text[at..].strip_prefix("%\"S.") {
                 Some(rest) => rest.find('"').map_or(text.len(), |n| at + 4 + n + 1),
@@ -751,7 +767,7 @@ impl<'a> Gen<'a> {
                 }
             };
             let all = text.match_indices("%S.").chain(text.match_indices("%\"S."));
-            all.filter_map(|(at, _)| names.get(&text[at..end(at)]).copied()).collect()
+            all.filter_map(|(at, _)| self.structs.get(&text[at..end(at)]).copied()).collect()
         };
         let mut found = BTreeMap::new();
         let mut next = used(text);
@@ -768,9 +784,7 @@ impl<'a> Gen<'a> {
     }
 
     fn struct_name(&self, i: usize) -> String {
-        let name = &self.m.structs[i].name;
-        let simple = name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.');
-        if simple { format!("%S.{name}") } else { format!("%\"S.{name}\"") }
+        struct_name(&self.m.structs[i])
     }
     /// The type of a value in a register.
     fn reg(&self, t: &Ty) -> String {

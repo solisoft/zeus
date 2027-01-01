@@ -98,10 +98,7 @@ end
 def _declare_struct(c: Checker, s: StructDecl)
   name = s.name.text
   at = name_at(s.name)
-  first = -1
-  for i in 0...c.m.structs.length
-    first = i if first < 0 and c.m.structs[i].name == name
-  end
+  first = c.struct_names.first_of(name)
   if type_taken?(name)
     err(c, "E0207", at, "the type `#{name}` already exists")
   elsif first >= 0
@@ -117,7 +114,7 @@ def _declare_struct(c: Checker, s: StructDecl)
   of = -1
   of = c.m.structs.length if open
   types = Array.new(generics.length, WRONG)
-  c.m.structs.push(TStruct.new(name, generics, of, types, open, [], [], Span.new(s.start, s.stop)))
+  add_struct(c, TStruct.new(name, generics, of, types, open, [], [], Span.new(s.start, s.stop)))
 end
 
 # ---- constants --------------------------------------------------------------
@@ -170,12 +167,11 @@ def _keep_constant(c: Checker, one: ConstDecl, value: Int)
   name = one.name.text
   at = name_at(one.name)
   here = file_at(c.src, at.start)
-  first = -1
-  for i in 0...c.consts.length
-    next if first >= 0 or c.consts[i].name != name
-
-    first = i if not name.starts_with?("_") or file_at(c.src, c.consts[i].at.start) == here
+  first = c.const_names.first_of(name)
+  while first >= 0 and name.starts_with?("_") and file_at(c.src, c.consts[first].at.start) != here
+    first = c.const_names.next[first]
   end
+  c.const_names.add(name)
   c.consts.push(Constant.new(name, at, value))
   twice(c, "`#{name}` is declared twice", at, c.consts[first].at) if first >= 0
 end
@@ -289,12 +285,10 @@ def _declare_function(c: Checker, f: FnDecl)
   name = f.name.text
   of = f.owner
   name = "#{of.text}.#{name}" if of != nil
-  first = -1
-  for i in 0...c.sigs.length
-    s = c.sigs[i]
-    next if first >= 0 or s.name != name
-
-    first = i unless private and s.private and file_at(c.src, s.at.start) != here
+  first = c.sig_names.first_of(name)
+  # Two files can have a private one of the same name.
+  while first >= 0 and private and c.sigs[first].private and file_at(c.src, c.sigs[first].at.start) != here
+    first = c.sig_names.next[first]
   end
   if owner >= 0 and method_name?(c, f, owner)
     s = struct_id(c, owner)
@@ -317,7 +311,7 @@ def _declare_function(c: Checker, f: FnDecl)
     err(c, "E0207", at, "every library already exports `#{f.name.text}`")
   end
   _c_types(c, f, params, ret) if of_c
-  c.sigs.push(Sig.new(name, private, params, ret, at, not f.generics.empty?, owner, [], ret))
+  add_sig(c, Sig.new(name, private, params, ret, at, not f.generics.empty?, owner, [], ret))
 end
 
 # Can C hold one value of this type?

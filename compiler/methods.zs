@@ -216,7 +216,7 @@ def packed_of(c: Checker, owner: Int, changes: Int[], name: String, ret: Int, at
 
   # No program can write a name with a dot.
   open = fields.any? { |f| unknown_ty?(c, f.ty) }
-  c.m.structs.push(TStruct.new(name, [], -1, [], open, fields, [], at))
+  add_struct(c, TStruct.new(name, [], -1, [], open, fields, [], at))
   struct_ty(c.m.types, c.m.structs.length - 1)
 end
 

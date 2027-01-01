@@ -68,8 +68,8 @@ impl<'a> Checker<'a> {
                 continue;
             }
             // A program can give another meaning to `Json`.
-            let by_program = |s: &Struct| s.name == *name && !self.is_own(s.span);
-            let taken = TYPES.contains(&name.as_str()) || self.structs.iter().any(by_program);
+            let by_program = |s: &usize| !self.is_own(self.structs[*s].span);
+            let taken = TYPES.contains(&name.as_str()) || self.struct_names.of(name).iter().any(by_program);
             if taken || all[..i].iter().any(|(n, _)| n == name) {
                 self.err(Diag::new("E0207", *span, format!("the type `{name}` already exists")));
             } else if !name.starts_with(|c: char| c.is_ascii_uppercase()) {
@@ -174,10 +174,10 @@ impl<'a> Checker<'a> {
                 }
                 let open = key.1.iter().any(|a| self.unknown_type(a));
                 let span = self.structs[t].span;
-                self.structs.push(Struct { name, of: Some(key.clone()), open, span, ..Struct::default() });
-                self.made.insert(key, self.structs.len() - 1);
-                self.unfilled.insert(self.structs.len() - 1);
-                self.structs.len() - 1
+                let made = self.add_struct(Struct { name, of: Some(key.clone()), open, span, ..Struct::default() });
+                self.made.insert(key, made);
+                self.unfilled.insert(made);
+                made
             }
         };
         match &mut self.asked {

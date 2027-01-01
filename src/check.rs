@@ -115,7 +115,9 @@ fn checker<'a>(src: &'a Sources, prog: &'a Program) -> Checker<'a> {
         versions: Vec::new(),
         current: None,
         structs: Vec::new(),
+        struct_names: Names::default(),
         sigs: Vec::new(),
+        sig_names: Names::default(),
         methods: HashMap::new(),
         consts: HashMap::new(),
         diags: Vec::new(),
@@ -311,6 +313,23 @@ enum Place {
     Bad,
 }
 
+/// Where the declarations of each name are in a list, in their order. A program of
+/// 500,000 lines has too many of them to go through the list each time.
+#[derive(Default)]
+struct Names(HashMap<String, Vec<usize>>);
+
+impl Names {
+    fn add(&mut self, name: &str, at: usize) {
+        match self.0.get_mut(name) {
+            Some(all) => all.push(at),
+            None => drop(self.0.insert(name.to_string(), vec![at])),
+        }
+    }
+    fn of(&self, name: &str) -> &[usize] {
+        self.0.get(name).map_or(&[], |all| all)
+    }
+}
+
 struct Checker<'a> {
     src: &'a Sources,
     fns: &'a [FnDecl],
@@ -320,6 +339,7 @@ struct Checker<'a> {
     /// The version being checked.
     current: Option<usize>,
     structs: Vec<Struct>,
+    struct_names: Names,
     decls: &'a [StructDecl],
     /// The structs made for a use, such as `Stack<Int>`, by declaration and
     /// types.
@@ -334,6 +354,7 @@ struct Checker<'a> {
     endless: BTreeSet<usize>,
     growing: Vec<usize>,
     sigs: Vec<Sig>,
+    sig_names: Names,
     /// The methods of each type, as places in `sigs`.
     methods: HashMap<Ty, HashMap<String, usize>>,
     /// By name: two files can have a private one of the same name.
@@ -449,6 +470,20 @@ impl Checker<'_> {
         let (a, b) = (self.src.file(from.start), self.src.file(decl.start));
         a == b || !private && self.src.files[a].imports.contains(&b)
     }
+    fn add_struct(&mut self, s: Struct) -> usize {
+        self.struct_names.add(&s.name, self.structs.len());
+        self.structs.push(s);
+        self.structs.len() - 1
+    }
+    fn add_sig(&mut self, s: Sig) -> usize {
+        self.sig_names.add(&s.name, self.sigs.len());
+        self.sigs.push(s);
+        self.sigs.len() - 1
+    }
+    /// The functions of this name, in any file.
+    fn sigs_named(&self, name: &str) -> impl Iterator<Item = &Sig> {
+        self.sig_names.of(name).iter().map(|f| &self.sigs[*f])
+    }
     fn constant(&self, name: &str, from: Span) -> Option<&TExpr> {
         let private = name.starts_with('_');
         let (decl, e) = self.consts.get(name)?.iter().find(|(decl, _)| self.sees(from, *decl, private))?;
@@ -456,7 +491,7 @@ impl Checker<'_> {
         Some(e)
     }
     fn struct_named(&self, name: &str, from: Span) -> Option<usize> {
-        let s = self.structs.iter().position(|s| s.name == name && self.sees(from, s.span, false))?;
+        let s = *self.struct_names.of(name).iter().find(|s| self.sees(from, self.structs[**s].span, false))?;
         self.note_struct(s, from);
         Some(s)
     }
@@ -555,7 +590,7 @@ impl Checker<'_> {
         for s in &prog.structs {
             if TYPES.contains(&s.name.as_str()) {
                 self.err(Diag::new("E0207", s.name_span, format!("the type `{}` already exists", s.name)));
-            } else if let Some(first) = self.structs.iter().find(|o| o.name == s.name).map(|o| o.span) {
+            } else if let Some(first) = self.struct_names.of(&s.name).first().map(|o| self.structs[*o].span) {
                 self.twice(format!("the type `{}` already exists", s.name), s.name_span, first);
             } else if !s.name.starts_with(|c: char| c.is_ascii_uppercase()) {
                 let what = if s.variants.is_some() { "an enum" } else { "a struct" };
@@ -566,7 +601,7 @@ impl Checker<'_> {
             let (name, generics) = (s.name.clone(), s.generics.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>());
             let (open, types) = (!generics.is_empty(), vec![Ty::Error; generics.len()]);
             let of = open.then_some((self.structs.len(), types));
-            self.structs.push(Struct { name, generics, of, open, span: s.span, ..Struct::default() });
+            self.add_struct(Struct { name, generics, of, open, span: s.span, ..Struct::default() });
         }
         self.fill_structs();
         for c in self.constants(&prog.consts) {
@@ -593,8 +628,8 @@ impl Checker<'_> {
             let private = is_private(&f.name, f.kind);
             let here = self.src.file(f.name_span.start);
             let name = f.owner.as_ref().map_or(f.name.clone(), |(owner, _)| format!("{owner}.{}", f.name));
-            let clash =
-                |s: &&Sig| s.name == name && !(private && s.private && self.src.file(s.name_span.start) != here);
+            let clash = |s: &&Sig| !(private && s.private && self.src.file(s.name_span.start) != here);
+            let first = self.sigs_named(&name).find(clash).map(|s| s.name_span);
             if let Some(owner) = &owner
                 && self.method_name(f, owner)
             {
@@ -602,7 +637,7 @@ impl Checker<'_> {
             }
             if f.owner.is_none() && BUILTINS.contains(&f.name.as_str()) {
                 self.err(Diag::new("E0207", f.name_span, format!("`{}` is built in", f.name)));
-            } else if let Some(first) = self.sigs.iter().find(clash).map(|s| s.name_span) {
+            } else if let Some(first) = first {
                 let what = if f.kind == FnKind::Keep { "declared" } else { "defined" };
                 self.twice(format!("`{}` is {what} twice", self.text(f.name_span)), f.name_span, first);
             }
@@ -618,7 +653,7 @@ impl Checker<'_> {
             }
             let (generic, name_span) = (!f.generics.is_empty(), f.name_span);
             let (changes, packed) = (BTreeSet::new(), ret.clone());
-            self.sigs.push(Sig { name, private, params, ret, name_span, generic, owner, changes, packed });
+            self.add_sig(Sig { name, private, params, ret, name_span, generic, owner, changes, packed });
         }
         self.changes(&prog.fns);
         for i in 0..self.sigs.len() {
@@ -714,8 +749,8 @@ impl Checker<'_> {
 
     fn no_type(&mut self, name: &str, others: &[&str], span: Span) {
         self.offer_types(name, span);
-        if let Some(s) = self.structs.iter().find(|s| s.name == name) {
-            return self.out_of_sight(name, span, s.span, false);
+        if let Some(s) = self.struct_names.of(name).first() {
+            return self.out_of_sight(name, span, self.structs[*s].span, false);
         }
         let written = |s: &&Struct| !s.name.contains(['.', '<']) && self.sees(span, s.span, false);
         let seen = self.structs.iter().filter(written).map(|s| s.name.clone());
@@ -1597,8 +1632,8 @@ impl Checker<'_> {
         let consts = self.consts.keys().filter(|c| self.constant(c, span).is_some()).cloned();
         let kept = self.kept_names(span).into_iter().map(|(name, ..)| name);
         let near = nearest(n, self.scopes.iter().flat_map(|s| s.keys().cloned()).chain(consts).chain(kept));
-        let called = |s: &Sig| s.name == n && self.sees(span, s.name_span, s.private);
-        if BUILTINS.contains(&n) || near.is_none() && self.sigs.iter().any(called) {
+        let called = |s: &Sig| self.sees(span, s.name_span, s.private);
+        if BUILTINS.contains(&n) || near.is_none() && self.sigs_named(n).any(called) {
             self.err(Diag::new("E0201", span, format!("`{n}` is a function")).help(format!("call it: `{n}(…)`")));
             return;
         }
@@ -1959,7 +1994,7 @@ impl Checker<'_> {
             return;
         }
         let seen = |s: &Sig| self.sees(at, s.name_span, s.private);
-        let decl = self.sigs.iter().find(|s| s.name == name).map(|s| (s.name_span, s.private));
+        let decl = self.sigs_named(name).next().map(|s| (s.name_span, s.private));
         let names = self.sigs.iter().filter(|s| s.owner.is_none() && seen(s)).map(|s| s.name.clone());
         let near = nearest(name, names.chain(BUILTINS.iter().map(|s| s.to_string())));
         match decl {
@@ -1994,7 +2029,7 @@ impl Checker<'_> {
             return self.builtin_call(name, args, span);
         }
         let seen = |s: &Sig| self.sees(name_span, s.name_span, s.private);
-        let Some(f) = self.sigs.iter().position(|s| s.name == name && seen(s)) else {
+        let Some(f) = self.sig_names.of(name).iter().copied().find(|f| seen(&self.sigs[*f])) else {
             for a in args {
                 self.expr(a, None);
             }

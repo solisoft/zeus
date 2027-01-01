@@ -160,6 +160,36 @@ struct Now
   asking: Bool
 end
 
+# Where the declarations of each name are in a list, in their order: the first one,
+# the last one, and after each place the next one of the same name, or -1. A
+# program of 500,000 lines has too many to go through the list each time.
+struct Places
+  first: Hash<String, Int>
+  last: Hash<String, Int>
+  next: Int[]
+
+  # Adds the name of what comes at the end of the list.
+  def add(name: String)
+    at = @next.length
+    @next.push(-1)
+    before = @last.get(name, -1)
+    if before >= 0
+      @next[before] = at
+    else
+      @first[name] = at
+    end
+    @last[name] = at
+  end
+
+  def first_of(name: String) -> Int
+    @first.get(name, -1)
+  end
+end
+
+def no_places -> Places
+  Places.new({}, {}, [])
+end
+
 struct Checker
   src: Sources
   tree: Tree
@@ -176,9 +206,12 @@ struct Checker
   bound: Bound[]
   scopes: Int[]
   sigs: Sig[]
+  sig_names: Places
+  struct_names: Places
   versions: Version[]
   # By name: two files can have a private one of the same name.
   consts: Constant[]
+  const_names: Places
   methods: MethodName[]
   by_name: Hash<String, Int>
   # The structs made for a use, such as `Stack<Int>`, by declaration and types.
@@ -241,8 +274,11 @@ def new_checker(src: Sources, tree: Tree, prog: Program) -> Checker
     bound: [],
     scopes: [],
     sigs: [],
+    sig_names: no_places(),
+    struct_names: no_places(),
     versions: [],
     consts: [],
+    const_names: no_places(),
     methods: [],
     by_name: {},
     made: {},
@@ -327,6 +363,27 @@ def sees?(c: Checker, from: Span, decl: Span, private: Bool) -> Bool
   a = file_at(c.src, from.start)
   b = file_at(c.src, decl.start)
   a == b or not private and c.src.files[a].imports.includes?(b)
+end
+
+# The function of this name that the code at `from` can use, or -1.
+def sig_named(c: Checker, name: String, from: Span) -> Int
+  i = c.sig_names.first_of(name)
+  while i >= 0
+    return i if sees?(c, from, c.sigs[i].at, c.sigs[i].private)
+
+    i = c.sig_names.next[i]
+  end
+  -1
+end
+
+def add_sig(c: Checker, s: Sig)
+  c.sig_names.add(s.name)
+  c.sigs.push(s)
+end
+
+def add_struct(c: Checker, s: TStruct)
+  c.struct_names.add(s.name)
+  c.m.structs.push(s)
 end
 
 # Is it in one of the files that come with the compiler?

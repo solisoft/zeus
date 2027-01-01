@@ -120,6 +120,9 @@ struct Gen
   # How LLVM writes each type, in a register and in memory, or "".
   regs: String[]
   mems: String[]
+  # By the names that LLVM has for them: the structs, and the functions of C.
+  structs: Hash<String, Int>
+  externs: Hash<String, Int>
   # Where each function starts, by its number.
   starts: Hash<Int, Start>
   # How the code says a place: see `ZAt` in the runtime. -1 is by the number of
@@ -181,9 +184,19 @@ def new_gen(m: Module, src: Sources, opts: Options, salt: Int) -> Gen
     apart: {},
     regs: Array.new(m.types.forms.length, ""),
     mems: Array.new(m.types.forms.length, ""),
+    structs: {},
+    externs: {},
     starts: {},
     salt: salt
   )
+  for i in 0...m.structs.length
+    g.structs[struct_name(m, i)] = i unless m.structs[i].open
+  end
+  for i in 0...m.fns.length
+    next if m.fns[i].kind != FnKind.Extern or g.externs.has_key(m.fns[i].name)
+
+    g.externs[m.fns[i].name] = i
+  end
   # What a turn of a parallel loop allocates is freed with it.
   stmts = m.stmts.slice(0)
   for p in m.loops

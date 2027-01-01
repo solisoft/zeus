@@ -110,10 +110,9 @@ end
 
 def _c_declaration(g: Gen, pieces: Written[], name: String, ty: String, count: Int) -> String
   # A program can declare them too, with `extern def`. Then its line is the one.
-  for i in 0...pieces.length
-    f = g.m.fns[i]
-    return pieces[i].code if f.kind == FnKind.Extern and f.name == name
-  end
+  id = g.externs.get(name, -1)
+  return pieces[id].code if id >= 0
+
   "declare #{ty} @#{name}(#{Array.new(count, ty).join(", ")}) nounwind\n"
 end
 
@@ -139,7 +138,7 @@ def _unit(g: Gen, pieces: Written[], ids: Int[], whole: Bool) -> String
     out.push(_c_declaration(g, pieces, name, "double", count))
     out.push(_c_declaration(g, pieces, name + "f", "float", count))
   end
-  seen = Array.new(pieces.length, false)
+  let seen: Hash<Int, Bool> = {}
   for id in ids
     seen[id] = true
   end
@@ -163,7 +162,7 @@ def _unit(g: Gen, pieces: Written[], ids: Int[], whole: Bool) -> String
   end
   while not next_.empty?
     id = next_.pop
-    next if seen[id]
+    next if seen.has_key(id)
 
     seen[id] = true
     f = m.fns[id]
@@ -265,22 +264,19 @@ end
 # The structs that a text uses, and those that are in them. The others are left
 # out: they may change, and this text does not.
 def _struct_types(g: Gen, text: String) -> String
-  let names: Hash<String, Int> = {}
-  for i in 0...g.m.structs.length
-    names[struct_name(g.m, i)] = i unless g.m.structs[i].open
-  end
-  lines = Array.new(g.m.structs.length, "")
+  let lines: Hash<Int, String> = {}
   let next_: Int[] = []
-  _structs_in(text, names, next_)
+  _structs_in(text, g.structs, next_)
   while not next_.empty?
     i = next_.pop
-    next if lines[i] != ""
+    next if lines.has_key(i)
 
     fields = g.m.structs[i].fields.map { |f| mem(g, f.ty) }
-    lines[i] = "#{struct_name(g.m, i)} = type { #{fields.join(", ")} }\n"
-    _structs_in(lines[i], names, next_)
+    line = "#{struct_name(g.m, i)} = type { #{fields.join(", ")} }\n"
+    lines[i] = line
+    _structs_in(line, g.structs, next_)
   end
-  lines.join("")
+  lines.keys.sort.map { |i| lines[i] }.join("")
 end
 
 # Adds the structs that a text names, as `%S.Point` or `%"S.a b"`.
