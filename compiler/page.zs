@@ -1,0 +1,281 @@
+# The JavaScript around a module of WebAssembly: it makes it look like any other
+# one. And what the module gives to it.
+import "./tree.zs"
+import "./types.zs"
+import "./ir.zs"
+import "./sources.zs"
+import "./writes.zs"
+import "./wasm.zs"
+import "./c_side.zs"
+
+# The functions of C that JavaScript has too, on 64-bit floats. Those on 32 bits
+# have one more letter, `sinf`, and the module rounds what comes back.
+def _of_javascript(name: String) -> String?
+  same = "acos acosh asin asinh atan atan2 atanh cbrt ceil cos cosh exp expm1 floor hypot"
+  more = "log log10 log1p log2 sin sinh tan tanh trunc"
+  for one in "#{same} #{more}".split(" ")
+    return "Math.#{one}" if name == one or name == one + "f"
+  end
+  others = {
+    "exp2": "(x) => 2 ** x",
+    "fabs": "Math.abs",
+    "fmod": "(x, y) => x % y",
+    # LLVM makes it from a power of 2.
+    "ldexp": "(x, n) => x * 2 ** n",
+    "pow": "(x, y) => (x === 1 || (x === -1 && Math.abs(y) === Infinity) ? 1 : x ** y)",
+    "round": "$round"
+  }
+  others.get(name) ?? others.get(name.delete_suffix("f"))
+end
+
+# ---- what the module gives --------------------------------------------------
+
+const _GIVEN = "
+declare ptr @zs_open()
+declare void @zs_close(ptr)
+declare ptr @zs_given(ptr, i32, i32)
+define ptr @\"js:open\"() { %c = call ptr @zs_open() ret ptr %c }
+define void @\"js:close\"(ptr %c) { call void @zs_close(ptr %c) ret void }
+define ptr @\"js:given\"(ptr %c, i32 %n, i32 %size) {
+  %a = call ptr @zs_given(ptr %c, i32 %n, i32 %size)
+  ret ptr %a
+}
+define void @\"js:run\"(ptr %a) { call void @zs_main(ptr %a) ret void }
+declare void @zs_product(ptr, i64, i64, i64, i64)
+define void @__multi3(ptr %out, i64 %a, i64 %ah, i64 %b, i64 %bh) nounwind {
+  call void @zs_product(ptr %out, i64 %a, i64 %ah, i64 %b, i64 %bh)
+  ret void
+}
+"
+
+const _HELPED = "declare ptr @zs_room(i32)
+declare void @zs_help(ptr)
+define ptr @\"js:room\"(i32 %own) { %r = call ptr @zs_room(i32 %own) ret ptr %r }
+define void @\"js:help\"(ptr %room) { call void @zs_help(ptr %room) ret void }
+"
+
+# What the module gives to JavaScript, as IR to add to the program. A name that
+# starts with `js:` is exported without it.
+def page_bridge(m: Module, threads: Bool) -> String
+  let out: String[] = [_GIVEN]
+  out.push(_HELPED) if threads
+  for f in m.fns
+    next if f.kind != FnKind.Export
+
+    let types: String[] = ["ptr"]
+    for p in f.params
+      types.push(_ir_type(p.ty))
+    end
+    types.push("ptr")
+    let list: String[] = []
+    types.each_with_index { |t, i| list.push("#{t} %a#{i}") }
+    given = list.join(", ")
+    out.push("define void @\"js:zx_#{f.name}\"(#{given}) { call void @\"zx_#{f.name}\"(#{given}) ret void }\n")
+  end
+  out.join("")
+end
+
+def _ir_type(ty: Int) -> String
+  case ty
+  when INT then "i64"
+  when FLOAT then "double"
+  when FLOAT32 then "float"
+  when BOOL then "i8 zeroext"
+  when BYTE then "i8 zeroext"
+  when INT8 then "i8 signext"
+  when INT16 then "i16 signext"
+  when INT32 then "i32"
+  else "ptr"
+  end
+end
+
+# ---- JavaScript -------------------------------------------------------------
+
+const _RESERVED = "arguments await break case catch class const continue debugger default delete do else enum eval
+export extends false finally for function if implements import in instanceof interface let new null package
+private protected public return static super switch this throw true try typeof undefined var void while with
+yield"
+
+# A name of the program, in JavaScript. None of Zeus has a `$`.
+def _js_name(name: String) -> String
+  return "$" + name if _RESERVED.replace("\n", " ").split(" ").includes?(name)
+
+  name
+end
+
+# The array of JavaScript that has the same bytes.
+def _js_array(item: Int) -> String
+  case item
+  when FLOAT then "Float64Array"
+  when FLOAT32 then "Float32Array"
+  when INT then "BigInt64Array"
+  when INT8 then "Int8Array"
+  when INT16 then "Int16Array"
+  when INT32 then "Int32Array"
+  else "Uint8Array"
+  end
+end
+
+# What checks that a number fits, or "".
+def _small(ty: Int) -> String
+  case ty
+  when BYTE then "$byte"
+  when INT8 then "$int8"
+  when INT16 then "$int16"
+  when INT32 then "$int32"
+  else ""
+  end
+end
+
+def _js_type(m: Module, ty: Int, result: Bool, writes: Bool) -> String
+  return "number | bigint" if ty == INT
+  return "boolean" if ty == BOOL
+  return "number" if number_ty?(ty)
+  return "string" if ty == STR
+  return "void" unless array_ty?(m.types, ty)
+
+  item = item_ty(m.types, ty)
+  plain = "number[]"
+  plain = "boolean[]" if item == BOOL
+  return plain if result and item == BOOL
+  return _js_array(item) if result or writes
+
+  "#{_js_array(item)} | #{plain}"
+end
+
+# What the text does not need is left out: from the line `// NAME:` to the line
+# `// end of NAME`, for each of these names.
+def _without(text: String, names: String[]) -> String
+  let out: String[] = []
+  parts = _PARTS.split(" ")
+  keep = true
+  for line in text.lines
+    mark = line.lstrip
+    if mark.starts_with?("// ")
+      mark = mark.delete_prefix("// ")
+      if mark.ends_with?(":") and parts.includes?(mark.delete_suffix(":"))
+        keep = not names.includes?(mark.delete_suffix(":"))
+        next
+      elsif mark.starts_with?("end of ") and parts.includes?(mark.delete_prefix("end of "))
+        keep = true
+        next
+      end
+    end
+    out.push(line + "\n") if keep
+  end
+  out.join("")
+end
+
+const _PARTS = "run try threads card"
+
+# The JavaScript module, next to `NAME.wasm`. `text` is the `wasm.js` that comes
+# with the compiler.
+def page_module(m: Module, src: Sources, name: String, linked: Linked, text: String) -> String
+  let maths: String[] = []
+  for w in linked.wanted
+    js = _of_javascript(w)
+    if js == nil
+      why = "is a function of C, and WebAssembly has no C library: only the mathematical ones that"
+      throw "`#{w}` #{why} JavaScript has too can be called"
+    end
+    maths.push("#{w}: #{js}")
+  end
+  threads = linked.threads
+  let left_out: String[] = ["card"]
+  left_out.push("run") if m.fns[-1].body.empty?
+  left_out.push("try") unless linked.tries
+  left_out.push("threads") if threads == nil
+  o = _without(text, left_out)
+  if threads != nil
+    o = o.replace("KIND", threads.kind.to_s).replace("PAGES", threads.pages.to_s)
+    o = o.replace("STACK_SIZE", WASM_STACK.to_s).replace("OWN_FROM", threads.from.to_s)
+    o = o.replace("OWN_SIZE", (threads.to - threads.from).to_s)
+  end
+  o = o.replace("PROGRAM", route(src, 0, 0).delete_prefix("./")).replace("NAME", name)
+  let out: String[] = [o.replace("/* MATH */", maths.join(", "))]
+  for e in exports(m)
+    if m.fns[e.fn_].name == "default"
+      throw "JavaScript gives another meaning to an export named `default`: choose another name"
+    end
+    out.push(_page_function(m, e))
+  end
+  out.join("")
+end
+
+# One function of the program, for JavaScript.
+def _page_function(m: Module, e: Exported) -> String
+  f = m.fns[e.fn_]
+  params = f.params.map { |p| _js_name(p.name) }
+  let out: String[] = ["\n/**\n * #{signature(m, f)}\n"]
+  for i in 0...params.length
+    out.push(" * @param {#{_js_type(m, f.params[i].ty, false, e.writes[i])}} #{params[i]}\n")
+  end
+  me = _js_name(f.name)
+  shared = ""
+  shared = "export " if me == f.name
+  out.push(" * @returns {#{_js_type(m, f.ret, true, false)}}\n */\n")
+  out.push("#{shared}function #{me}(#{params.join(", ")}) {\n")
+  out.push("  const $c = $wasm.open(), $s = $wasm.stack.value;\n  try {\n")
+  args = ""
+  after = ""
+  for i in 0...params.length
+    p = params[i]
+    ty = f.params[i].ty
+    if ty == FLOAT or ty == FLOAT32
+      args += ", $number(\"#{p}\", #{p})"
+    elsif ty == INT
+      args += ", $int(\"#{p}\", #{p})"
+    elsif _small(ty) != ""
+      args += ", #{_small(ty)}(\"#{p}\", #{p})"
+    elsif ty == BOOL
+      args += ", $bool(\"#{p}\", #{p})"
+    elsif ty == STR
+      args += ", $text($c, \"#{p}\", #{p})"
+    elsif array_ty?(m.types, ty)
+      item = item_ty(m.types, ty)
+      array = _js_array(item)
+      if e.writes[i]
+        # The function may put its variable in another place.
+        at = "$at#{i} = $view().getUint32($#{i}, true)"
+        out.push("    const $#{i} = $given($c, \"#{p}\", #{p}, #{array}, null), #{at};\n")
+        after += "    #{p}.set(new #{array}($wasm.memory.buffer, $at#{i}, #{p}.length));\n"
+        args += ", $#{i}"
+      else
+        one = _small(item)
+        one = "$number" if one == ""
+        one = "$int" if item == INT
+        one = "$bool" if item == BOOL
+        args += ", $given($c, \"#{p}\", #{p}, #{array}, #{one})"
+      end
+    end
+  end
+  out.push("    $wasm.zx_#{f.name}($c + 16#{args}, $c);\n#{after}")
+  result = _page_result(m, f.ret)
+  out.push("    return #{result};\n") if result != ""
+  out.push("  } catch ($e) {\n    throw $failed($e, $s);\n  } finally {\n    $wasm.close($c);\n  }\n}\n")
+  out.push("export { #{me} as #{f.name} };\n") if me != f.name
+  out.join("")
+end
+
+# How JavaScript reads what a function gives, or "" for nothing.
+def _page_result(m: Module, ret: Int) -> String
+  if array_ty?(m.types, ret)
+    item = item_ty(m.types, ret)
+    at = "$view().getUint32($c, true)"
+    return "Array.from($items(#{at}, Uint8Array), (b) => b === 1)" if item == BOOL
+
+    return "$items(#{at}, #{_js_array(item)}).slice()"
+  end
+  case ret
+  when INT then "$whole($view().getBigInt64($c, true))"
+  when FLOAT then "$view().getFloat64($c, true)"
+  when FLOAT32 then "$view().getFloat32($c, true)"
+  when BYTE then "$view().getUint8($c)"
+  when INT8 then "$view().getInt8($c)"
+  when INT16 then "$view().getInt16($c, true)"
+  when INT32 then "$view().getInt32($c, true)"
+  when BOOL then "$view().getUint8($c) === 1"
+  when STR then "$decode($items($c, Uint8Array))"
+  else ""
+  end
+end

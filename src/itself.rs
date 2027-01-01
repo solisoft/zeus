@@ -8,7 +8,7 @@ use std::process::Command;
 use crate::ast::*;
 use crate::diag::{Diag, Span};
 use crate::json::json_str;
-use crate::{build, codegen, fmt, lexer, parser, source};
+use crate::{build, codegen, fmt, lexer, parser, source, wasm, writes};
 
 mod typed;
 
@@ -753,4 +753,115 @@ fn ir_text(path: &str, how: &str) -> String {
         }
     }
     diags.iter().map(diag).collect()
+}
+
+/// The C and the JavaScript around a library are the same too.
+#[test]
+fn wraps_like_the_one_in_zeus() {
+    let all = samples(|text, count| {
+        // Without a function for others, there is little to write.
+        let count = if text.contains("import \"") || !text.contains("export def") { 0 } else { count };
+        (0..count).map(|seed| (format!("turned {seed}"), turned(text, seed))).collect()
+    });
+    let own = root("src");
+    compare(&made("around"), &["around", own.to_str().unwrap()], &all, around_text);
+}
+
+/// What `main.zs` writes for `around`: what goes with a library, or its mistakes.
+fn around_text(path: &Path) -> String {
+    let (src, mut prog, mut diags) = source::load(path.to_str().unwrap(), &Default::default()).unwrap();
+    if diags.is_empty() {
+        crate::tests::keep(&mut prog);
+        match crate::check::check_types(&src, &prog) {
+            Ok(m) if !crate::card::all(&m).is_empty() => return "the graphics card\n".into(),
+            Ok(m) => {
+                let name = build::module_name(path);
+                let mut all = vec![build::header(&m, &name), build::manifest(&m, &src, &name)];
+                all.extend(build::wrappers(&m, &src, &name));
+                all.push(wasm::bridge(&m, writes::uses_threads(&m)));
+                all.push(format!("system {}\n", writes::uses_system(&m).map_or(-1, |at| at.start as i64)));
+                return all.join("== part\n");
+            }
+            Err(all) => diags = all,
+        }
+    }
+    diags.iter().map(diag).collect()
+}
+
+/// The compiler in Zeus makes the files that this one makes, byte by byte. The first
+/// of them is itself.
+#[test]
+#[cfg(unix)]
+fn builds_like_the_one_in_zeus() {
+    let made = made("build");
+    // With a cache of its own, it has all to make.
+    let build_with = |file: &str, out: &Path, words: &[&str]| {
+        let done = Command::new(&made.exe)
+            .args(["build", file, "-o"])
+            .arg(out)
+            .args(words)
+            .env("PWD", std::env::current_dir().unwrap())
+            .env("ZEUS_OWN", root("src"))
+            .env("XDG_CACHE_HOME", made.folder.join("cache"))
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{file}: {}", String::from_utf8_lossy(&done.stderr));
+    };
+    // What it makes, and what this one makes.
+    let same = |file: &str, out: &str, words: &[&str]| {
+        let file = root(file).display().to_string();
+        let folders = ["zeus", "rust"].map(|who| made.folder.join(who).join(out).with_extension("files"));
+        folders.iter().for_each(|f| std::fs::create_dir_all(f).unwrap());
+        build_with(&file, &folders[0].join(out), words);
+
+        let (src, prog, _) = source::load(&file, &Default::default()).unwrap();
+        let module = crate::check::check(&src, &prog).unwrap_or_else(|_| panic!("{file} has mistakes"));
+        let on = |word| words.contains(&word);
+        let opts =
+            build::Options { overflow: true, native: false, lib: on("--lib"), debug: on("-g"), fast: !on("-O0") };
+        let to = folders[1].join(out);
+        match on("--wasm") {
+            true => build::compile_wasm(&module, &src, &to, &opts).unwrap(),
+            false => build::compile_to(&module, &src, Path::new(&file), &to, &opts).unwrap(),
+        }
+        let files = |folder: &Path| -> Vec<(std::ffi::OsString, Vec<u8>)> {
+            let all = std::fs::read_dir(folder).unwrap().map(|e| e.unwrap());
+            let mut all: Vec<_> = all.map(|e| (e.file_name(), std::fs::read(e.path()).unwrap())).collect();
+            all.sort();
+            all
+        };
+        let [zeus, rust] = [files(&folders[0]), files(&folders[1])];
+        let names = |all: &[(std::ffi::OsString, Vec<u8>)]| all.iter().map(|f| f.0.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&zeus), names(&rust), "{file}");
+        for (z, r) in zeus.iter().zip(&rust) {
+            assert!(z.1 == r.1, "{file} {words:?}: {:?} is not the same", z.0);
+        }
+    };
+    let programs: [(&str, &str, &[&str]); 10] = [
+        ("compiler/main.zs", "compiler", &[]),
+        ("tests/run/hashes.zs", "fast", &[]),
+        ("tests/run/hashes.zs", "debug", &["-g", "-O0"]),
+        ("tests/lib/compact.zs", "libcompact.so", &["--lib"]),
+        ("tests/lib/kept.zs", "libkept.so", &["--lib"]),
+        ("tests/lib/names.zs", "libnames.so", &["--lib"]),
+        ("tests/lib/compact.zs", "compact.js", &["--wasm"]),
+        ("tests/lib/cores.zs", "cores.js", &["--wasm"]),
+        ("tests/lib/errors.zs", "errors.js", &["--wasm", "-g"]),
+        ("tests/lib/writes.zs", "writes.js", &["--wasm"]),
+    ];
+    std::thread::scope(|s| {
+        for (file, out, words) in programs {
+            let same = &same;
+            s.spawn(move || same(file, out, words));
+        }
+    });
+    // A file can import the first one, whatever way that one is written.
+    std::fs::write(made.folder.join("a.zs"), "import \"./b.zs\"\n\ndef one -> Int\n  1\nend\n\nprint(two())\n")
+        .unwrap();
+    std::fs::write(made.folder.join("b.zs"), "import \"./a.zs\"\n\ndef two -> Int\n  one() + 1\nend\n").unwrap();
+    for file in ["a.zs", "./a.zs", "zeus/../a.zs"] {
+        let mut run = Command::new(&made.exe);
+        let done = run.current_dir(&made.folder).args(["check", file]).env("ZEUS_OWN", root("src")).output().unwrap();
+        assert!(done.status.success(), "{file}: {}", String::from_utf8_lossy(&done.stderr));
+    }
 }
