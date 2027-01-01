@@ -2,13 +2,22 @@
 
 require "fiddle"
 require "json"
+# The same calls ten to twenty times as fast, in ext/zeus/native.c. The gem compiles
+# it, and without it Fiddle does the work.
+begin
+  require "zeus/native"
+rescue LoadError
+  nil
+end
 
 module Zeus
   class Error < RuntimeError; end
 
   # Only load trusted files. Opening a library executes native code.
   def self.load(path)
-    native = Native.new(File.expand_path(path))
+    native = Handle.new(File.expand_path(path))
+    return Native.open(*native.addresses, native.manifest) if defined?(Native)
+
     library = Object.new
     methods = library.singleton_class
     native.manifest.fetch("functions").each_with_index do |function, index|
@@ -19,7 +28,7 @@ module Zeus
     library
   end
 
-  class Native
+  class Handle
     attr_reader :manifest, :call, :error, :free
 
     def initialize(path)
@@ -34,6 +43,10 @@ module Zeus
       raise LoadError, "unsupported Zeus ABI #{abi} in #{path}" unless [1, 2].include?(abi)
     rescue Fiddle::DLError => e
       raise LoadError, "cannot load Zeus library #{path}: #{e.message}"
+    end
+
+    def addresses
+      %w[zeus_call zeus_error zeus_free].map { |name| @handle[name] }
     end
 
     def bind(name, args, result)
@@ -189,5 +202,6 @@ module Zeus
       end
     end
   end
-  private_constant :Native, :Call
+  private_constant :Handle, :Call
+  private_constant :Native if defined?(Native)
 end

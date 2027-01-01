@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
 # zeus build examples/stats.zs --lib -o libstats.so
-# ruby bench/histogram.rb ./libstats.so
-require_relative "../ruby/lib/zeus"
+# ruby bench/histogram.rb ./libstats.so, with the gem of `ruby` installed
+require "zeus"
 
 stats = Zeus.load(ARGV.fetch(0))
 methods = {

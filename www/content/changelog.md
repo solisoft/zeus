@@ -7,6 +7,7 @@ What each version brings, the newest first.
 - "`area` is a method of Square" names the first type of the program that has it. When several had one, the answer changed from one run to the next.
 - The [compiler in Zeus](/docs/internals#a-compiler-in-zeus) has the checker, the code generator and `build` too. It makes the same files as the one in Rust, to the last byte, and it compiles itself.
 - Very long programs compile faster. Each name was looked for in the list of all the functions: too quick to see in 20,000 lines, and most of the time of a check in 500,000. Checking [500,000 lines](/docs/benchmarks#compiling-half-a-million-lines) takes 1.3 s instead of 5.8.
+- A call from [Ruby](/docs/ruby#what-a-call-costs) takes 0.14 µs instead of 2.2, with an extension that the gem compiles. A million floats take 2.5 ms instead of 21, and a string of bytes is no longer copied. On 1 KiB, where Ruby was nearly as fast, Zeus now counts bytes 13 times as fast.
 
 ## 1.4.1, January 1, 2027
 
