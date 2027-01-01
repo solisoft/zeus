@@ -625,6 +625,7 @@ fn lays_out_programs() {
     let mut files = Vec::new();
     for folder in folders.iter().chain(&[
         "bench/builds/router",
+        "bench/rb2c",
         "examples/writer",
         "examples/mural/src",
         "compiler",
