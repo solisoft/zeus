@@ -62,7 +62,7 @@ python3 bench/kernels/run.py
 
 Array bounds are always checked, and it barely shows: a simple loop checks them [once before it starts](/docs/internals#how-an-index-is-checked), and the processor predicts the others.
 
-The table has the `dot` of version 1.3.0. The source that follows it checks [small numbers together](/docs/internals#what-else-a-loop-checks-once), so it can add several products at once, and is faster than C [on this program](/docs/benchmarks). `fib` is nothing but calls and additions, and C with the same check takes 339 ms. Zeus gains that back by copying a small recursive function into itself, which saves most of the calls.
+The table has the `dot` of version 1.3.0. Version 1.4.0 checks [small numbers together](/docs/internals#what-else-a-loop-checks-once), so it can add several products at once, and is faster than C [on this program](/docs/benchmarks). `fib` is nothing but calls and additions, and C with the same check takes 339 ms. Zeus gains that back by copying a small recursive function into itself, which saves most of the calls.
 
 Keep the check while you develop. Use `--wrap` for a kernel where you know the values stay small, or where wrapping is what you want, as in a hash function. `Float` code never pays for it.
 

@@ -2,7 +2,7 @@
 
 How long does the same calculation take in C, Rust, Blood and Zeus? On this machine the largest difference was in the integer dot product. Zeus took 65 ms and the other three took 112 to 114 ms. For Mandelbrot, all four medians fell within half a millisecond of each other.
 
-These results use a development build after 1.3.0. See [compiler versions and flags](#how-we-measured) before comparing a local run, or [repeat the benchmark](#run-it-yourself).
+These results use the source that became Zeus 1.4.0. See [compiler versions and flags](#how-we-measured) before comparing a local run, or [repeat the benchmark](#run-it-yourself).
 
 For the cost of serving a request, see [Blood and Soli + Zeus over HTTP](#http-api).
 
@@ -39,7 +39,7 @@ The host ran x86-64 Linux on an AMD Ryzen 7 255. We compiled all 16 executables 
 - C used Clang 23.1.8 with `-O2 -ffp-contract=off`.
 - Rust used rustc 1.99.1 with `-C opt-level=2`.
 - [Blood](https://blood-lang.org/) 0.0.28 used `--release --opt 2`.
-- Zeus used Clang 23.1.8 and the default overflow checks. We built it from the source that follows 1.3.0, which has the faster [dot product](/docs/internals#what-else-a-loop-checks-once). With the 1.3.0 release the dot product takes about 133 ms, and Mandelbrot 39.
+- Zeus used Clang 23.1.8 and the default overflow checks. We built it from the source that became 1.4.0, which has the faster [dot product](/docs/internals#what-else-a-loop-checks-once). With 1.3.0 the dot product takes about 133 ms, and Mandelbrot 39.
 
 Each program ran once to warm up. The runner then rotated the starting language each round so that every language went first twice. It timed each process from launch to exit, including allocation and output, and checked the answer every time. The [Performance](/docs/performance) page uses a different protocol and reports best times.
 
@@ -71,7 +71,7 @@ Both servers return a JSON object with one integer. `GET /health` returns 1. Bot
 
 Median peak resident memory across the four server runs was **2.89 MiB for Blood** and **46.35 MiB for Soli + Zeus**. Linux reports the peak for each server process over all three routes. The client runs separately.
 
-On a Ryzen 7 255 running Linux, each server had the same two CPU cores. Blood 0.0.28 used `--release --opt 2`. Soli 3.12.0 ran two workers and loaded a native library built with development Zeus after 1.3.0 and Clang 23.1.8. The Go client used four separate cores and eight persistent HTTP/1.1 connections on loopback. Each request waited for the previous response on its connection. There was no TLS, authentication or database.
+On a Ryzen 7 255 running Linux, each server had the same two CPU cores. Blood 0.0.28 used `--release --opt 2`. Soli 3.12.0 ran two workers and loaded a native library built with the source that became Zeus 1.4.0 and Clang 23.1.8. The Go client used four separate cores and eight persistent HTTP/1.1 connections on loopback. Each request waited for the previous response on its connection. There was no TLS, authentication or database.
 
 Each table cell is the median of four rounds with alternating server order. Each route ran for two seconds after a half-second warm-up. The client checked all 2,445,983 timed responses against independent calculations. These figures describe this API and concurrency level. They do not isolate the cost of the JSON decoder or predict performance with a database.
 

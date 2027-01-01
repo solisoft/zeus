@@ -41,7 +41,7 @@ The shaded lines run in an `arena`: everything they allocate, the array that `sp
 | [Count words in 2.6 MB from Soli](/docs/performance#against-soli) | 256 ms | 1.4 ms |
 | [Repeat an integer dot product 100,000 times](/docs/benchmarks) | 114.36 ms in C | 64.76 ms |
 
-The timings include the cost of passing data from Ruby and Soli. For 1 KiB the Ruby loop finishes first. Each row links to its own inputs and measurement method. The dot product uses the development compiler after 1.3.0.
+The timings include the cost of passing data from Ruby and Soli. For 1 KiB the Ruby loop finishes first. Each row links to its own inputs and measurement method. The dot product needs Zeus 1.4.0 or later.
 
 ## How Zeus works
 

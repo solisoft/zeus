@@ -2,21 +2,32 @@
 
 What each version brings, the newest first.
 
-## After 1.3.0, not released yet
+## 1.4.0, January 1, 2027
 
-- Search the documentation with **Ctrl K** or **Cmd K**. Try the [playground](/docs/playground), follow the [tutorial](/docs/tutorial), browse the [standard library](/docs/api) and [cookbook](/docs/cookbook), or [choose a host](/docs/integrations).
-- Errors have [the colors of your terminal](/docs/command-line), and are plain in a file or a pipe.
-- Correction: a large program with a function called `main` was never done compiling.
+A program can start others, a function can be proved to change nothing, Ruby loads a library of Zeus, and a small library trains models.
+
+- [`pure` functions](/docs/language#pure-functions) (`pure def` and `pure export def`) prove that a function has no external side effects and does not mutate its parameters or fields (`E0218`). `pure` is contextual and stays usable as a variable name.
 - `System.status` [runs another program](/docs/texts#other-programs), and `System.warn` writes on the error output.
-- When `clang` is missing, Zeus says the command that installs it on your system.
-- [Neovim with LazyVim](/docs/editors#neovim), as on Omarchy: how to add the plugin, which the page did not say, and `:checkhealth zeus` to see what is missing.
-- [With mise and on Arch](/docs/getting-started#with-mise-as-on-omarchy): two more ways to install Zeus.
-- [Mural](https://github.com/solisoft/zeus/tree/main/examples/mural), an application for Omarchy that paints wallpapers on the graphics card in the colors of the theme.
+- The [Ruby binding](/docs/ruby) loads libraries built with `zeus build --lib`. Each exported function becomes a Ruby method. The [byte histogram](/docs/ruby#counting-bytes) compares the same work in Ruby and Zeus, including the cost of copying the data.
 - A loop that adds `a[i] * b[i]` in an `Int` [checks all the numbers together](/docs/internals#what-else-a-loop-checks-once) when they are small and not negative. `dot` takes 65 ms instead of 133, where C takes 114.
 - `while i < n and …` no longer checks that `i += 1` fits. The Mandelbrot of the [benchmarks](/docs/benchmarks) takes 37 ms instead of 39.
+- Errors have [the colors of your terminal](/docs/command-line), and are plain in a file or a pipe.
+- When `clang` is missing, Zeus says the command that installs it on your system.
+- [With mise and on Arch](/docs/getting-started#with-mise-as-on-omarchy): two more ways to install Zeus.
+- [Neovim with LazyVim](/docs/editors#neovim), as on Omarchy: how to add the plugin, which the page did not say, and `:checkhealth zeus` to see what is missing.
+
+**To read and to try**
+
+- [Train your own model](/docs/train): a library in Zeus that finds the gradients, with optimizers, a tokenizer, and trainings that go on from a file.
+- [Mural](https://github.com/solisoft/zeus/tree/main/examples/mural), an application for Omarchy that paints wallpapers on the graphics card in the colors of the theme.
+- [An island that rain carves](/docs/demos), in the browser.
+- Search the documentation with **Ctrl K** or **Cmd K**. Try the [playground](/docs/playground), follow the [tutorial](/docs/tutorial), browse the [standard library](/docs/api) and [cookbook](/docs/cookbook), or [choose a host](/docs/integrations).
 - [Native benchmarks](/docs/benchmarks) compares Zeus with C, Rust and Blood on four programs.
-- The [Ruby binding](/docs/ruby) loads libraries built with `zeus build --lib`. Each exported function becomes a Ruby method. The [byte histogram](/docs/ruby#counting-bytes) compares the same work in Ruby and Zeus, including the cost of copying the data.
-- [`pure` functions](/docs/language#pure-functions) (`pure def` and `pure export def`) prove that a function has no external side effects and does not mutate its parameters or fields (`E0218`). `pure` is contextual and stays usable as a variable name.
+
+**Repairs**
+
+- A large program with a function called `main` was never done compiling.
+- A named argument where none is taken, `??=` on something that is not a variable, or `{ name: … }` with a name could hide behind another error that was not one, such as "this block has no `end`".
 
 ## 1.3.0, December 30, 2026
 

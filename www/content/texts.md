@@ -183,8 +183,6 @@ Files, input and arguments need a system around the program, so [WebAssembly](/d
 
 ### Other programs
 
-This feature requires a [source build](/docs/getting-started#build-the-compiler) after 1.3.0.
-
 `System.status` runs a program, waits for its end and gives its exit code. The program has the same input and the same outputs as yours.
 
 ```zeus

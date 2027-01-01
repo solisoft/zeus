@@ -25,6 +25,12 @@ Some of the language is made in Zeus, in files that come with the compiler. `src
 
 [JSON](/docs/texts#json) was first written in C, then again in Zeus. Both read an array of 200,000 structs at the same speed, and Zeus writes it 30% faster. These files can use five operations that a program cannot: the place in the program that asks for a value, an error at that place, how many of 16 bytes need no care in a JSON text, the bytes of a text added to an array, and an array seen as a text. `src/check/json.rs` writes the part that depends on the fields of a type. A struct first compares each key with the one that should come next, in one go, and searches only when it is another.
 
+### A compiler in Zeus
+
+`compiler` has the first steps of the compiler again, in 4,000 lines of Zeus: the lexer, the parser, the imports, the messages of errors and `zeus fmt`. The `zeus` that you install does not use them. They are a large program to write in the language, and they show what it lacks: `System.status` and `System.warn` come from there.
+
+`src/itself.rs` builds them and compares them with the Rust: the same tree or the same errors, for each program of the repository and for thousands of damaged copies.
+
 ## Why a build is quick
 
 Almost all the time of a build goes into clang, so Zeus gives it less to do and more processors to do it on:
