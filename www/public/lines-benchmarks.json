@@ -1,0 +1,334 @@
+{
+ "versions": [
+  "zeus 1.4.1",
+  "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "clang version 23.1.8 (https://github.com/llvm/llvm-project 8bd1f7f0e77138b8a5a310dd1d74e74510aa32a3)"
+ ],
+ "lines": {
+  "zeus": 501638,
+  "rust": 502324,
+  "rust-16": 502387
+ },
+ "runs": [
+  {
+   "tool": "zeus",
+   "how": "check",
+   "seconds": 1.382,
+   "cpu": 1.37,
+   "megabytes": 670,
+   "others": 0.6
+  },
+  {
+   "tool": "zeus-1.4.1",
+   "how": "check",
+   "seconds": 5.97,
+   "cpu": 5.94,
+   "megabytes": 659,
+   "others": 0.8
+  },
+  {
+   "tool": "in-zeus",
+   "how": "check",
+   "seconds": 0.633,
+   "cpu": 0.63,
+   "megabytes": 1551,
+   "others": 1.3
+  },
+  {
+   "tool": "rust",
+   "how": "check",
+   "seconds": 24.023,
+   "cpu": 23.75,
+   "megabytes": 2644,
+   "others": 1.0
+  },
+  {
+   "tool": "rust-16",
+   "how": "check",
+   "seconds": 3.143,
+   "cpu": 40.13,
+   "megabytes": 257,
+   "others": 1.9
+  },
+  {
+   "tool": "zeus",
+   "how": "check",
+   "seconds": 1.319,
+   "cpu": 1.31,
+   "megabytes": 670,
+   "others": 0.5
+  },
+  {
+   "tool": "zeus-1.4.1",
+   "how": "check",
+   "seconds": 5.803,
+   "cpu": 5.77,
+   "megabytes": 659,
+   "others": 0.7
+  },
+  {
+   "tool": "in-zeus",
+   "how": "check",
+   "seconds": 0.614,
+   "cpu": 0.61,
+   "megabytes": 1547,
+   "others": 0.9
+  },
+  {
+   "tool": "rust",
+   "how": "check",
+   "seconds": 24.229,
+   "cpu": 23.92,
+   "megabytes": 2656,
+   "others": 0.9
+  },
+  {
+   "tool": "rust-16",
+   "how": "check",
+   "seconds": 3.109,
+   "cpu": 40.11,
+   "megabytes": 257,
+   "others": 1.9
+  },
+  {
+   "tool": "zeus",
+   "how": "debug",
+   "seconds": 6.425,
+   "cpu": 44.65,
+   "megabytes": 824,
+   "others": 1.9
+  },
+  {
+   "tool": "zeus-1.4.1",
+   "how": "debug",
+   "seconds": 13.917,
+   "cpu": 51.67,
+   "megabytes": 828,
+   "others": 1.1
+  },
+  {
+   "tool": "in-zeus",
+   "how": "debug",
+   "seconds": 6.307,
+   "cpu": 43.66,
+   "megabytes": 3387,
+   "others": 1.5
+  },
+  {
+   "tool": "rust",
+   "how": "debug",
+   "seconds": 39.48,
+   "cpu": 52.19,
+   "megabytes": 3791,
+   "others": 1.0
+  },
+  {
+   "tool": "rust-16",
+   "how": "debug",
+   "seconds": 7.143,
+   "cpu": 91.76,
+   "megabytes": 487,
+   "others": 2.2
+  },
+  {
+   "tool": "zeus",
+   "how": "debug",
+   "seconds": 6.161,
+   "cpu": 43.89,
+   "megabytes": 824,
+   "others": 1.4
+  },
+  {
+   "tool": "zeus-1.4.1",
+   "how": "debug",
+   "seconds": 14.835,
+   "cpu": 52.68,
+   "megabytes": 827,
+   "others": 1.3
+  },
+  {
+   "tool": "in-zeus",
+   "how": "debug",
+   "seconds": 7.044,
+   "cpu": 44.3,
+   "megabytes": 3390,
+   "others": 1.7
+  },
+  {
+   "tool": "rust",
+   "how": "debug",
+   "seconds": 39.684,
+   "cpu": 52.3,
+   "megabytes": 3778,
+   "others": 1.0
+  },
+  {
+   "tool": "rust-16",
+   "how": "debug",
+   "seconds": 7.886,
+   "cpu": 93.21,
+   "megabytes": 488,
+   "others": 3.1
+  },
+  {
+   "tool": "zeus",
+   "how": "edited",
+   "seconds": 3.713,
+   "cpu": 3.25,
+   "megabytes": 823,
+   "others": 1.0
+  },
+  {
+   "tool": "zeus-1.4.1",
+   "how": "edited",
+   "seconds": 12.694,
+   "cpu": 12.63,
+   "megabytes": 827,
+   "others": 1.0
+  },
+  {
+   "tool": "in-zeus",
+   "how": "edited",
+   "seconds": 3.3,
+   "cpu": 3.25,
+   "megabytes": 3387,
+   "others": 1.6
+  },
+  {
+   "tool": "rust",
+   "how": "edited",
+   "seconds": 9.02,
+   "cpu": 9.58,
+   "megabytes": 2723,
+   "others": 1.3
+  },
+  {
+   "tool": "rust-16",
+   "how": "edited",
+   "seconds": 0.812,
+   "cpu": 1.54,
+   "megabytes": 490,
+   "others": 1.4
+  },
+  {
+   "tool": "zeus",
+   "how": "edited",
+   "seconds": 3.177,
+   "cpu": 3.17,
+   "megabytes": 822,
+   "others": 1.1
+  },
+  {
+   "tool": "zeus-1.4.1",
+   "how": "edited",
+   "seconds": 12.371,
+   "cpu": 12.31,
+   "megabytes": 826,
+   "others": 1.1
+  },
+  {
+   "tool": "in-zeus",
+   "how": "edited",
+   "seconds": 2.822,
+   "cpu": 2.83,
+   "megabytes": 3384,
+   "others": 1.3
+  },
+  {
+   "tool": "rust",
+   "how": "edited",
+   "seconds": 9.024,
+   "cpu": 9.62,
+   "megabytes": 2684,
+   "others": 1.4
+  },
+  {
+   "tool": "rust-16",
+   "how": "edited",
+   "seconds": 0.807,
+   "cpu": 1.51,
+   "megabytes": 490,
+   "others": 1.1
+  },
+  {
+   "tool": "zeus",
+   "how": "optimised",
+   "seconds": 19.926,
+   "cpu": 231.26,
+   "megabytes": 910,
+   "others": 1.8
+  },
+  {
+   "tool": "zeus-1.4.1",
+   "how": "optimised",
+   "seconds": 27.881,
+   "cpu": 239.33,
+   "megabytes": 915,
+   "others": 1.4
+  },
+  {
+   "tool": "in-zeus",
+   "how": "optimised",
+   "seconds": 20.731,
+   "cpu": 231.79,
+   "megabytes": 3889,
+   "others": 1.8
+  },
+  {
+   "tool": "rust",
+   "how": "optimised",
+   "seconds": 59.998,
+   "cpu": 338.84,
+   "megabytes": 4772,
+   "others": 1.1
+  },
+  {
+   "tool": "rust-16",
+   "how": "optimised",
+   "seconds": 27.33,
+   "cpu": 384.79,
+   "megabytes": 357,
+   "others": 1.7
+  },
+  {
+   "tool": "zeus",
+   "how": "optimised",
+   "seconds": 19.693,
+   "cpu": 231.45,
+   "megabytes": 910,
+   "others": 1.6
+  },
+  {
+   "tool": "zeus-1.4.1",
+   "how": "optimised",
+   "seconds": 30.206,
+   "cpu": 243.22,
+   "megabytes": 915,
+   "others": 1.8
+  },
+  {
+   "tool": "in-zeus",
+   "how": "optimised",
+   "seconds": 20.363,
+   "cpu": 231.39,
+   "megabytes": 3884,
+   "others": 1.8
+  },
+  {
+   "tool": "rust",
+   "how": "optimised",
+   "seconds": 64.611,
+   "cpu": 347.05,
+   "megabytes": 4795,
+   "others": 1.3
+  },
+  {
+   "tool": "rust-16",
+   "how": "optimised",
+   "seconds": 27.751,
+   "cpu": 387.38,
+   "megabytes": 358,
+   "others": 1.8
+  }
+ ]
+}

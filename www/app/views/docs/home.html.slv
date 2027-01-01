@@ -17,7 +17,7 @@
       <a href="https://github.com/solisoft/zeus">GitHub</a>
     </div>
     <nav class="speed" aria-label="Benchmark results">
-      <a href="/docs/performance#calling-from-ruby"><strong>76×</strong>Byte counting<small>vs Ruby YJIT</small></a>
+      <a href="/docs/performance#calling-from-ruby"><strong>104×</strong>Byte counting<small>vs Ruby YJIT</small></a>
       <a href="/docs/performance#against-soli"><strong>183×</strong>Word counting<small>vs Soli</small></a>
       <a href="/docs/benchmarks#time-per-program"><strong>1.8×</strong>Dot product<small>vs C</small></a>
     </nav>

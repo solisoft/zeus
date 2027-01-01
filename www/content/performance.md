@@ -85,17 +85,17 @@ A call costs about 110 ns, plus the copies. So move a whole loop to Zeus and not
 
 ## Calling from Ruby
 
-The [Ruby example](/docs/ruby#counting-bytes) counts occurrences of all 256 byte values. At 1 KiB the Ruby loop finishes before the binding can prepare the buffers, call Zeus and copy back the counts. At 8 MiB one call to Zeus takes about 1/76 of the time of the Ruby loop with YJIT.
+The [Ruby example](/docs/ruby#counting-bytes) counts occurrences of all 256 byte values. With YJIT, one call to Zeus takes about 1/13 of the time of the Ruby loop at 1 KiB, and 1/104 at 8 MiB.
 
 | Input | Ruby | Ruby calling Zeus | Ruby with YJIT | Ruby with YJIT calling Zeus |
 | --- | ---: | ---: | ---: | ---: |
-| 1 KiB | 0.038 ms | 0.055 ms | 0.025 ms | 0.040 ms |
-| 1 MiB | 37.885 ms | 0.382 ms | 26.031 ms | 0.414 ms |
-| 8 MiB | 295.553 ms | 2.775 ms | 208.406 ms | 2.748 ms |
+| 1 KiB | 0.037 ms | 0.002 ms | 0.026 ms | 0.002 ms |
+| 1 MiB | 40.006 ms | 0.274 ms | 26.314 ms | 0.265 ms |
+| 8 MiB | 307.143 ms | 2.062 ms | 213.836 ms | 2.053 ms |
 
-These are medians of ten runs after two warm-ups per implementation on an AMD Ryzen 7 255 running x86-64 Linux, with Ruby 4.0.10, Zeus 1.3.0 and Clang 23.1.8. The [script](https://github.com/solisoft/zeus/blob/main/bench/histogram.rb) alternates which implementation runs first. It times the creation of the 256 counters and the entire call, including input and output copies. It loads the library and builds the input outside the timed section and checks every counter after each run.
+These are medians of ten runs after two warm-ups per implementation on an AMD Ryzen 7 255 running x86-64 Linux, with Ruby 4.0.10, the binding that comes after Zeus 1.4.1 with its extension, and Clang 23.1.8. Through Fiddle, 1 KiB takes 0.021 ms and 8 MiB 2.9. The [script](https://github.com/solisoft/zeus/blob/main/bench/histogram.rb) alternates which implementation runs first. It times the creation of the 256 counters and the entire call. It loads the library and builds the input outside the timed section and checks every counter after each run. For a call with little or no work, see [what a call costs](/docs/ruby#what-a-call-costs).
 
-From the repository root, with the [Ruby dependencies](/docs/ruby#install-the-gem-locally) installed, run the following commands. The last one needs a Ruby build with YJIT.
+From the repository root, with the [gem](/docs/ruby#install-the-gem-locally) installed, run the following commands. The last one needs a Ruby build with YJIT.
 
 ```bash
 zeus build examples/stats.zs --lib -o libstats.so

@@ -1,7 +1,8 @@
 # frozen_string_literal: true
 
 require "minitest/autorun"
-require_relative "lib/zeus"
+$LOAD_PATH.push(File.join(__dir__, "lib"))
+require "zeus"
 
 class ZeusTest < Minitest::Test
   FOLDER = ARGV.shift
@@ -13,6 +14,12 @@ class ZeusTest < Minitest::Test
 
   def library(name)
     Zeus.load(File.join(FOLDER, "lib#{name}#{EXT}"))
+  end
+
+  # The same tests run with the extension, then with Fiddle.
+  def test_takes_the_expected_way
+    native = library("stats").class.name == "Zeus::Native"
+    assert_equal ENV.fetch("ZEUS_NATIVE") == "yes", native if ENV.key?("ZEUS_NATIVE")
   end
 
   def test_summary
@@ -93,6 +100,50 @@ class ZeusTest < Minitest::Test
     assert_equal 1.25, singles.half(2.5)
     assert_equal 6.0, singles.scale(xs = [1.0, 2.0], 2.0)
     assert_equal [2.0, 4.0], xs
+  end
+
+  def test_arrays_of_every_length
+    compact = library("compact")
+    results = library("results")
+    [0, 1, 3, 255, 256, 257, 1023, 1024, 1025, 5000].each do |n|
+      xs = Array.new(n) { |i| i % 300 }
+      twice = xs.dup
+      compact.move(xs, 7)
+      assert_equal twice.map { |x| x + 7 }, xs
+      assert_equal twice.map { |x| x / 2.0 }, results.halves(twice)
+      assert_equal twice.map { |x| x.positive? }, results.positive(twice)
+      bytes = Random.bytes(n * 4).freeze
+      changed = bytes.dup
+      library("pixels").gray(changed)
+      assert_equal n * 4, changed.bytesize
+      refute_same bytes, changed
+      assert_equal bytes.bytes.each_slice(4).map(&:last), changed.bytes.each_slice(4).map(&:last)
+    end
+  end
+
+  # A string shares its bytes with its copies until it changes.
+  def test_writes_only_in_the_string_it_is_given
+    pixels = library("pixels")
+    long = ("\xff\0\0\x80".b * 100).freeze
+    first = long.dup
+    second = first.dup
+    pixels.gray(first)
+    assert_equal "LLL\x80".b * 100, first
+    assert_equal "\xff\0\0\x80".b * 100, long
+    assert_equal long, second
+    first << "more"
+    assert_equal 404, first.bytesize
+  end
+
+  def test_other_threads_run_during_a_call
+    stats = library("stats")
+    data = Random.bytes(40_000_000).freeze
+    ticks = 0
+    other = Thread.new { loop { ticks += 1; sleep 0.0005 } }
+    threads = Array.new(2) { Thread.new { stats.histogram(data, counts = Array.new(256, 0)); counts.sum } }
+    assert_equal [data.bytesize] * 2, threads.map(&:value)
+    other.kill
+    assert_operator ticks, :>, 3
   end
 
   # Ruby packs an array in one go, and would cut or round what does not fit.

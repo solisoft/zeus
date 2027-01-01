@@ -1200,8 +1200,32 @@ fn is_called_from_ruby() {
         let out = zeus(&["build", &format!("{file}.zs"), "--lib", "-o", &so]);
         assert!(out.status.success(), "{}", text(&out.stderr));
     }
-    let out = Command::new("ruby").arg(root("ruby/test_zeus.rb")).arg(&tmp.0).output().unwrap();
-    assert!(out.status.success(), "{}{}", text(&out.stdout), text(&out.stderr));
+    let test = |native: &str| {
+        let mut ruby = Command::new("ruby");
+        ruby.arg("-I").arg(&tmp.0).arg(root("ruby/test_zeus.rb")).arg(&tmp.0).env("ZEUS_NATIVE", native);
+        let out = ruby.output().unwrap();
+        assert!(out.status.success(), "{native}: {}{}", text(&out.stdout), text(&out.stderr));
+    };
+    test("no");
+    // The extension needs a C compiler and the headers of Ruby. `make` also takes
+    // what another build left beside the sources, so it gets a copy of them.
+    let made = tmp.0.join("made");
+    std::fs::create_dir(&made).unwrap();
+    for file in ["extconf.rb", "native.c"] {
+        std::fs::copy(root("ruby/ext/zeus").join(file), made.join(file)).unwrap();
+    }
+    let run = |program: &str, args: &[String]| {
+        let out = Command::new(program).args(args).current_dir(&made).output();
+        out.map(|o| (o.status.success(), format!("{}{}", text(&o.stdout), text(&o.stderr)))).unwrap_or_default()
+    };
+    let (_, said) = run("ruby", &["extconf.rb".into()]);
+    if !said.contains("ruby/thread.h... yes") {
+        eprintln!("an extension of Ruby cannot be compiled here: ruby/ext is not tested");
+        return;
+    }
+    let (installed, log) = run("make", &["install".into(), format!("sitearchdir={}", tmp.0.display())]);
+    assert!(installed, "{said}{log}");
+    test("yes");
 }
 
 #[test]

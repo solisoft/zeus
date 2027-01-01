@@ -4,7 +4,7 @@ How long does the same calculation take in C, Rust, Blood and Zeus? On this mach
 
 These results use the source that became Zeus 1.4.0. See [compiler versions and flags](#how-we-measured) before comparing a local run, or [repeat the benchmark](#run-it-yourself).
 
-For the cost of serving a request, see [Blood and Soli + Zeus over HTTP](#http-api).
+For the cost of serving a request, see [Blood and Soli + Zeus over HTTP](#http-api). For the time that the compilers take, see [half a million lines in Zeus and in Rust](#compiling-half-a-million-lines).
 
 ## Time per program
 
@@ -53,6 +53,35 @@ python3 bench/compare/run.py --runs 8 --json target/comparison.json
 ```
 
 The runner uses `target/release/zeus` and looks for `blood` on your path. Set `ZEUS` or `BLOOD` to choose another executable. Use a multiple of four rounds to balance the order. The [runner and instructions](https://github.com/solisoft/zeus/tree/main/bench/compare) include the Rust and Blood sources. The [parent directory](https://github.com/solisoft/zeus/tree/main/bench) holds the shared C and Zeus programs.
+
+## Compiling half a million lines
+
+How long does a very long program take to compile? This one has 500,000 lines in 417 files: 8,300 times a struct with its methods, a few loops, an array, a hash and some texts. The same thing is written in Rust with as many lines, as one crate, then as 16 crates that do not depend on each other. A build starts from empty caches, except the one after an edit, where a number has changed in one function.
+
+| | Zeus 1.4.1 | Zeus | Zeus in Zeus | Rust, 1 crate | Rust, 16 crates |
+|---|---:|---:|---:|---:|---:|
+| Check only | 5.8 s | 1.3 s | 0.6 s | 24.0 s | 3.1 s |
+| First build, not optimised | 13.9 s | 6.2 s | 6.3 s | 39.5 s | 7.1 s |
+| After an edit | 12.4 s | 3.2 s | 2.8 s | 9.0 s | 0.8 s |
+| First build, optimised | 27.9 s | 19.7 s | 20.4 s | 60.0 s | 27.3 s |
+
+Seconds on the clock, the best of two runs on 16 threads. "Zeus" is the source that comes after 1.4.1, and "Zeus in Zeus" is [the compiler written in Zeus](/docs/internals#a-compiler-in-zeus), which you do not install.
+
+- **After an edit, 16 crates of Rust are the fastest.** Cargo only looks at the crate that changed, and keeps what rustc knew of it. Zeus reads and checks the whole program each time, then compiles the part that changed.
+- **Most of an optimised build is LLVM**, in both languages. It takes 231 s of processor in Zeus, and 339 to 385 in Rust.
+- **Zeus 1.4.1 compared each name with all the functions.** With 20,000 lines nobody sees it: both versions check them in 0.05 s.
+- **Memory**: the largest process of an optimised build takes 0.9 GB in Zeus, and 4.8 in Rust with one crate. With 16 crates it takes 0.4, and several run at once. The compiler in Zeus takes 3.9, because it frees nothing before its end.
+
+A program made by a script says nothing of yours: this one has no dependencies, no macros of its own and hardly any generic function, and they often take a large part of the time in Rust.
+
+The host is the one of the other native programs, with Clang 23.1.8 and rustc 1.99.1. The unoptimised builds have no information for a debugger, and `opt-level` is 2 in the optimised ones. A run is done again when other programs keep more than two processors busy. To repeat it, in 10 to 15 minutes:
+
+```bash
+cargo build --release
+python3 bench/lines/run.py --lines 500000 --json target/lines.json
+```
+
+[All the runs, with the time of processor and the memory (JSON)](/lines-benchmarks.json) · [Script and explanations](https://github.com/solisoft/zeus/tree/main/bench/lines)
 
 ## HTTP API
 

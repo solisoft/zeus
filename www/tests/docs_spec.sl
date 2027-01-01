@@ -66,6 +66,20 @@ describe("the documentation") do
     end
   end
 
+  test("shows the best build times of the published samples") do
+    body = res_body(get("/docs/benchmarks"))
+    assert_contains(body, "href=\"/lines-benchmarks.json\"")
+    data = JSON.parse(slurp("public/lines-benchmarks.json"))
+    for how in ["check", "debug", "edited", "optimised"]
+      for tool in ["zeus-1.4.1", "zeus", "in-zeus", "rust", "rust-16"]
+        runs = data["runs"].filter { |row| row["how"] == how && row["tool"] == tool }
+        assert_eq(runs.length, 2)
+        tenths = (runs.map { |row| row["seconds"] }.min * 10).round.to_i
+        assert_contains(body, ">#{(tenths / 10).floor.to_i}.#{tenths % 10} s</td>")
+      end
+    end
+  end
+
   test("publishes the small app memory samples") do
     body = res_body(get("/docs/benchmarks"))
     assert_contains(body, "href=\"/http-memory.json\"")
