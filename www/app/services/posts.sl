@@ -4,6 +4,15 @@
 # picture that other sites show next to a link, of 1200 by 630.
 const POSTS = [
   {
+    "slug": "random-programs",
+    "date": "January 2, 2027",
+    "summary":
+      "Every night, tens of thousands of programs that nobody has written go through the compiler. What they found in "
+      + "three nights, and what happened to ten compilers that we broke on purpose: nothing noticed four of them.",
+    "picture": "needle",
+    "card": "/images/blog/random-programs.png"
+  },
+  {
     "slug": "no-garbage-collector",
     "date": "January 1, 2027",
     "summary":
@@ -32,7 +41,7 @@ const POSTS = [
 ]
 
 # The charts of the posts, and the game. `<!-- figure learning -->` in a post puts one there.
-const FIGURES = ["learning", "by-heart", "duel", "race", "day", "arena"]
+const FIGURES = ["learning", "by-heart", "duel", "race", "day", "arena", "broken", "needle"]
 
 class Posts
   static def list

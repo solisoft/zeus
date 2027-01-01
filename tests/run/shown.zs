@@ -60,6 +60,7 @@ let empty: Hash<String, Int> = {}
 print(holes, holes.inspect, holes == holes, holes == other, empty, empty == {})
 
 print("q\"uo\\te\t\r\n\u{1}\u{1f}\u{e9}\0\u{7f} \#{x} #x".inspect)
+print("\u{e}\u{f}\u{10}".inspect)
 print("\u{1f389}".bytesize, "\u{41}\u{000042}")
 print("abc".bytes == "abc".bytes, "abc".bytes == [97, 98, 99], "abc".bytes == [], "abc".bytes)
 print([0.0 / 0.0] == [0.0 / 0.0], [0.5.to_f32], [0.0] == [-0.0])

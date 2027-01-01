@@ -252,6 +252,15 @@ td:first-child { min-width: 11ch }
 .race figcaption { grid-column: 1 / -1; font-size: 14px; color: var(--soft) }
 .race button { padding: 0; border: 0; background: none; color: var(--link); font: inherit; text-decoration: underline; cursor: pointer }
 .race.still p span, .race.still .read { animation: none }
+.needle { margin: 8px 0 30px }
+.needle svg { display: block; width: 100%; height: auto }
+.needle path { fill: light-dark(#7c8cc9, #6475bd) }
+.needle path[fill] { fill: url(#grain) }
+.needle .halo { fill: var(--paper) }
+.needle .found { fill: light-dark(#b3541e, #ef8b44) }
+.needle figcaption { margin-top: 8px; font-size: 14px; color: var(--soft) }
+.posts .needle .halo { r: 34px }
+.posts .needle .found { r: 14px }
 .hold { --row: .4s }
 .hold .row { height: 16px }
 .hold .s1 .read { animation-delay: 0s; animation-iteration-count: 12 }

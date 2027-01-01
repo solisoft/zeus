@@ -1,0 +1,4 @@
+<%# The 43,293 programs that the grammar was tried on in the night of December 31, in
+    rows of 340. The one that found something has the seed 2018037, so it is number
+    18,037: that is where it is drawn. %>
+<figure class="needle"><svg viewBox="0 0 680 256" role="img" aria-label="43,293 dots, one for each program, and one of them marked."><defs><pattern id="grain" width="2" height="2" patternUnits="userSpaceOnUse"><path d="M.3 .3h1.3v1.3h-1.3Z"/></pattern></defs><path fill="url(#grain)" d="M0 0H680V254H226V256H0Z"/><circle class="halo" cx="35" cy="107" r="13"/><circle class="found" cx="35" cy="107" r="4"/></svg><figcaption>Each dot is a program of the second night, all 43,293 of them. The orange one, number 18,037, found the bug.</figcaption></figure>

@@ -1,0 +1,50 @@
+<figure class="plot"><div tabindex="0"><svg viewBox="0 0 680 386" role="img" aria-label="Dot chart of ten broken compilers. A loop forgets that it runs again: noticed by hand, at random after 280, 656, 1,156 programs. “or” counts for both of its sides: noticed by hand, at random after not noticed, not noticed, 4 programs. A lifetime is off by one arena: noticed by hand, at random after not noticed, 157, 321 programs. A loop checks only its last index: noticed by hand, at random after 11, 67, 136 programs. A difference is never below 0: missed by hand, at random after not noticed, not noticed, 444 programs. A short “if” misses an overflow: missed by hand, at random after not noticed, not noticed, not noticed programs. A size in elements, not in bytes: missed by hand, at random after not noticed, not noticed, not noticed programs. Equal elements change places: missed by hand, at random after not noticed, not noticed, not noticed programs. One character is written otherwise: missed by hand, at random after not noticed, not noticed, not noticed programs. “aaa” has “aa” twice: noticed by hand, at random after 12, 62, 84 programs.">
+<text x="0" y="20" class="value">One line changed</text><text x="306" y="20" class="value" text-anchor="middle">By hand</text><text x="372" y="20" class="value">At random</text>
+<path class="grid" d="M372.0 32V326"/><text class="tick" x="372.0" y="346" text-anchor="middle">1</text>
+<path class="grid" d="M438.0 32V326"/><text class="tick" x="438.0" y="346" text-anchor="middle">10</text>
+<path class="grid" d="M504.1 32V326"/><text class="tick" x="504.1" y="346" text-anchor="middle">100</text>
+<path class="grid" d="M570.1 32V326"/><text class="tick" x="570.1" y="346" text-anchor="middle">1,000</text>
+<path class="grid" d="M636.2 32V326"/><text class="tick" x="636.2" y="346" text-anchor="middle">10,000</text>
+<text class="tick" x="514" y="368" text-anchor="middle">programs until one differs</text>
+<text x="0" y="54.5">A loop forgets that it runs again</text>
+<text x="306" y="54.5" text-anchor="middle">noticed</text>
+<path class="line s1" d="M533.6 50H574.3"/>
+<g><circle class="dot s1" cx="574.3" cy="50" r="5"/><circle class="hit" cx="574.3" cy="50" r="12"><title>A loop forgets that it runs again: noticed after 1,156 programs, by one of the kind “nil”</title></circle></g>
+<g><circle class="dot s1" cx="533.6" cy="50" r="5"/><circle class="hit" cx="533.6" cy="50" r="12"><title>A loop forgets that it runs again: noticed after 280 programs, by one of the kind “nil”</title></circle></g>
+<g><circle class="dot s1" cx="558.0" cy="50" r="5"/><circle class="hit" cx="558.0" cy="50" r="12"><title>A loop forgets that it runs again: noticed after 656 programs, by one of the kind “nil”</title></circle></g>
+<text x="0" y="83.5">“or” counts for both of its sides</text>
+<text x="306" y="83.5" text-anchor="middle">noticed</text>
+<g><circle class="dot s1" cx="411.8" cy="79" r="5"/><circle class="hit" cx="411.8" cy="79" r="12"><title>“or” counts for both of its sides: noticed after 4 programs, by one of the kind “nil”</title></circle></g>
+<text x="0" y="112.5">A lifetime is off by one arena</text>
+<text x="306" y="112.5" text-anchor="middle">noticed</text>
+<path class="line s1" d="M517.0 108H537.5"/>
+<g><circle class="dot s1" cx="517.0" cy="108" r="5"/><circle class="hit" cx="517.0" cy="108" r="12"><title>A lifetime is off by one arena: noticed after 157 programs, by one of the kind “arenas”</title></circle></g>
+<g><circle class="dot s1" cx="537.5" cy="108" r="5"/><circle class="hit" cx="537.5" cy="108" r="12"><title>A lifetime is off by one arena: noticed after 321 programs, by one of the kind “arenas”</title></circle></g>
+<text x="0" y="141.5">A loop checks only its last index</text>
+<text x="306" y="141.5" text-anchor="middle">noticed</text>
+<path class="line s1" d="M440.8 137H512.9"/>
+<g><circle class="dot s1" cx="512.9" cy="137" r="5"/><circle class="hit" cx="512.9" cy="137" r="12"><title>A loop checks only its last index: noticed after 136 programs, by one of the kind “indexes”</title></circle></g>
+<g><circle class="dot s1" cx="440.8" cy="137" r="5"/><circle class="hit" cx="440.8" cy="137" r="12"><title>A loop checks only its last index: noticed after 11 programs, by one of the kind “indexes”</title></circle></g>
+<g><circle class="dot s1" cx="492.6" cy="137" r="5"/><circle class="hit" cx="492.6" cy="137" r="12"><title>A loop checks only its last index: noticed after 67 programs, by one of the kind “turns”</title></circle></g>
+<text x="0" y="170.5">A difference is never below 0</text>
+<text x="306" y="170.5" text-anchor="middle" class="value">missed</text>
+<g><circle class="dot s1" cx="546.9" cy="166" r="5"/><circle class="hit" cx="546.9" cy="166" r="12"><title>A difference is never below 0: noticed after 444 programs, by one of the kind “indexes”</title></circle></g>
+<text x="0" y="199.5">A short “if” misses an overflow</text>
+<text x="306" y="199.5" text-anchor="middle" class="value">missed</text>
+<text class="value" x="372" y="199.5">missed by 3,825 programs</text>
+<text x="0" y="228.5">A size in elements, not in bytes</text>
+<text x="306" y="228.5" text-anchor="middle" class="value">missed</text>
+<text class="value" x="372" y="228.5">missed by 8,571 programs</text>
+<text x="0" y="257.5">Equal elements change places</text>
+<text x="306" y="257.5" text-anchor="middle" class="value">missed</text>
+<text class="value" x="372" y="257.5">missed by 9,112 programs</text>
+<text x="0" y="286.5">One character is written otherwise</text>
+<text x="306" y="286.5" text-anchor="middle" class="value">missed</text>
+<text class="value" x="372" y="286.5">missed by 9,801 programs</text>
+<text x="0" y="315.5">“aaa” has “aa” twice</text>
+<text x="306" y="315.5" text-anchor="middle">noticed</text>
+<path class="line s1" d="M443.3 311H499.1"/>
+<g><circle class="dot s1" cx="499.1" cy="311" r="5"/><circle class="hit" cx="499.1" cy="311" r="12"><title>“aaa” has “aa” twice: noticed after 84 programs, by one of the kind “texts”</title></circle></g>
+<g><circle class="dot s1" cx="443.3" cy="311" r="5"/><circle class="hit" cx="443.3" cy="311" r="12"><title>“aaa” has “aa” twice: noticed after 12 programs, by one of the kind “texts”</title></circle></g>
+<g><circle class="dot s1" cx="490.4" cy="311" r="5"/><circle class="hit" cx="490.4" cy="311" r="12"><title>“aaa” has “aa” twice: noticed after 62 programs, by one of the kind “texts”</title></circle></g>
+</svg></div><figcaption>Ten compilers with one wrong line each. “By hand” is the whole test suite without its random programs. Each one had three searches of a minute, and each dot is a search that noticed: how many programs it took.</figcaption></figure>

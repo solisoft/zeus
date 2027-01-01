@@ -318,7 +318,7 @@ describe("the blog") do
       # a chart whose name is wrong would leave its mark there, and nothing to see
       assert_not(body.includes?("<!-- figure"))
       assert_eq(
-        body.scan("<figure class=\"(?:plot|four duel|race|race hold)\"").length,
+        body.scan("<figure class=\"(?:plot|four duel|race|race hold|needle)\"").length,
         Posts.source(post["slug"]).scan("<!-- figure").length
       )
     end
@@ -372,6 +372,13 @@ describe("the blog") do
     assert_eq(figure.scan("class=\"row\"").length, 24)
     assert_eq(figure.scan("class=\"read\"").length, 13)
     assert_eq(body.scan("js/race\\.js").length, 1)
+  end
+
+  test("shows the ten broken compilers, and what the post says of them") do
+    body = res_body(get("/blog/random-programs"))
+    chart = body.split("<figure class=\"plot\"")[1].split("</figure>")[0]
+    assert_eq(chart.scan(">(?:noticed|missed)</text>").length, 10)
+    assert_contains(body.split("<figure class=\"needle\"")[1], "all 43,293 of them")
   end
 
   test("gives the game its seven columns, its program and its weights") do
