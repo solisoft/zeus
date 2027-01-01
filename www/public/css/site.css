@@ -171,6 +171,30 @@ td:first-child { min-width: 11ch }
 .demo output { min-width: 14ch; color: var(--soft); font-variant-numeric: tabular-nums }
 .demo button { padding: 9px 18px; border: 0; border-radius: 4px; background: var(--sulphur); color: var(--struck); font: inherit; font-weight: 700; cursor: pointer }
 
+/* ---- the blog: its list, and the charts of a post ---- */
+.posts { max-width: 68ch; padding: 0; list-style: none }
+.posts li + li { margin-top: 40px }
+.posts h2 { margin: 36px 0 6px }
+.posts .date { margin-bottom: 8px; font-size: 14px; color: var(--soft) }
+.plot { --s1: light-dark(#4155d6, #6f80f0); --s2: light-dark(#b3541e, #c86f2e); max-width: 760px; margin: 8px 0 30px }
+.plot div { overflow-x: auto }
+.plot svg { display: block; width: 100%; min-width: 560px; height: auto }
+.plot text { fill: var(--soft); font-size: 13px; paint-order: stroke; stroke: var(--paper); stroke-width: 5px; stroke-linejoin: round }
+.plot .tick { font-variant-numeric: tabular-nums }
+.plot .strong { fill: var(--ink); font-size: 16px; font-weight: 700 }
+.plot path { fill: none; stroke-width: 1 }
+.plot .grid { stroke: var(--line) }
+.plot .ref { stroke: var(--soft); stroke-width: 1.5; stroke-dasharray: 6 4 }
+.plot .line { stroke-width: 2; stroke-linejoin: round; stroke-linecap: round }
+.plot .dot { stroke: var(--paper); stroke-width: 2 }
+.plot path.s1 { stroke: var(--s1) }
+.plot path.s2 { stroke: var(--s2) }
+.plot circle.s1 { fill: var(--s1) }
+.plot circle.s2 { fill: var(--s2) }
+.plot .hit { fill: transparent }
+.plot g:hover .dot { stroke: var(--ink) }
+.plot figcaption { margin-top: 8px; font-size: 14px; color: var(--soft) }
+
 .pager { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px; margin-top: 64px; padding-top: 22px; border-top: 1px solid var(--line) }
 .pager a { font: 700 24px/1.2 var(--title) }
 .pager small { display: block; margin-bottom: 4px; font: 14px/1.4 B612, system-ui, sans-serif; color: var(--soft) }

@@ -1,6 +1,6 @@
 # Train your own
 
-[`examples/train`](https://github.com/solisoft/zeus/tree/main/examples/train) trains a model without a line of derivatives. Write what the model computes with the operations of a `Tape`, and `backward` finds the gradient of each weight. It is a small library in Zeus, to read and to change. The same work [by hand](#by-hand) comes after it.
+[`examples/train`](https://github.com/solisoft/zeus/tree/main/examples/train) trains a model without a line of derivatives. Write what the model computes with the operations of a `Tape`, and `backward` finds the gradient of each weight. It is a small library in Zeus, to read and to change. The same work [by hand](#by-hand) comes after it. To see a model made from nothing, step by step, start with [How to train a model](/blog/train-a-model).
 
 From the repository root, start with XOR. The example generates its own data.
 

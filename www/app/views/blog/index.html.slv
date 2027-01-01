@@ -1,0 +1,11 @@
+<%- partial("docs/title", {"title": @page["title"]}) %>
+<%- @page["html"] %>
+<ul class="posts">
+  <% for post in @posts %>
+    <li>
+      <h2><a href="<%= Posts.path(post["slug"]) %>"><%= post["title"] %></a></h2>
+      <p class="date"><%= post["date"] %></p>
+      <p><%= post["summary"] %></p>
+    </li>
+  <% end %>
+</ul>

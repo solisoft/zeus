@@ -13,6 +13,7 @@
     <div class="actions">
       <a class="button" href="/docs/playground">Try Zeus <span aria-hidden="true">→</span></a>
       <a href="/docs/getting-started">Get started</a>
+      <a href="/blog">Blog</a>
       <a href="https://github.com/solisoft/zeus">GitHub</a>
     </div>
     <nav class="speed" aria-label="Benchmark results">

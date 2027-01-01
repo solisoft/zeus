@@ -78,6 +78,9 @@ describe("the documentation") do
     for page in Pages.list()
       bodies[Pages.path(page[0])] = res_body(get(Pages.path(page[0])))
     end
+    for post in Posts.list()
+      bodies[Posts.path(post["slug"])] = res_body(get(Posts.path(post["slug"])))
+    end
     checked = 0
     for path in bodies.keys
       for link in bodies[path].scan("href=\"[^\"#]*#[^\"]+")
@@ -297,6 +300,60 @@ describe("the documentation") do
         end
       end
     end
+  end
+end
+
+describe("the blog") do
+  test("lists its posts, and each one opens with its date and its charts") do
+    list = res_body(get("/blog"))
+    assert_contains(list, "aria-current=\"page\">Blog</a>")
+    assert_gt(Posts.list().length, 0)
+    for post in Posts.list()
+      assert_contains(list, "<a href=\"#{Posts.path(post["slug"])}\">#{html_escape(post["title"])}</a>")
+      response = get(Posts.path(post["slug"]))
+      assert_eq(res_status(response), 200)
+      body = res_body(response)
+      assert_contains(body, "<title>#{html_escape(post["title"])} · Zeus</title>")
+      assert_contains(body, "<h1>#{html_escape(post["title"])}</h1>\n  <p>#{post["date"]}</p>")
+      # a chart whose name is wrong would leave its mark there, and nothing to see
+      assert_not(body.includes?("<!-- figure"))
+      assert_eq(body.scan("<figure class=\"plot\">").length, Posts.source(post["slug"]).scan("<!-- figure").length)
+    end
+  end
+
+  test("tells other sites what a post is about, with a picture that exists") do
+    for post in Posts.list()
+      body = res_body(get(Posts.path(post["slug"])))
+      assert_contains(body, "<meta property=\"og:title\" content=\"#{html_escape(post["title"])}\">")
+      assert_contains(body, "<meta property=\"og:image\" content=\"https://zeus.solisoft.net#{post["card"]}\">")
+      assert_eq(body.scan("<meta name=\"description\"").length, 1)
+      card = get(post["card"])
+      assert_eq(res_status(card), 200)
+      assert_eq(res_header(card, "content-type"), "image/png")
+    end
+    assert_not(res_body(get("/docs/memory")).includes?("og:title"))
+  end
+
+  test("has its posts in the search, section by section") do
+    paths = JSON.parse(res_body(get("/search-index"))).map { |row| row[2] }
+    for path in ["/blog", "/blog/train-a-model", "/blog/train-a-model#what-we-got-wrong"]
+      assert(paths.includes?(path), path)
+    end
+  end
+
+  test("answers 404, with the menu, for a post that does not exist") do
+    for slug in ["nope", "..%2Foverview", "train-a-model.md"]
+      response = get("/blog/#{slug}")
+      assert_eq(res_status(response), 404)
+      assert_contains(res_body(response), "There is no such page")
+      assert_contains(res_body(response), "href=\"/blog\"")
+    end
+  end
+
+  test("has one address for its list") do
+    response = get("/docs/blog")
+    assert_eq(res_status(response), 302)
+    assert_eq(res_header(response, "location"), "/blog")
   end
 end
 

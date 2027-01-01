@@ -1,6 +1,8 @@
 get("/", "docs#index", name: "root")
 get("/docs", "docs#index")
 get("/docs/:page", "docs#show", name: "doc")
+get("/blog", "blog#index", name: "blog")
+get("/blog/:slug", "blog#show", name: "post")
 get("/engraving", "docs#engraving")
 get("/compare/:name", "comparisons#scene")
 get("/workshop/:kind", "comparisons#run")
