@@ -1,18 +1,29 @@
 # The posts of the blog, newest first: one Markdown file each in `content/blog/`.
 # `tests/suite.rs` of the compiler checks their examples, as it does for the pages.
-# `picture` is the view that the list shows beside the newest one. `card` is the
+# `picture` is the view that the list shows beside each one. `card` is the
 # picture that other sites show next to a link, of 1200 by 630.
-const POSTS = [{
-  "slug": "train-a-model",
-  "date": "January 1, 2027",
-  "summary": "A small network learns Connect Four by playing against itself, in seven seconds and 399 lines of Zeus. "
-  + "Then the same for chess and card games, and the mistakes that cost us the most time.",
-  "picture": "four",
-  "card": "/images/blog/train-a-model.png"
-}]
+const POSTS = [
+  {
+    "slug": "faster-than-ollama",
+    "date": "January 1, 2027",
+    "summary":
+      "A language model in 1,869 lines of Zeus reads a text of 600 tokens in 117 ms, and Ollama in 174, on the same "
+      + "graphics card. How it got there in one day, and where Ollama stays ahead.",
+    "picture": "race",
+    "card": "/images/blog/faster-than-ollama.png"
+  },
+  {
+    "slug": "train-a-model",
+    "date": "January 1, 2027",
+    "summary": "A small network learns Connect Four by playing against itself, in seven seconds and 399 lines of Zeus. "
+    + "Then the same for chess and card games, and the mistakes that cost us the most time.",
+    "picture": "four",
+    "card": "/images/blog/train-a-model.png"
+  }
+]
 
 # The charts of the posts, and the game. `<!-- figure learning -->` in a post puts one there.
-const FIGURES = ["learning", "by-heart", "duel"]
+const FIGURES = ["learning", "by-heart", "duel", "race", "day"]
 
 class Posts
   static def list

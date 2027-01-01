@@ -19,7 +19,9 @@
           <h2><a href="<%= Posts.path(post["slug"]) %>"><%= post["title"] %></a></h2>
           <p><%= post["summary"] %></p>
         </div>
+        <%- partial("blog/#{post["picture"]}", {}) %>
       </li>
     <% end %>
   </ul>
 <% end %>
+<script src="<%= public_path("js/race.js") %>" defer></script>
