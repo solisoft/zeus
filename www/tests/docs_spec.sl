@@ -318,7 +318,7 @@ describe("the blog") do
       # a chart whose name is wrong would leave its mark there, and nothing to see
       assert_not(body.includes?("<!-- figure"))
       assert_eq(
-        body.scan("<figure class=\"(?:plot|four duel|race)\"").length,
+        body.scan("<figure class=\"(?:plot|four duel|race|race hold)\"").length,
         Posts.source(post["slug"]).scan("<!-- figure").length
       )
     end
@@ -358,6 +358,19 @@ describe("the blog") do
     assert_eq(race.scan("class=\"row").length, 48)
     assert_eq(race.scan("M[0-9.]+ 0h").length, 2400)
     assert_eq(race.scan("class=\"row late\"").length, 8)
+    assert_eq(body.scan("js/race\\.js").length, 1)
+  end
+
+  test("shows the memory that the table of the post says") do
+    body = res_body(get("/blog/no-garbage-collector"))
+    rows = Posts.source("no-garbage-collector").lines.filter { |line| line.starts_with?("| Zeus") }
+    held = rows.map { |row| row.split("|")[3].replace("MB", "").trim.to_f.round }
+    figure = body.split("<figure class=\"race hold\"")[1].split("</figure>")[0]
+    assert_contains(figure, "<b>Arena</b> <span>#{held[0]} MB</span>")
+    assert_contains(figure, "<b>Without</b> <span>#{held[1]} MB</span>")
+    # one row written again and again on one side, and twelve on the other
+    assert_eq(figure.scan("class=\"row\"").length, 24)
+    assert_eq(figure.scan("class=\"read\"").length, 13)
     assert_eq(body.scan("js/race\\.js").length, 1)
   end
 
