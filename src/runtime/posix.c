@@ -9,16 +9,19 @@
 #endif
 #include <sched.h>
 #include <signal.h>
+#include <spawn.h>
 #ifdef __GLIBC__
 #include <malloc.h>
 #endif
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 #ifdef __linux__
 #include <sys/syscall.h>
 #else
+#include <crt_externs.h>
 #include <sys/random.h> // getentropy
 #endif
 
@@ -234,6 +237,24 @@ static int64_t read_line(char **text) {
 static char *variable(const char *name) {
   char *v = getenv(name);
   return v ? strdup(v) : NULL;
+}
+// Runs a program to its end, and gives its exit code, or -1 when it cannot start.
+// It has the input and the outputs of this one. A NULL ends its `count` words.
+static int run_program(char **words, int count) {
+  (void)count;
+#ifdef __APPLE__
+  char **around = *_NSGetEnviron(); // a library has no `environ`
+#else
+  extern char **environ;
+  char **around = environ;
+#endif
+  pid_t id;
+  int end, bad = posix_spawnp(&id, words[0], NULL, NULL, words, around);
+  if (bad) return errno = bad, -1;
+  while (waitpid(id, &end, 0) < 0)
+    if (errno != EINTR) return -1;
+  // As a shell counts.
+  return WIFEXITED(end) ? WEXITSTATUS(end) : 128 + WTERMSIG(end);
 }
 
 #ifndef ZS_LIB

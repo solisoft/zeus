@@ -313,6 +313,52 @@ static char *variable(const char *name) {
   return text;
 }
 
+// Runs a program to its end, and gives its exit code, or -1 when it cannot start.
+// It has the input and the outputs of this one. Windows takes one line for all
+// the words: each goes between quotes, where backslashes count before a quote.
+static int run_program(char **words, int count) {
+  size_t size = 1;
+  for (int i = 0; i < count; i++) size += 2 * strlen(words[i]) + 3;
+  wchar_t *line = malloc(size * sizeof *line), *to = line;
+  if (!line) return errno = ENOMEM, -1;
+  for (int i = 0; i < count; i++) {
+    int room = (int)strlen(words[i]) + 1;
+    wchar_t *word = malloc((size_t)room * sizeof *word);
+    if (!word || !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, words[i], -1, word, room)) {
+      free(word), free(line);
+      return errno = EINVAL, -1;
+    }
+    if (i) *to++ = ' ';
+    *to++ = '"';
+    size_t slashes = 0;
+    for (const wchar_t *c = word; *c; c++) {
+      if (*c == '"')
+        for (slashes++; slashes; slashes--) *to++ = '\\';
+      slashes = *c == '\\' ? slashes + 1 : 0;
+      *to++ = *c;
+    }
+    for (; slashes; slashes--) *to++ = '\\';
+    *to++ = '"';
+    free(word);
+  }
+  *to = 0;
+  STARTUPINFOW how = {.cb = sizeof how, .dwFlags = STARTF_USESTDHANDLES};
+  how.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+  how.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+  how.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+  PROCESS_INFORMATION it;
+  BOOL runs = CreateProcessW(NULL, line, NULL, NULL, TRUE, 0, NULL, NULL, &how, &it);
+  if (!runs) failed();
+  free(line);
+  if (!runs) return -1;
+  DWORD end = 1;
+  WaitForSingleObject(it.hProcess, INFINITE);
+  GetExitCodeProcess(it.hProcess, &end);
+  CloseHandle(it.hThread), CloseHandle(it.hProcess);
+  // What the system stops has a large number, which is not -1 here.
+  return (int)(end & 0x7fffffff);
+}
+
 #ifndef ZS_LIB
 static int program(int count, char **arguments);
 

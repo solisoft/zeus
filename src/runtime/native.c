@@ -611,6 +611,38 @@ _Bool zs_hasenv(const ZStr *of) {
   return v != NULL;
 }
 
+// ---- other programs ---------------------------------------------------------
+
+int64_t zs_status(const ZArray *command, ZAt at) {
+  const ZStr *all = (const ZStr *)command->data;
+  size_t count = (size_t)command->len, size = 0;
+  if (!count) zs_fail(at, "a command starts with the name of a program");
+  for (size_t i = 0; i < count; i++) {
+    if (all[i].len && memchr(all[i].ptr, 0, (size_t)all[i].len)) zs_fail(at, "a word of a command cannot have the character 0");
+    size += (size_t)all[i].len + 1;
+  }
+  // The words follow the list of their addresses.
+  char **words = zs_memory((count + 1) * sizeof *words + size), *to = (char *)(words + count + 1);
+  for (size_t i = 0; i < count; i++) {
+    words[i] = to;
+    if (all[i].len) memcpy(to, all[i].ptr, (size_t)all[i].len);
+    to += all[i].len;
+    *to++ = 0;
+  }
+  words[count] = NULL;
+  fflush(stdout); // what was written before comes first
+  int end = run_program(words, (int)count), why = errno;
+  free(words);
+  errno = why;
+  if (end < 0) fail_file("run", &all[0], at);
+  return end;
+}
+void zs_warn(const ZStr *s) {
+  fflush(stdout);
+  fwrite(s->ptr, 1, (size_t)s->len, stderr);
+  fputc('\n', stderr);
+}
+
 static char **z_argv; // a library has none
 static int z_argc;
 ZArray *zs_argv(ZArena *a) {

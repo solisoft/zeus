@@ -867,6 +867,8 @@ In what follows, `T`, `U`, `K` and `V` stand for any type, `acc` for what a bloc
 | Name | Is |
 |---|---|
 | `argv -> String[]` | The arguments of the program. |
+| `status(command: String[]) -> Int` | Runs another program, waits for its end and gives its exit code. The first text is its name or its path. |
+| `warn(text: String)` | Writes a text on the error output, then a new line. |
 
 ### `JSON`
 

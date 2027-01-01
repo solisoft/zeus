@@ -151,6 +151,8 @@ cannot read 'nothing.csv': No such file or directory at main.zs:13:9
 | `mkdir_p(path)` | makes a folder, and those above it when they are missing |
 | `input()`, `input("Name? ")` | one line of the input, or `nil` when there is no more |
 | `System.argv` | the arguments of the program, as a `String[]` |
+| `System.status(["ls", "-l"])` | [runs another program](#other-programs), and gives its exit code |
+| `System.warn(text)` | writes a text on the error output, then a new line |
 | `getenv(name)`, `hasenv(name)` | a variable of the environment, or `nil`; whether it is there |
 | `exit(code)` | ends the program at once, and leaves `finally` out |
 
@@ -178,6 +180,24 @@ The low byte of a number comes first, as in the files of nearly all programs.
 `File.read` holds the whole file in memory. To go through a large one, read it by parts, each in its [arena](/docs/memory): `File.read_part("weights.bin", 4, 8)` gives the bytes of the last two numbers above.
 
 Files, input and arguments need a system around the program, so [WebAssembly](/docs/browser) has none of them. A library can read and write files; its `System.argv` is empty and `exit` is an error there.
+
+### Other programs
+
+This feature requires a [source build](/docs/getting-started#build-the-compiler) after 1.3.0.
+
+`System.status` runs a program, waits for its end and gives its exit code. The program has the same input and the same outputs as yours.
+
+```zeus
+code = System.status(["clang", "-O2", "hello.c", "-o", "hello"])
+if code != 0
+  System.warn("clang stopped with #{code}")
+  exit(code)
+end
+```
+
+- Each text is one argument, whatever it contains. No shell reads them: a space, a `*` or a `;` has no other meaning.
+- The program is looked for on the `PATH`, unless its name has a `/`. When it cannot start, this is an [error](/docs/tests#errors).
+- A program that the system stops gives 128 and the number of the signal, as in a shell.
 
 ## JSON
 

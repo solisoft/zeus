@@ -257,7 +257,14 @@ static FILE: &[Doc] = &[
     Doc("rename(path: String, to: String)", "Gives a file another name, or another place."),
     Doc("copy(path: String, to: String)", "Copies a file."),
 ];
-static SYSTEM: &[Doc] = &[Doc("argv -> String[]", "The arguments of the program.")];
+static SYSTEM: &[Doc] = &[
+    Doc("argv -> String[]", "The arguments of the program."),
+    Doc(
+        "status(command: String[]) -> Int",
+        "Runs another program, waits for its end and gives its exit code. The first text is its name or its path.",
+    ),
+    Doc("warn(text: String)", "Writes a text on the error output, then a new line."),
+];
 static GPU: &[Doc] =
     &[Doc("ready? -> Bool", "Is there a graphics card for the next `gpu for`? If not, the cores will do it.")];
 static JSON: &[Doc] = &[

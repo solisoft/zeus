@@ -292,6 +292,21 @@ fn uses_the_system() {
 }
 
 #[test]
+fn starts_other_programs() {
+    let tmp = Temp::new("starts");
+    let exe = tmp.file(if cfg!(windows) { "starts.exe" } else { "starts" });
+    let out = zeus(&["build", "tests/system/starts.zs", "-o", &exe]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    // One file for both outputs: what was printed before a program starts comes
+    // before what this program writes.
+    let both = tmp.file("both.txt");
+    let to = std::fs::File::create(&both).unwrap();
+    let status = Command::new(&exe).arg(&exe).stdout(to.try_clone().unwrap()).stderr(to).status().unwrap();
+    assert!(status.success());
+    assert_eq!(read(&both), read(root("tests/system/starts.out")));
+}
+
+#[test]
 fn runs_tests() {
     let with = |args: &[&str]| {
         let out = zeus(&[&["test"], args].concat());

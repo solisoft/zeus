@@ -157,7 +157,11 @@ pub static FILE: &[Method] = &[
 /// `File.write` and `File.append` with a `Byte[]`.
 pub static WRITE_BYTES: Native = native("file_write_bytes", &[Str, Array], Nothing).fails().changes();
 pub static APPEND_BYTES: Native = native("file_append_bytes", &[Str, Array], Nothing).fails().changes();
-pub static SYSTEM: &[Method] = &[Method(&["argv"], 0, native("argv", &[], Array).makes().reads())];
+pub static SYSTEM: &[Method] = &[
+    Method(&["argv"], 0, native("argv", &[], Array).makes().reads()),
+    Method(&["status"], 1, native("status", &[Array], Int).fails().changes()),
+    Method(&["warn"], 1, native("warn", &[Str], Nothing).changes()),
+];
 /// The graphics card. A program without a loop for it has none.
 pub static GPU: &[Method] =
     &[Method(&["ready?"], 0, Native { system: System::Varies, ..native("card_ready", &[], Bool) })];

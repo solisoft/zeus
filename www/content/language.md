@@ -331,7 +331,7 @@ A program that uses only what the two languages share prints the same thing in b
 - The fields of a struct can be assigned, and a struct can have methods and types such as `<T>`. In Soli, only classes have them.
 - `File.glob` sorts the names and gives them as they were asked, without `./`. `File.read` accepts any bytes. `File.write` and the others that change a file give no value.
 - `JSON.parse` gives the type that is needed, or a `Json`. In Soli it gives hashes and arrays that hold anything.
-- `Array.new(n, value)`, `File.read_part`, `exit`, `swap`, `push_copy`, `keep` and `parallel for` exist only in Zeus.
+- `Array.new(n, value)`, `File.read_part`, `System.status`, `System.warn`, `exit`, `swap`, `push_copy`, `keep` and `parallel for` exist only in Zeus.
 - An enum is shown as the program writes it: `Shape.Circle(1.5)`.
 - `h[k]` is an error when the key is missing. `h.get(k)` gives `nil`, as in Soli. `delete` gives no value.
 - A file uses only the names of the files it imports. In Soli every imported name is visible everywhere.

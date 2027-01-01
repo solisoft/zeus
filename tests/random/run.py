@@ -62,7 +62,8 @@ def attempt(kind, seed, keep):
             why = str(wrong)
         kept = Path(keep) / f"{kind}-{seed}"
         shutil.rmtree(kept, ignore_errors=True)
-        shutil.copytree(folder, kept, ignore=shutil.ignore_patterns("cache"))
+        # A browser leaves sockets in its folder, which cannot be copied.
+        shutil.copytree(folder, kept, ignore=shutil.ignore_patterns("cache", "org.chromium.*"))
         return "bad", f"{why}\n  in {kept}\n  again: python3 tests/random/run.py {kind} --seed {seed}"
     finally:
         shutil.rmtree(folder, ignore_errors=True)

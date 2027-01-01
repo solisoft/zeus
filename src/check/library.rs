@@ -646,8 +646,14 @@ impl Checker<'_> {
             ("append", Some(v)) if v.ty == bytes => &natives::APPEND_BYTES,
             _ => &m.2,
         };
+        let texts = Ty::Array(Box::new(Ty::Str));
         let kinds = native.params.iter();
-        let args = args.into_iter().zip(kinds).map(|(a, k)| if *k == Kind::Str { self.coerce(a, &Ty::Str) } else { a });
+        let args = args.into_iter().zip(kinds).map(|(a, k)| match k {
+            Kind::Str => self.coerce(a, &Ty::Str),
+            // The command of `System.status`. The bytes of a file are `Byte[]` already.
+            Kind::Array if name == "status" => self.coerce(a, &texts),
+            _ => a,
+        });
         let args = args.collect();
         self.native(native, args, span)
     }
