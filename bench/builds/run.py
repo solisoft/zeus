@@ -1,14 +1,14 @@
-"""How long iyi, Crystal with Kemal, Go and Zeus take to build the same programs.
+"""How long iyi, Crystal, Go and Zeus take to build the same programs.
 
-    python3 bench/builds/run.py --iyi iyi --crystal crystal --kemal FOLDER
+    python3 bench/builds/run.py --iyi iyi --crystal crystal --samples FOLDER
 
 It follows `bench/build_speed.py` of iyi: the best of several runs, caches that
 belong to this script, and a program generated in each language from one loop.
 The compilers take turns, so a machine that slows down slows all of them.
 
 Before each run one value of the program changes, so that no compiler can answer
-that there is nothing to do. `--kemal` is a folder where `shards install` put
-Kemal. A compiler that is missing has no column.
+that there is nothing to do. `--samples` is `samples/iyi` of the repository of
+iyi, for its router. A compiler that is missing has no column.
 """
 import argparse
 import json
@@ -129,9 +129,6 @@ class Bench:
         self.env = dict(os.environ)
         self.env |= {"IYI_CACHE_DIR": f"{work}/cache/iyi", "CRYSTAL_CACHE_DIR": f"{work}/cache/cr",
                      "GOCACHE": f"{work}/cache/go", "XDG_CACHE_HOME": f"{work}/cache/zs", "GOFLAGS": "-mod=mod"}
-        if args.crystal:
-            # A part of Kemal runs `shards`, which is beside the compiler.
-            self.env["PATH"] = f"{Path(shutil.which(args.crystal)).resolve().parent}:{self.env['PATH']}"
 
     def command(self, lang, how, source, out):
         """What a person would type."""
@@ -162,10 +159,6 @@ class Bench:
                 text = (Path(self.args.samples) / "webapp.iyi").read_text()
                 path.write_text(text.replace("samples/webapp", "main") + 'puts "edit 0"\n')
             elif (HERE / name / f"{name}.{lang}").exists():
-                if lang == "cr":
-                    if not self.args.kemal:
-                        continue
-                    (folder / "lib").symlink_to(Path(self.args.kemal).resolve() / "lib")
                 shutil.copy(HERE / name / f"{name}.{lang}", path)
             else:
                 continue
@@ -198,9 +191,8 @@ class Bench:
         for lang, path in sources.items():
             # The first build fills the caches, and shows that the programs agree.
             self.once(lang, "edit", path)
-            if name != "server":
-                text = sp.run([path.parent / "out"], capture_output=True, text=True, check=True).stdout
-                printed[lang] = text.splitlines()[:-1]
+            text = sp.run([path.parent / "out"], capture_output=True, text=True, check=True).stdout
+            printed[lang] = text.splitlines()[:-1]
         if any(p != next(iter(printed.values())) for p in printed.values()):
             raise SystemExit(f"{name}: the programs do not print the same thing: {printed}")
         for how in ways:
@@ -226,12 +218,11 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--iyi")
     p.add_argument("--crystal")
-    p.add_argument("--kemal", help="a folder with Kemal in lib/")
     p.add_argument("--samples", help="samples/iyi of the repository of iyi")
     p.add_argument("--zeus", default=str(ROOT / "target/release/zeus"))
     p.add_argument("--runs", type=int, default=15)
     p.add_argument("--seconds", type=float, default=5, help="for one compiler in one row")
-    p.add_argument("--only", nargs="*", default=["hello", "router", "server", "generated"])
+    p.add_argument("--only", nargs="*", default=["hello", "router", "generated"])
     p.add_argument("--ways", nargs="*", default=["check", "edit", "best", "cold"])
     p.add_argument("--work", help="where to build, in place of the temporary folder")
     p.add_argument("--json")
