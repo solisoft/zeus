@@ -318,30 +318,47 @@ describe("the blog") do
       # a chart whose name is wrong would leave its mark there, and nothing to see
       assert_not(body.includes?("<!-- figure"))
       assert_eq(
-        body.scan("<figure class=\"(?:plot|four duel)\"").length,
+        body.scan("<figure class=\"(?:plot|four duel|race)\"").length,
         Posts.source(post["slug"]).scan("<!-- figure").length
       )
     end
   end
 
-  test("opens its list on the newest post, with the game that the model won") do
+  test("opens its list on the newest post, and shows the picture of each one") do
     body = res_body(get("/blog"))
     newest = Posts.list()[0]
     latest = body.split("<article class=\"latest\">")[1].split("</article>")[0]
     assert_contains(latest, "<a class=\"button\" href=\"#{Posts.path(newest["slug"])}\">Read the post</a>")
-    if newest["picture"] == "four"
-      assert_eq(latest.scan("<circle class=\"stone model").length, 9)
-      assert_eq(latest.scan("<circle class=\"stone careful\"").length, 8)
-      # the four that end the game are the model's, on a diagonal
-      struck = latest.scan("stone model struck\" cx=\"\\d+\" cy=\"\\d+")
-      places = struck.map { |stone| stone.replace("stone model struck\" cx=\"", "").replace("\" cy=\"", " ") }
-      assert_eq(places.sort, [
-        "100 340",
-        "160 280",
-        "220 220",
-        "280 160"
-      ])
-    end
+    assert_contains(latest, "<figure class=\"")
+    assert_eq(body.scan("<figure class=\"").length, Posts.list().length)
+    # the game that the model won
+    assert_eq(body.scan("<circle class=\"stone model").length, 9)
+    assert_eq(body.scan("<circle class=\"stone careful\"").length, 8)
+    # the four that end the game are the model's, on a diagonal
+    struck = body.scan("stone model struck\" cx=\"\\d+\" cy=\"\\d+")
+    places = struck.map { |stone| stone.replace("stone model struck\" cx=\"", "").replace("\" cy=\"", " ") }
+    assert_eq(places.sort, [
+      "100 340",
+      "160 280",
+      "220 220",
+      "280 160"
+    ])
+  end
+
+  test("races two programs at the speeds of its table") do
+    body = res_body(get("/blog/faster-than-ollama"))
+    row = Posts.source("faster-than-ollama").lines.filter { |line| line.starts_with?("| 600 |") }[0]
+    speeds = row.replace(",", "").split("|").map { |cell| cell.trim }
+    zeus = (600000 / speeds[2].to_f).round
+    ollama = (600000 / speeds[3].to_f).round
+    race = body.split("<figure class=\"race\"")[1].split("</figure>")[0]
+    assert_contains(race, "<b>Zeus</b> <span>#{zeus} ms</span>")
+    assert_contains(race, "<b>Ollama</b> <span>#{ollama} ms</span>")
+    # 24 rows of 25 tokens in each lane, drawn twice, and where Zeus had finished
+    assert_eq(race.scan("class=\"row").length, 48)
+    assert_eq(race.scan("M[0-9.]+ 0h").length, 2400)
+    assert_eq(race.scan("class=\"row late\"").length, 8)
+    assert_eq(body.scan("js/race\\.js").length, 1)
   end
 
   test("gives the game its seven columns, its program and its weights") do

@@ -1,0 +1,39 @@
+<%# The same text of 600 tokens, read by two programs at the speeds that
+    bench/ollama.py found, and 20 times slower for the eye. A row has 25 tokens,
+    drawn as dashes of several lengths, and the whole text is 24 rows. The rows that
+    the second one reads after the first has finished are pale. %>
+<%
+lanes = [{"name": "Zeus", "kind": "s1", "ms": 117}, {"name": "Ollama", "kind": "s2", "ms": 174}]
+rows = []
+seed = 7
+for row in 0...24
+  lengths = []
+  total = 0
+  for token in 0...25
+    seed = (seed * 1103 + 377) % 9973
+    length = 3 + seed % 9
+    lengths.push(length)
+    total += length
+  end
+  # the dashes of each row fill it, with a gap of 7 after each one
+  by = (600 - 24 * 7.0) / total
+  x = 0.0
+  d = ""
+  for length in lengths
+    d = d + "M#{x.round(1)} 0h#{(length * by).round(1)}"
+    x += length * by + 7
+  end
+  rows.push(d)
+end
+%>
+<figure class="race" role="group" aria-label="Zeus reads the text in 117 ms, and Ollama in 174.">
+  <% for lane in lanes %>
+    <div class="lane <%= lane["kind"] %>" style="--row: <%= (lane["ms"] * 20 / 24000.0).round(4) %>s">
+      <p><b><%= lane["name"] %></b> <span><%= lane["ms"] %> ms</span></p>
+      <% for d, n in rows %>
+        <div class="row<% if (n + 0.5) * lane["ms"] >= 24 * lanes[0]["ms"] %> late<% end %>" style="--n: <%= n %>"><svg viewBox="0 -5 600 10" preserveAspectRatio="none" aria-hidden="true"><path d="<%= d %>"/></svg><svg class="read" viewBox="0 -5 600 10" preserveAspectRatio="none" aria-hidden="true"><path d="<%= d %>"/></svg></div>
+      <% end %>
+    </div>
+  <% end %>
+  <figcaption>The same text of 600 tokens, 20 times slower than it goes. Pale: what Ollama had left when Zeus had finished. <button type="button" data-again>Again</button></figcaption>
+</figure>

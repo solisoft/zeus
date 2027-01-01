@@ -12,6 +12,9 @@ end
 <% if html.includes?("data-duel") %>
   <script src="<%= public_path("js/duel.js") %>" defer></script>
 <% end %>
+<% if html.includes?("data-again") %>
+  <script src="<%= public_path("js/race.js") %>" defer></script>
+<% end %>
 <nav class="pager" aria-label="Back to the blog">
   <a href="/blog"><small>All posts</small>Blog</a>
 </nav>
