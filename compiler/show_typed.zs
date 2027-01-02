@@ -20,6 +20,17 @@ def show_module(m: Module) -> String
   s.out.join("")
 end
 
+# An expression, and a type.
+def show_expr(m: Module, e: Int) -> String
+  s = Typed.new(m, [])
+  _typed(s, e)
+  s.out.join("")
+end
+
+def show_ty(m: Module, ty: Int) -> String
+  _ty_text(Typed.new(m, []), ty)
+end
+
 def _put(s: Typed, text: String)
   s.out.push(text)
 end

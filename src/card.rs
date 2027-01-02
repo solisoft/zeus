@@ -254,6 +254,47 @@ pub fn list(m: &Module) -> String {
     format!("[{}\n]", all.collect::<String>())
 }
 
+/// The loops as text, for the comparison with the compiler in Zeus.
+#[cfg(test)]
+pub fn text(m: &Module) -> String {
+    use crate::itself::typed::{expr, numbers, ty};
+    fn ends(e: &Ends) -> String {
+        format!("from{} to{} {}\n", expr(&e.from), expr(&e.to), e.inclusive)
+    }
+    fn nest(c: &Check, deep: usize) -> String {
+        let before = "  ".repeat(deep);
+        let mut out = format!("{before}check {}\n", c.var);
+        c.once.iter().for_each(|(v, e)| out += &format!("{before}once {v}{}\n", expr(e)));
+        c.all.iter().for_each(|e| out += &format!("{before}all{}\n", expr(e)));
+        c.places.iter().for_each(|(v, e)| out += &format!("{before}place {v}{}\n", expr(e)));
+        for i in &c.inner {
+            let (from, to) = (expr(&i.from), expr(&i.to));
+            out += &format!("{before}most {} from{from} to{to} {}\n{}", i.most, i.inclusive, nest(&i.check, deep + 1));
+        }
+        out
+    }
+    let mut out = String::from("loops\n");
+    for (i, f) in m.fns.iter().enumerate().filter(|(_, f)| !f.generic) {
+        walk(&f.body, &mut |n| {
+            let Node::Parallel(p) = n else { return };
+            let Some(Ok(k)) = p.card.then(|| kernel(m, f, p)) else { return };
+            out += &format!("== loop {i} {}\n", p.var);
+            k.scalars.iter().for_each(|x| out += &format!("scalar {} [{}] {}\n", x.var, numbers(&x.path), ty(&x.ty)));
+            for a in &k.arrays {
+                out += &format!("array {} {} {} {} {}\n", a.var, ty(&a.item), a.reads, a.writes, a.whole);
+            }
+            if let Some(a) = &k.across {
+                out += &format!("tiles of {}\n", a.size);
+                out += &(a.rows.iter().chain([&a.columns]).map(ends).collect::<String>());
+            }
+            out += &k.check.as_ref().map_or(String::new(), |c| nest(c, 0));
+            let other = |code: &Option<String>| code.clone().unwrap_or_default();
+            out += &format!("{}== halves\n{}== grid\n{}", k.code, other(&k.halves), other(&k.grid));
+        });
+    }
+    format!("{out}== small {}\n{}\n", numbers(&small(m)), list(m))
+}
+
 /// The loops for Vulkan. The cores run one without code.
 pub fn binaries(m: &Module) -> Vec<Ready<Binary>> {
     let other = |code: &Option<String>| code.as_ref().and_then(|code| spirv::words(code).ok()).unwrap_or_default();

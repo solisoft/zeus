@@ -10,7 +10,7 @@ use crate::diag::{Diag, Span};
 use crate::json::json_str;
 use crate::{build, codegen, fmt, lexer, parser, source, wasm, writes};
 
-mod typed;
+pub mod typed;
 
 struct Shower(String);
 
@@ -580,12 +580,25 @@ struct Sample {
     text: Option<String>,
 }
 
+impl Sample {
+    fn has(&self, what: &str) -> bool {
+        match &self.text {
+            Some(text) => text.contains(what),
+            None => std::fs::read_to_string(root(&self.name)).unwrap().contains(what),
+        }
+    }
+}
+
 /// Every program here, each with what `more` makes of its text. The second number
 /// it is given is how many of them are wanted.
 fn samples(more: impl Fn(&str, u64) -> Vec<(String, String)>) -> Vec<Sample> {
     let mut files = Vec::new();
     for f in ["bench", "compiler", "examples", "ruby", "src", "tests"] {
         programs(&root(f), &mut files);
+    }
+    // `ZEUS_MORE=FOLDER` adds the programs that `tests/random` left there.
+    if let Ok(folder) = std::env::var("ZEUS_MORE") {
+        programs(Path::new(&folder), &mut files);
     }
     let mut all = Vec::new();
     // `ZEUS_DAMAGED=100` makes more of them. A compiler that is not optimised is slow.
@@ -598,7 +611,7 @@ fn samples(more: impl Fn(&str, u64) -> Vec<(String, String)>) -> Vec<Sample> {
         let text = std::fs::read_to_string(f).unwrap();
         // The programs of the past are like those of today.
         let count = if f.to_str().unwrap().contains("past") { count.min(1) } else { count };
-        let name = f.strip_prefix(root("")).unwrap().display().to_string();
+        let name = f.strip_prefix(root("")).unwrap_or(f).display().to_string();
         let made = more(&text, count).into_iter();
         all.extend(made.map(|(what, text)| Sample { name: format!("{name}, {what}"), text: Some(text) }));
         all.push(Sample { name, text: None });
@@ -655,7 +668,10 @@ fn compare(made: &Made, args: &[&str], samples: &[Sample], want: impl Fn(&Path) 
                     )
                     // A folder in place of a file.
                     .replace("Access is denied. (os error 5)", "Is a directory (os error 21)");
-                code.fetch_add(want.contains("\ndefine ") as usize, std::sync::atomic::Ordering::Relaxed);
+                code.fetch_add(
+                    (want.contains("\ndefine ") || want.contains("\n== loop ")) as usize,
+                    std::sync::atomic::Ordering::Relaxed,
+                );
                 if got != want {
                     let at = got.lines().zip(want.lines()).find(|(a, b)| a != b);
                     let _ = std::fs::copy(file, &keep);
@@ -790,6 +806,38 @@ fn around_text(path: &Path) -> String {
                 all.push(wasm::bridge(&m, writes::uses_threads(&m)));
                 all.push(format!("system {}\n", writes::uses_system(&m).map_or(-1, |at| at.start as i64)));
                 return all.join("== part\n");
+            }
+            Err(all) => diags = all,
+        }
+    }
+    diags.iter().map(diag).collect()
+}
+
+/// The loops for the graphics card are the same, or refused for the same reasons.
+#[test]
+fn draws_like_the_one_in_zeus() {
+    let all = samples(|text, count| {
+        let count = if text.contains("import \"") || !text.contains("gpu for") { 0 } else { count };
+        let more = (0..4 * count).map(|seed| (format!("turned {seed}"), turned(text, seed)));
+        more.chain((0..4 * count).map(|seed| (format!("altered {seed}"), altered(text, seed)))).collect()
+    });
+    let all: Vec<Sample> = all.into_iter().filter(|s| s.has("gpu for")).collect();
+    let own = root("src");
+    compare(&made("card"), &["card", own.to_str().unwrap()], &all, card_text);
+}
+
+/// What `main.zs` writes for `card`: the loops for the graphics card, or why it has
+/// none.
+fn card_text(path: &Path) -> String {
+    let (src, mut prog, mut diags) = source::load(path.to_str().unwrap(), &Default::default()).unwrap();
+    if diags.is_empty() {
+        crate::tests::keep(&mut prog);
+        match crate::check::check_types(&src, &prog) {
+            Ok(m) => {
+                diags = crate::card::refused(&m);
+                if diags.is_empty() {
+                    return crate::card::text(&m);
+                }
             }
             Err(all) => diags = all,
         }

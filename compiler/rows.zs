@@ -69,7 +69,8 @@ end
 struct Rows
   m: Module
   turn: Int
-  # The variables of the turn: from the first to the one before the last.
+  # The variables of the turn: from the first to the one before the last. With
+  # `own` at -1, they are its number and those that it sets.
   own: Int
   own_end: Int
   # The turns are those of `0...wide`, or some of them. -1 without one.
@@ -107,6 +108,8 @@ def new_rows(m: Module, turn: Int, own: Int, own_end: Int, wide: Int, body: Int[
 end
 
 def own_var?(r: Rows, v: Int) -> Bool
+  return v == r.turn or r.sets.has_key(v) if r.own < 0
+
   v >= r.own and v < r.own_end
 end
 

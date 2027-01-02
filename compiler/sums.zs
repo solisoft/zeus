@@ -20,6 +20,10 @@ import "./gen.zs"
 # too large. See `add_totals`.
 const LARGEST = 0x4000000000000000
 
+# The most that a turn adds, for the graphics card to add it up without a check at
+# each turn: it has 32 bits.
+const SMALL = 0x100000
+
 struct SmallSum
   var: Int
   # What one turn adds is not larger, with or without its sign.
@@ -111,6 +115,11 @@ def size_of_number(n: Int) -> Int
   return -1 if n == 0x8000000000000000
 
   -n
+end
+
+# The same for any whole number of a program.
+def most_from_types(m: Module, e: Int) -> Int
+  _most(SumLook.new(m, {}, nothing_sure()), e)
 end
 
 # The largest that this whole number can be, with or without its sign, from the

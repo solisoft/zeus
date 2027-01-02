@@ -28,7 +28,14 @@ pub fn module(m: &Module) -> String {
     s.0
 }
 
-fn numbers(all: &[usize]) -> String {
+/// An expression alone.
+pub fn expr(e: &TExpr) -> String {
+    let mut s = Typed(String::new());
+    s.expr(e);
+    s.0
+}
+
+pub fn numbers(all: &[usize]) -> String {
     all.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(" ")
 }
 
@@ -40,7 +47,7 @@ fn region(r: Region) -> String {
     if r.lo == usize::MAX { format!("far:{}", r.hi) } else { format!("{}:{}", r.lo, r.hi) }
 }
 
-fn ty(t: &Ty) -> String {
+pub fn ty(t: &Ty) -> String {
     match t {
         Ty::Array(of) => format!("{}[]", ty(of)),
         Ty::Hash(k, v) => format!("h<{},{}>", ty(k), ty(v)),

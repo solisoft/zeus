@@ -131,7 +131,7 @@ def _suite_of(h: Host, path: String, filter: String?, opts: Wanted, colors: Bool
     return Suite.new(path, [], nil, [], nil, "") if tests.empty?
 
     _only_tests(l.tree, l.prog)
-    done = check(l.src, l.tree, l.prog)
+    done = check(l.src, l.tree, l.prog, true)
     if done.diags.empty?
       todo = plan(h, done.m, l.src, path, h.folder + "/program", opts)
       return Suite.new(path, tests, todo, h.used, nil, "")

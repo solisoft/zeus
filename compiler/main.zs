@@ -12,6 +12,7 @@
 #   ./zeus-in-zeus typed FOLDER FILE.zs...
 #   ./zeus-in-zeus ir FOLDER HOW FILE.zs...
 #   ./zeus-in-zeus around FOLDER FILE.zs...
+#   ./zeus-in-zeus card FOLDER FILE.zs...
 #   ./zeus-in-zeus contexts FOLDER FILE.zs...
 #   ./zeus-in-zeus fixed FOLDER FILE.zs...
 import "./diag.zs"
@@ -24,6 +25,8 @@ import "./show.zs"
 import "./ir.zs"
 import "./check.zs"
 import "./show_typed.zs"
+import "./card.zs"
+import "./show_card.zs"
 import "./gen.zs"
 import "./units.zs"
 import "./debug.zs"
@@ -125,15 +128,15 @@ struct Front
 end
 
 def front(file: String, own: String, tested: Bool) -> Front
-  front_with(file, own, tested, {})
+  front_with(file, own, tested, {}, false)
 end
 
-def front_with(file: String, own: String, tested: Bool, edited: Hash<String, String>) -> Front
+def front_with(file: String, own: String, tested: Bool, edited: Hash<String, String>, card: Bool) -> Front
   l = load(file, own, edited)
   return Front.new(l.src, new_module(), l.diags) unless l.diags.empty?
 
   keep_tests(l.prog) if tested
-  done = check(l.src, l.tree, l.prog)
+  done = check(l.src, l.tree, l.prog, card)
   Front.new(l.src, done.m, done.diags)
 end
 
@@ -190,6 +193,16 @@ def show_around(file: String, own: String) -> String
   out.join("== part\n")
 end
 
+# The loops of a program for the graphics card, or why it has none.
+def show_loops(file: String, own: String) -> String
+  f = front(file, own, true)
+  diags = f.diags
+  diags = refused_loops(f.m) if diags.empty?
+  return diags.map { |d| show_diag(d) }.join("") unless diags.empty?
+
+  show_cards(f.m)
+end
+
 # The context of every function, for a person and for a tool, or the mistakes of a
 # program.
 def show_contexts(file: String, own: String) -> String
@@ -239,9 +252,9 @@ end
 # The files of a program that `zeus fix` changes, and the mistakes that are left.
 def show_fixed(file: String, own: String) -> String
   let edited: Hash<String, String> = {}
-  f = front_with(file, own, true, edited)
+  f = front_with(file, own, true, edited, false)
   while apply_fixes(f.src, f.diags, edited) > 0
-    f = front_with(file, own, true, edited)
+    f = front_with(file, own, true, edited, false)
   end
   edited.values.sort.join("== file\n") + "== left\n" + f.diags.map { |d| show_diag(d) }.join("")
 end
@@ -339,7 +352,7 @@ end
 
 def _front_of(file: String, tested: Bool, edited: Hash<String, String>) -> Front
   try
-    return front_with(file, _own(), tested, edited)
+    return front_with(file, _own(), tested, edited, true)
   catch e
     throw "cannot read #{file}: #{e}"
   end
@@ -512,6 +525,7 @@ def run(args: String[]) -> Int
   when "tree" then return _show_all(files, fn(f) show(File.read(f)))
   when "typed" then return _show_all(files.slice(1), fn(f) show_typed(f, files[0]))
   when "around" then return _show_all(files.slice(1), fn(f) show_around(f, files[0]))
+  when "card" then return _show_all(files.slice(1), fn(f) show_loops(f, files[0]))
   when "contexts" then return _show_all(files.slice(1), fn(f) show_contexts(f, files[0]))
   when "fixed" then return _show_all(files.slice(1), fn(f) show_fixed(f, files[0]))
   when "ir" then return _show_all(files.slice(2), fn(f) show_ir(f, files[0], files[1].split(",")))

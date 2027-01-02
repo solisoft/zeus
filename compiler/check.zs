@@ -16,6 +16,7 @@ import "./methods.zs"
 import "./generics.zs"
 import "./kept.zs"
 import "./writes.zs"
+import "./card.zs"
 import "./lexer.zs"
 
 struct Checked
@@ -24,7 +25,8 @@ struct Checked
   diags: Diag[]
 end
 
-def check(src: Sources, tree: Tree, prog: Program) -> Checked
+# With `card`, the loops that the graphics card refuses are mistakes too.
+def check(src: Sources, tree: Tree, prog: Program, card: Bool) -> Checked
   c = new_checker(src, tree, prog)
   _declare(c, prog)
   # The functions that make what a library keeps come first: the others need
@@ -59,6 +61,7 @@ def check(src: Sources, tree: Tree, prog: Program) -> Checked
   _spread_effects(fns)
   _find_recursion(fns)
   errs = _check_pure(m) + races(m)
+  errs = errs + refused_loops(m) if card
   errs = errs.sort_by { |d| d.start }
   # The versions of a function have the same ones.
   let out: Diag[] = []
