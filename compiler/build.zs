@@ -1,6 +1,7 @@
 # From a checked module to a file on disk: writes the IR and the C around it, and
 # hands both to clang.
 import "./ir.zs"
+import "./card.zs"
 import "./sources.zs"
 import "./gen.zs"
 import "./units.zs"
@@ -229,6 +230,7 @@ def plan(h: Host, m: Module, src: Sources, path: String, out: String, opts: Want
   dead = "-Wl,--gc-sections"
   dead = "-Wl,-dead_strip" if mac?(h)
   link.push(dead)
+  link.push("-ldl") if not mac?(h) and not card_loops(m).empty?  # apart until glibc 2.34
 
   # On a Mac, what a debugger needs is not in the file: it is made beside it.
   apart = opts.debug and mac?(h)

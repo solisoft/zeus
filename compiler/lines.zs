@@ -14,6 +14,8 @@ import "./turns.zs"
 import "./choice.zs"
 import "./emit.zs"
 import "./calls.zs"
+import "./held.zs"
+import "./calls_card.zs"
 
 # Where a statement is, from the first thing it computes.
 def start_of(m: Module, s: Int) -> Span?
@@ -72,7 +74,9 @@ def write_lines(g: Gen, body: Int[])
       outer = debug_enter(g.debug, at, g.src) if at != nil
     end
     mark(g, at.start) if at != nil
+    asks = ask_line(g, s)
     _line(g, s)
+    g.now[0].asks = asks
     debug_leave(g.debug, outer) if outer >= 0
   end
   g.now[0].here = here
@@ -170,7 +174,9 @@ def _line(g: Gen, s: Int)
       a = label(g, "then")
       b = label(g, "else")
       stop = label(g, "end")
+      asks = ask_value(g, cond)
       write_test(g, cond, a, b)
+      g.now[0].asks = asks
       goes = false
       for first in [true, false]
         open_label(g, of_two(first, a, b))
@@ -380,8 +386,8 @@ struct Fact
 end
 
 def _range(g: Gen, var: Int, from: Int, to: Int, inclusive: Bool, body: Int[])
-  a = value(g, from)
-  b = value(g, to)
+  a = asked(g, from)
+  b = asked(g, to)
   show_var(g, var, g.m.exprs[from].at)
   where = where_is(g, var)
   run_ = label(g, "for")
@@ -548,7 +554,7 @@ def _each_item(g: Gen, var: Int, index: Int, arr: Int, body: Int[])
   t = item_ty(g.m.types, type_of(g, arr))
   return if t < 0
 
-  a = value(g, arr)
+  a = asked(g, arr)
   at = g.m.exprs[arr].at
   show_var(g, var, at)
   i = ""
@@ -598,6 +604,9 @@ def _each(g: Gen, a: String, t: Int, i: String, var: Int, body: Int[], stop: Str
   c = tmp(g, "icmp ult i64 #{n}, #{len}")
   branch(g, c, run_, stop)
   open_label(g, run_)
+  if g.now[0].asks == ASKS_EACH
+    put(g, "call void @zs_card_touch(ptr #{a}, i64 #{size_text(g, t)}, i32 0)")
+  end
   p = item_ptr(g, a, n, t)
   v = read_mem(g, t, p, tag(t))
   write_mem(g, t, v, where_is(g, var), "")
@@ -661,7 +670,7 @@ end
 def _each_pair(g: Gen, key: Int, val: Int, hash: Int, body: Int[])
   ty = type_of(g, hash)
   at = g.m.exprs[hash].at
-  h = value(g, hash)
+  h = asked(g, hash)
   i = slot(g, "i64")
   before = counter(g, h, ADDED)
   test = label(g, "walk")
@@ -712,14 +721,25 @@ end
 
 def _parallel(g: Gen, loop: Int)
   p = g.m.loops[loop]
-  a = value(g, p.from)
-  b = value(g, p.to)
+  a = asked(g, p.from)
+  b = asked(g, p.to)
   write_block(g, p.guards)
+  asks = g.now[0].asks
+  if p.card
+    g.now[0].asks = ASKS_NOTHING
+  elsif asks == ASKS_EACH
+    # A loop inside runs on the cores too, when several run the turns.
+    touch(g, any_array())
+  end
   turns = g.m.blocks[p.turns]
   made = write_inner(g, turns.body, turns.params, turns.ret, own_flags(g, turns), p.at, TURNS)
   after_ = label(g, "ran")
   last = of_two(p.inclusive, "1", "0")
+  number = card_number(g, loop)
+  give_to_card(g, number, loop, a, b, after_) if number >= 0
   put(g, "call void @zs_parallel(ptr #{made.name}, ptr #{made.env}, i64 #{a}, i64 #{b}, i32 #{last})")
   jump(g, after_)
   open_label(g, after_)
+  g.now[0].asks = asks
+  settle(g) if p.card
 end

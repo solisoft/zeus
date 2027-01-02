@@ -41,8 +41,7 @@ end
 struct Follow
   m: Module
   known: Use[][]
-  # The parameters whose memory each variable may reach: arrays that nothing
-  # changes, since a new one replaces them.
+  # The parameters whose memory each variable may reach: each only grows.
   alias: Int[][]
   hit: Hit[]
   # The parameters that a `return` may give.
@@ -117,6 +116,42 @@ def _uses(m: Module) -> Use[][]
         end
       end
     end
+  end
+  out
+end
+
+# What each function does with its parameters, to ask `changed_by`.
+def known_uses(m: Module) -> Use[][]
+  _uses(m)
+end
+
+# Does a function only read the array it gets there, and forget it?
+def param_read_only?(known: Use[][], f: Int, param: Int) -> Bool
+  return false if param >= known[f].length
+
+  u = known[f][param]
+  not u.writes and not u.lost and not u.gives
+end
+
+# The variables of a function whose arrays these lines and these expressions may
+# write.
+def changed_by(m: Module, known: Use[][], f: TFn, lines: Int[], exprs: Int[]) -> Hash<Int, Bool>
+  let alias: Int[][] = []
+  for v in 0...f.vars.length
+    alias.push([v])
+  end
+  w = _follow_in(m, known, alias, f.vars.length, -1, _no_rows(m))
+  w.more[0] = true
+  while w.more[0]
+    w.more[0] = false
+    _lines_in(w, lines)
+    for e in exprs
+      _roots(w, e)
+    end
+  end
+  let out: Hash<Int, Bool> = {}
+  for v in 0...f.vars.length
+    out[v] = true if w.hit[v].how != How.Nothing
   end
   out
 end
@@ -376,11 +411,16 @@ end
 
 # The variable `v` may reach these too.
 def _reaches(w: Follow, v: Int, roots: Int[])
-  all = _all_of(w.alias[v], roots)
-  return if all.length == w.alias[v].length
+  w.more[0] = true if _adds?(w.alias[v], roots)
+end
 
-  w.alias[v] = all
-  w.more[0] = true
+# Adds to a list what it does not have yet. Is there something?
+def _adds?(all: Int[], more: Int[]) -> Bool
+  before = all.length
+  for v in more
+    all.push(v) unless all.includes?(v)
+  end
+  all.length > before
 end
 
 # Visits the statements until nothing new comes out: a loop can give to a
@@ -625,7 +665,7 @@ def _line_in(w: Follow, s: Int)
       _roots(w, e)
     end
     TStmtForm.Return(e) => begin
-      w.back[0] = _all_of(w.back[0], _roots(w, e)) if e != nil
+      _adds?(w.back[0], _roots(w, e)) if e != nil
     end
     TStmtForm.If(cond, yes, no) => begin
       _roots(w, cond)

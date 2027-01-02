@@ -30,6 +30,7 @@ import "./bounds.zs"
 import "./sums.zs"
 import "./emit.zs"
 import "./lines.zs"
+import "./calls_card.zs"
 
 # The most elements that a loop asks for before it starts. A loop that wants more
 # may well stop before.
@@ -495,7 +496,8 @@ end
 # Only speculates on a pure reduction, after both ranges have been checked. No
 # other line can see the numbers that it read too soon.
 def try_dot(g: Gen, index: Int, n: String, body: Int[], stop: String)
-  return if g.opts.wasm or g.opts.debug or not g.opts.overflow or g.apart.length > 0 or body.length != 1
+  return if g.opts.wasm or g.opts.debug or not g.opts.overflow or g.held.there
+  return if g.apart.length > 0 or body.length != 1
 
   match g.m.stmts[body[0]]
     TStmtForm.Set(var, path, e) => begin
@@ -670,7 +672,9 @@ def _turns_of_while(g: Gen, cond: Int, body: Int[], stop: String)
   run_ = label(g, "do")
   jump(g, try_it)
   open_label(g, try_it)
+  asks = ask_value(g, cond)
   write_test(g, cond, run_, stop)
+  g.now[0].asks = asks
   open_label(g, run_)
   write_turn(g, body, try_it, stop)
   jump(g, try_it)

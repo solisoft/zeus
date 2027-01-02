@@ -766,9 +766,6 @@ fn ir_text(path: &str, how: &str) -> String {
                 let (wasm, threads) = (on("wasm"), on("threads"));
                 let opts =
                     codegen::Options { overflow: !on("wrap"), debug: on("debug"), fast: on("fast"), wasm, threads };
-                if (threads || !wasm) && !crate::card::all(&m).is_empty() {
-                    return "the graphics card\n".into();
-                }
                 if on("units") {
                     return codegen::units(&m, &src, &opts).join("== unit\n");
                 }
@@ -798,7 +795,6 @@ fn around_text(path: &Path) -> String {
     if diags.is_empty() {
         crate::tests::keep(&mut prog);
         match crate::check::check_types(&src, &prog) {
-            Ok(m) if !crate::card::all(&m).is_empty() => return "the graphics card\n".into(),
             Ok(m) => {
                 let name = build::module_name(path);
                 let mut all = vec![build::header(&m, &name), build::manifest(&m, &src, &name)];
@@ -886,8 +882,7 @@ fn fixed_text(path: &Path) -> String {
     let ((_, left), _) = crate::fix(path.to_str().unwrap(), &mut edited).unwrap();
     let mut texts: Vec<String> = edited.into_values().collect();
     texts.sort();
-    // The one in Zeus does not know yet what the graphics card refuses.
-    let left: String = left.err().iter().flatten().filter(|d| d.code != "E0217").map(diag).collect();
+    let left: String = left.err().iter().flatten().map(diag).collect();
     texts.join("== file\n") + "== left\n" + &left
 }
 
@@ -944,7 +939,7 @@ fn builds_like_the_one_in_zeus() {
             assert!(z.1 == r.1, "{file} {words:?}: {:?} is not the same", z.0);
         }
     };
-    let programs: [(&str, &str, &[&str]); 10] = [
+    let programs: [(&str, &str, &[&str]); 13] = [
         // With the name that `made` gave it: a Mac signs it with that, and this
         // compiler takes the one it has kept.
         ("compiler/main.zs", "zeus-in-zeus", &[]),
@@ -957,6 +952,9 @@ fn builds_like_the_one_in_zeus() {
         ("tests/lib/cores.zs", "cores.js", &["--wasm"]),
         ("tests/lib/errors.zs", "errors.js", &["--wasm", "-g"]),
         ("tests/lib/writes.zs", "writes.js", &["--wasm"]),
+        ("tests/run/pieces.zs", "pieces", &[]),
+        ("examples/temple.zs", "libtemple.so", &["--lib"]),
+        ("examples/temple.zs", "temple.js", &["--wasm"]),
     ];
     // The clang of a Mac has no WebAssembly.
     let targets = Command::new("clang").arg("--print-targets").output().unwrap().stdout;

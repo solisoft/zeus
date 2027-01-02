@@ -204,8 +204,8 @@ def builtin(g: Gen, op: Builtin, args: Int[], e: Int) -> String
       small
     end
     Builtin.Native(name) => begin
-      # There is no code for the graphics card yet.
-      return "0" if name == "card_ready"
+      # A program without a loop for the graphics card does not look for one.
+      return "0" if name == "card_ready" and g.cards.empty?
 
       _native(g, native_of(g, name), args, v, at, ty)
     end

@@ -336,14 +336,9 @@ def _terms(r: Rows, e: Int) -> Term[]?
         left = _terms(r, a)
         return nil if left == nil or less == nil
 
-        let out: Term[] = left.slice(0)
-        for t in less
-          n = times_fits(t.times, -1)
-          return nil if n == nil
+        return nil if less.any? { |t| times_fits(t.times, -1) == nil }
 
-          out.push(Term.new(n, t.by))
-        end
-        return out
+        return left + less.map { |t| Term.new(-t.times, t.by) }
       end
     end
     _ => begin

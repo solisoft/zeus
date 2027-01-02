@@ -154,10 +154,8 @@ def show_ir(file: String, own: String, how: String[]) -> String
   f = front(file, own, true)
   return f.diags.map { |d| show_diag(d) }.join("") unless f.diags.empty?
 
-  # There is no code for it yet.
   wasm = how.includes?("wasm")
   threads = how.includes?("threads")
-  return "the graphics card\n" if (threads or not wasm) and f.m.loops.any? { |p| p.card }
 
   opts = Options.new(
     overflow: not how.includes?("wrap"),
@@ -183,7 +181,6 @@ end
 def show_around(file: String, own: String) -> String
   f = front(file, own, true)
   return f.diags.map { |d| show_diag(d) }.join("") unless f.diags.empty?
-  return "the graphics card\n" if f.m.loops.any? { |p| p.card }
 
   name = module_name(file)
   all = exports(f.m)
@@ -252,9 +249,9 @@ end
 # The files of a program that `zeus fix` changes, and the mistakes that are left.
 def show_fixed(file: String, own: String) -> String
   let edited: Hash<String, String> = {}
-  f = front_with(file, own, true, edited, false)
+  f = front_with(file, own, true, edited, true)
   while apply_fixes(f.src, f.diags, edited) > 0
-    f = front_with(file, own, true, edited, false)
+    f = front_with(file, own, true, edited, true)
   end
   edited.values.sort.join("== file\n") + "== left\n" + f.diags.map { |d| show_diag(d) }.join("")
 end
@@ -417,7 +414,6 @@ def _compile(c: Command) -> Int
     report(f.src, f.diags)
     return 1
   end
-  throw "the compiler in Zeus has no code for the graphics card yet" if f.m.loops.any? { |p| p.card }
 
   opts = _wanted(c, lib and c.words[0] == "build")
   h = host_for(opts.own)

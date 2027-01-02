@@ -11,6 +11,8 @@ import "./gen.zs"
 import "./turns.zs"
 import "./emit.zs"
 import "./lines.zs"
+import "./held.zs"
+import "./calls_card.zs"
 
 # What a body that becomes a function is.
 const BLOCK = 0
@@ -113,7 +115,7 @@ def write_function(g: Gen, id: Int) -> Written
   body = cut(g.body, 0)
   slots = cut(g.slots, 0)
   if id + 1 == m.fns.length
-    return _written(g, "\ndefine hidden void @zs_main(ptr %arena) #{attrs} {\nentry:\n#{slots}#{body}}\n#{blocks}", "")
+    return _written(g, "\ndefine hidden void @zs_main(ptr %arena) #{attrs} {\nentry:\n#{slots}#{card_start(g)}#{body}}\n#{blocks}", "")
   end
   # An engine of WebAssembly stops a recursion without end by itself, but knows
   # nothing of the stacks of the workers.
@@ -196,6 +198,13 @@ def _start_function(g: Gen, id: Int, f: TFn)
       g.vars.push(named(g, kept_value(g.m.fns[k.value])))
     end
   end
+  return unless g.held.there
+
+  g.now[0].asks = ASKS_NOTHING
+  g.now[0].asks = ASKS_EACH if g.held.comes[id]
+  for v in 0...f.vars.length
+    no_array(g, v) unless f.keeps.any? { |k| k.field == v }
+  end
 end
 
 # The first call that needs what the library keeps makes it.
@@ -257,10 +266,12 @@ def _bridge(g: Gen, f: TFn) -> String
   call = "call fastcc #{ret} @\"z.#{f.name}\"(ptr %arena#{args.join("")})"
   # A library takes a lock around the call: see the wrappers in C.
   code.push("  call void @zs_keep_enter()\n") if g.opts.wasm and not f.keeps.empty?
+  code.push(card_start(g))
+  back = _back_from_card(g, f)
   if f.ret == VOID
-    code.push("  #{call}\n\n")
+    code.push("  #{call}\n#{back}\n")
   else
-    code.push("  %r = #{call}\n\n")
+    code.push("  %r = #{call}\n#{back}\n")
     if f.ret == BOOL
       code.push("  %b = zext i1 %r to i8\n  store i8 %b, ptr %out\n")
     else
@@ -269,6 +280,20 @@ def _bridge(g: Gen, f: TFn) -> String
   end
   start = "define hidden void @\"zx_#{f.name}\"(ptr %arena#{params.join("")}, ptr %out) nounwind {\n"
   "#{start}#{code.join("")}  ret void\n}\n"
+end
+
+# Who called looks at the arrays when this ends. What the library keeps can stay on the
+# graphics card.
+def _back_from_card(g: Gen, f: TFn) -> String
+  return "" if not g.held.there or not g.held.comes[g.now[0].fn_]
+
+  back = ""
+  if not f.keeps.empty? and card_has?(g.held, f.ret)
+    size = size_text(g, item_ty(g.m.types, f.ret))
+    back = "  call void @zs_card_touch(ptr %r, i64 #{size}, i32 0)\n"
+  end
+  keeps = g.m.fns.any? { |one| one.kind == FnKind.Keep }
+  "#{back}  call void @zs_card_#{of_two(keeps, "leave", "back")}()\n"
 end
 
 # ---- blocks -----------------------------------------------------------------
@@ -287,7 +312,10 @@ end
 # uses.
 def block_value(g: Gen, id: Int, at: Span) -> String
   b = g.m.blocks[id]
+  asks = g.now[0].asks
+  g.now[0].asks = ASKS_EACH if asks == ASKS_IN_BLOCKS or asks == ASKS_AFTER_BLOCKS
   made = write_inner(g, b.body, b.params, b.ret, own_flags(g, b), at, BLOCK)
+  g.now[0].asks = asks
   tmp(g, "insertvalue %fn { ptr #{made.name}, ptr undef }, ptr #{made.env}, 1")
 end
 
@@ -355,7 +383,9 @@ def write_inner(g: Gen, body: Int[], params: Int[], ret: Int, mine: Bool[], at: 
     put(g, "store #{held[i].ty} #{held[i].value}, ptr #{p}")
   end
 
-  # The function around waits while the block is written.
+  # The function around waits while the block is written. This does not have all the
+  # variables of the line around it.
+  after = after_now(g)
   outer = g.now[0]
   vars = g.vars.slice(0)
   first_line = g.body.length
@@ -368,6 +398,7 @@ def write_inner(g: Gen, body: Int[], params: Int[], ret: Int, mine: Bool[], at: 
   now.used = 0
   now.ret = ret if what != TRY
   now.here = -1
+  now.after = ANY_ARRAY
   g.now[0] = now
   attrs = of_two(what == BLOCK, "nounwind alwaysinline", "nounwind")
   around = debug_outer(g.debug)
@@ -384,6 +415,9 @@ def write_inner(g: Gen, body: Int[], params: Int[], ret: Int, mine: Bool[], at: 
   end
   for v in 0...count
     g.vars[v] = named(g, slot(g, mem(g, f.vars[v].ty))) if used[v] and mine[v]
+  end
+  for v in 0...count
+    no_array(g, v) if used[v] and mine[v]
   end
   if back != ""
     p = tmp(g, "getelementptr #{list}, ptr %env, i32 0, i32 #{taken.length + 1}")
@@ -423,6 +457,7 @@ def write_inner(g: Gen, body: Int[], params: Int[], ret: Int, mine: Bool[], at: 
   outer.by = now.by
   outer.done = false
   g.now[0] = outer
+  set_after(g, after)
   for v in 0...count
     g.vars[v] = vars[v]
   end

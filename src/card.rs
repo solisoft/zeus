@@ -292,7 +292,13 @@ pub fn text(m: &Module) -> String {
             out += &format!("{}== halves\n{}== grid\n{}", k.code, other(&k.halves), other(&k.grid));
         });
     }
-    format!("{out}== small {}\n{}\n", numbers(&small(m)), list(m))
+    out += &format!("== small {}\n{}\n", numbers(&small(m)), list(m));
+    for k in binaries(m) {
+        for words in [k.code.code, k.code.plain, k.code.halves, k.code.grid] {
+            out += &format!("words {}\n", words.iter().map(|w| w.to_string()).collect::<Vec<_>>().join(" "));
+        }
+    }
+    out
 }
 
 /// The loops for Vulkan. The cores run one without code.

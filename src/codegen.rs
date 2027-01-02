@@ -659,6 +659,8 @@ impl<'a> Gen<'a> {
                 );
             }
         }
+        // Before the texts of the program, which can have any word.
+        let cards = out.contains("@zs_cards");
         if out.contains("@half.") {
             out.push_str(HALF);
         }
@@ -683,7 +685,7 @@ impl<'a> Gen<'a> {
         }
         if whole {
             out.push_str(&self.starts());
-        } else if out.contains("@zs_cards") {
+        } else if cards {
             let _ = writeln!(out, "@zs_cards = external hidden constant [{} x {CARD}]", self.cards.len());
         }
         // clang has only the usual way to call there.

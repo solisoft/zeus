@@ -17,6 +17,9 @@ import "./natives.zs"
 import "./bits.zs"
 import "./debug.zs"
 import "./lines.zs"
+import "./card.zs"
+import "./held.zs"
+import "./calls_card.zs"
 
 struct Options
   # Integer overflow stops the program, as in Soli. Without it, it wraps.
@@ -100,6 +103,12 @@ struct Doing
   by: Int
   # Two functions have the same number.
   clash: Bool
+  # What the lines do about the arrays that the graphics card holds, and what they
+  # touch after each loop, whose arrays are in `after_vars` and in `after_fields`: see
+  # `calls_card.zs`.
+  asks: Int
+  after: Int
+  given: Int
 end
 
 struct Gen
@@ -133,6 +142,17 @@ struct Gen
   # By the names that LLVM has for them: the structs, and the functions of C.
   structs: Hash<String, Int>
   externs: Hash<String, Int>
+  # The loops for the graphics card, and for each the number of another one for few
+  # turns, or 0.
+  cards: CardLoop[]
+  ready: ReadyLoop[]
+  small: Int[]
+  # As the program has them for Vulkan.
+  card_text: String
+  # Where the cores need what is there.
+  held: CardUse
+  after_vars: Int[]
+  after_fields: Int[]
   # Where each function starts, by its number.
   starts: Hash<Int, Start>
   # How the code says a place: see `ZAt` in the runtime. -1 is by the number of
@@ -178,6 +198,10 @@ def not_looked -> Looked
   Looked.new(-1, -1, -1)
 end
 
+def _no_loops_yet -> CardLoop[]
+  []
+end
+
 def new_gen(m: Module, src: Sources, opts: Options, salt: Int) -> Gen
   natives = new_natives()
   let by_name: Hash<String, Int> = {}
@@ -202,8 +226,22 @@ def new_gen(m: Module, src: Sources, opts: Options, salt: Int) -> Gen
     used: 0,
     exact: -1,
     by: 0,
-    clash: false
+    clash: false,
+    asks: ASKS_NOTHING,
+    after: ANY_ARRAY,
+    given: -1
   )
+  cards = _no_loops_yet()
+  cards = card_loops(m) if opts.threads or not opts.wasm
+  ready = ready_if(m, not cards.empty?)
+  let small: Int[] = []
+  held = no_card_use(m)
+  card_text = ""
+  unless cards.empty?
+    small = small_loops(ready, cards.length)
+    held = card_use(m)
+    card_text = card_constants(ready, src) unless opts.wasm
+  end
   g = Gen.new(
     m: m,
     src: src,
@@ -226,6 +264,13 @@ def new_gen(m: Module, src: Sources, opts: Options, salt: Int) -> Gen
     regs: [],
     structs: {},
     externs: {},
+    cards: cards,
+    ready: ready,
+    small: small,
+    card_text: card_text,
+    held: held,
+    after_vars: [],
+    after_fields: [],
     starts: {},
     salt: salt
   )

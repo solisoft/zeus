@@ -3,6 +3,7 @@
 import "./tree.zs"
 import "./types.zs"
 import "./ir.zs"
+import "./card.zs"
 import "./sources.zs"
 import "./writes.zs"
 import "./wasm.zs"
@@ -66,6 +67,9 @@ define void @\"js:help\"(ptr %room) { call void @zs_help(ptr %room) ret void }
 def page_bridge(m: Module, threads: Bool) -> String
   let out: String[] = [_GIVEN]
   out.push(_HELPED) if threads
+  if threads and not card_loops(m).empty?
+    out.push("declare ptr @zs_asked()\ndefine ptr @\"js:asked\"() { %a = call ptr @zs_asked() ret ptr %a }\n")
+  end
   for f in m.fns
     next if f.kind != FnKind.Export
 
@@ -201,7 +205,9 @@ def page_module(m: Module, src: Sources, name: String, linked: Linked, text: Str
     maths.push("#{w}: #{js}")
   end
   threads = linked.threads
-  let left_out: String[] = ["card"]
+  loops = ready_loops(m)
+  let left_out: String[] = []
+  left_out.push("card") if loops.empty?
   left_out.push("run") if m.fns[-1].body.empty?
   left_out.push("try") unless linked.tries
   left_out.push("threads") if threads == nil
@@ -211,6 +217,7 @@ def page_module(m: Module, src: Sources, name: String, linked: Linked, text: Str
     o = o.replace("STACK_SIZE", WASM_STACK.to_s).replace("OWN_FROM", threads.from.to_s)
     o = o.replace("OWN_SIZE", (threads.to - threads.from).to_s)
   end
+  o = _with_card(o, loops) unless loops.empty?
   o = o.replace("PROGRAM", route(src, 0, 0).delete_prefix("./")).replace("NAME", name)
   let out: String[] = [o.replace("/* MATH */", maths.join(", "))]
   for e in exports(m)
@@ -220,6 +227,21 @@ def page_module(m: Module, src: Sources, name: String, linked: Linked, text: Str
     out.push(_page_function(m, e))
   end
   out.join("")
+end
+
+# What the part of the card needs: its numbers, which `wasm.c` has too, and the loops.
+def _with_card(text: String, loops: ReadyLoop[]) -> String
+  out = text.replace("GROUP", GROUP.to_s).replace("SIDE", GROUP_SIDE.to_s)
+  out = out.replace("ASKED", "1").replace("DONE", "2").replace("WRONG", "3")
+  out = out.replace("SEND", "1").replace("SAVE", "4").replace("BRING", "8").replace("BLANK", "16")
+  out = out.replace("PLACES", "1024").replace("USES", "64")
+  list = javascript_loops(loops)
+  pairs = four_pairs()
+  let plain_: String[] = []
+  for i in 0...pairs.length / 2
+    plain_.push("[\"#{pairs[2 * i]}\", \"#{pairs[2 * i + 1]}\"]") if list.includes?(pairs[2 * i])
+  end
+  out.replace("PLAIN", "[#{plain_.join(", ")}]").replace("LOOPS", list)
 end
 
 # One function of the program, for JavaScript.

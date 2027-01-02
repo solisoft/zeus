@@ -26,6 +26,7 @@ import "./sums.zs"
 import "./turns.zs"
 import "./emit.zs"
 import "./lines.zs"
+import "./calls_card.zs"
 
 # The most operations of a side, as LLVM has it.
 const _SHORT = 3
@@ -79,7 +80,7 @@ def write_choice(g: Gen, cond: Int, yes: Int[], no: Int[]) -> Bool
 end
 
 def _both_sides(g: Gen, cond: Int, yes: Int[], no: Int[], first: VarValue[], second: VarValue[], one: Alone)
-  c = value(g, cond)
+  c = asked(g, cond)
   let sides: String[][] = []
   _multiple(g, cond, true)
   sides.push(first.map { |x| _both(g, x.value) })
@@ -175,7 +176,7 @@ end
 
 # Adds one number or the other to each total.
 def _add_either(g: Gen, cond: Int, totals: Either[])
-  c = value(g, cond)
+  c = asked(g, cond)
   for t in totals
     a = _both_or_zero(g, t.yes)
     b = _both_or_zero(g, t.no)

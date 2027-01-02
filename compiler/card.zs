@@ -13,6 +13,7 @@ import "./strides.zs"
 import "./shader.zs"
 import "./shader_lines.zs"
 import "./shader_grid.zs"
+import "./spirv.zs"
 
 # A loop for the card. The code finds its numbers in `u`: where the turns start, how
 # many there are, how wide a row of them is, the same for the loop inside when it runs
@@ -112,32 +113,43 @@ struct ReadyLoop
   sure: Bool
   writes: Bool[]
   at: Span
+  # Is there another one that does the same without tiles?
+  other: Bool
+  # Its number in `card_loops`, or -1 for that other one.
+  from: Int
 end
 
-def _ready(k: Kernel, at: Span) -> ReadyLoop
+def _ready(k: Kernel, at: Span, other: Bool, from: Int) -> ReadyLoop
   tile = 0
   across = k.across
   tile = across.size if across != nil
   writes = given_arrays(k).map { |a| a.writes }
-  ReadyLoop.new(k, 5 + k.scalars.length + k.arrays.length, tile, k.check != nil, writes, at)
+  ReadyLoop.new(k, 5 + k.scalars.length + k.arrays.length, tile, k.check != nil, writes, at, other, from)
 end
 
 def _no_ready(m: Module) -> ReadyLoop[]
   []
 end
 
-# In the order of `card_loops`, then those of `small_loops`.
+# In the order of `card_loops`, then those that do the same as one of them without
+# tiles.
 def ready_loops(m: Module) -> ReadyLoop[]
   out = _no_ready(m)
   small = _no_ready(m)
-  for one in card_loops(m)
+  loops = card_loops(m)
+  for i in 0...loops.length
+    one = loops[i]
     k = card_kernel(m, one.fn_, one.loop).kernel
     next if k == nil
 
     at = m.loops[one.loop].at
+    first = _ready(k, at, false, i)
     other = _without_tiles(m, one, k)
-    small.push(_ready(other, at)) if other != nil
-    out.push(_ready(k, at))
+    if other != nil
+      small.push(_ready(other, at, false, -1))
+      first = _ready(k, at, true, i)
+    end
+    out.push(first)
   end
   for x in small
     out.push(x)
@@ -145,20 +157,26 @@ def ready_loops(m: Module) -> ReadyLoop[]
   out
 end
 
-# For each loop, the number of the one that does the same without tiles, or 0.
-def small_loops(m: Module) -> Int[]
-  all = card_loops(m)
-  next_ = all.length
-  let out: Int[] = []
-  for one in all
-    k = card_kernel(m, one.fn_, one.loop).kernel
-    next if k == nil
+# The same when there are `some`.
+def ready_if(m: Module, some: Bool) -> ReadyLoop[]
+  return _no_ready(m) unless some
 
-    if _without_tiles(m, one, k) == nil
-      out.push(0)
-    else
+  ready_loops(m)
+end
+
+# For each of the `count` loops, the number of the one that does the same without tiles,
+# or 0.
+def small_loops(ready: ReadyLoop[], count: Int) -> Int[]
+  next_ = count
+  let out: Int[] = []
+  for one in ready
+    next if one.from < 0
+
+    if one.other
       out.push(next_)
       next_ += 1
+    else
+      out.push(0)
     end
   end
   out
@@ -186,14 +204,23 @@ def _without_tiles(m: Module, one: CardLoop, k: Kernel) -> Kernel?
 end
 
 # The loops for JavaScript.
-def javascript_loops(m: Module) -> String
+def javascript_loops(all: ReadyLoop[]) -> String
   out = "["
-  for k in ready_loops(m)
+  for k in all
     code = k.kernel.code.replace("\\", "\\\\").replace("`", "\\`").replace("${", "\\${")
     writes = k.writes.map { |w| of_two(w, "true", "false") }.join(", ")
     out += "\n  { words: #{k.words}, tile: #{k.tile}, sure: #{k.sure}, writes: [#{writes}], code: `\n#{code}` },"
   end
   out + "\n]"
+end
+
+# A loop for Vulkan: its code, the same without the instructions that some cards do not
+# have, if it has any, the one with numbers of 16 bits as they are, if it has some, and
+# the one that multiplies matrices, if that is what it does.
+def card_binary(k: Kernel) -> Int[][]
+  plain_ = without_fours(k.code)
+  plain_ = "" if plain_ == k.code
+  [k.code, plain_, k.halves, k.grid].map { |code| spirv_words(code) }
 end
 
 def card_kernel(m: Module, f: Int, loop: Int) -> TriedLoop
@@ -518,9 +545,19 @@ fn udot4(a: u32, b: u32) -> i32 { return i32(dot4U8Packed(a, b)); }
 
 # The same for the cards that do not have them.
 def without_fours(code: String) -> String
+  out = code
+  pairs = four_pairs()
+  for i in 0...pairs.length / 2
+    out = out.replace(pairs[2 * i], pairs[2 * i + 1])
+  end
+  out
+end
+
+# Each of these instructions, and what does the same.
+def four_pairs -> String[]
   signed = "extractBits(bitcast<i32>(a), 0u, 8u) * extractBits(bitcast<i32>(b), 0u, 8u) + extractBits(bitcast<i32>(a), 8u, 8u) * extractBits(bitcast<i32>(b), 8u, 8u) + extractBits(bitcast<i32>(a), 16u, 8u) * extractBits(bitcast<i32>(b), 16u, 8u) + extractBits(bitcast<i32>(a), 24u, 8u) * extractBits(bitcast<i32>(b), 24u, 8u)"
   plain_ = "(a & 255u) * (b & 255u) + ((a >> 8u) & 255u) * ((b >> 8u) & 255u) + ((a >> 16u) & 255u) * ((b >> 16u) & 255u) + (a >> 24u) * (b >> 24u)"
-  code.replace("dot4I8Packed(a, b)", signed).replace("dot4U8Packed(a, b)", plain_)
+  ["dot4I8Packed(a, b)", signed, "dot4U8Packed(a, b)", plain_]
 end
 
 # The declarations of the arrays. With `halves`, the numbers of 16 bits are in the

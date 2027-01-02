@@ -3,6 +3,7 @@
 import "./tree.zs"
 import "./types.zs"
 import "./ir.zs"
+import "./card.zs"
 import "./sources.zs"
 import "./lexer.zs"
 import "./writes.zs"
@@ -157,6 +158,9 @@ def wrappers(m: Module, src: Sources, all: Exported[], name: String) -> String[]
   let prototypes: String[] = []
   let cases: String[] = []
   know = _HEAD
+  # After a failure too, the caller finds what the graphics card wrote.
+  cards = not card_loops(m).empty?
+  know += "void zs_card_end(void);\n" if cards
   know += "int32_t zs_keep_enter(void);\nvoid zs_keep_leave(void);\n" if m.fns.any? { |f| not f.keeps.empty? }
   let some: String[] = [know]
   for i in 0...all.length
@@ -170,7 +174,7 @@ def wrappers(m: Module, src: Sources, all: Exported[], name: String) -> String[]
     names = _numbered(f.params.length)
     prototype = _prototype(m, all[i], name, names)
     prototypes.push("#{prototype};\n")
-    some.push(_wrapper(m, f, prototype, names))
+    some.push(_wrapper(m, f, prototype, names, cards))
   end
   files.push(some.join("")) unless all.empty?
   out = [
@@ -199,7 +203,7 @@ def _numbered(count: Int) -> String[]
 end
 
 # A function of the library: it opens an arena, and catches what stops the program.
-def _wrapper(m: Module, f: TFn, prototype: String, names: String[]) -> String
+def _wrapper(m: Module, f: TFn, prototype: String, names: String[], cards: Bool) -> String
   types = ""
   args = ""
   setup = ""
@@ -241,8 +245,10 @@ def _wrapper(m: Module, f: TFn, prototype: String, names: String[]) -> String
   unless f.keeps.empty?
     enter = "  if (!zs_keep_enter()) return 1;\n"
     leave = "  zs_keep_leave();\n"
-    failed = "{ zs_keep_leave(); return 1; }"
+    failed = "zs_keep_leave(); return 1;"
   end
+  failed = "zs_card_end(); #{failed}" if cards
+  failed = "{ #{failed} }" if failed != "return 1;"
   [
     "\nvoid zx_#{f.name}(ZArena *#{types}, void *);\nZS_API #{prototype} {\n#{enter}  ZGuard z_g;\n",
     "  z_g.top = z_top;\n  z_g.outer = z_guard;\n  z_g.caught = 0;\n",

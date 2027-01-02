@@ -14,6 +14,8 @@ import "./choice.zs"
 import "./lines.zs"
 import "./calls.zs"
 import "./builtins.zs"
+import "./held.zs"
+import "./calls_card.zs"
 
 # Fields of `%hash`, which starts like `%arr`.
 const LIVE = 6
@@ -349,7 +351,17 @@ def _call(g: Gen, id: Int, args: Int[]) -> String
     v = value(g, a)
     list.push("#{reg(g, type_of(g, a))} #{v}")
   end
-  _called(g, f.ret, "call fastcc #{reg(g, f.ret)} @\"z.#{f.symbol}\"(#{list.join(", ")})")
+  v = _called(g, f.ret, "call fastcc #{reg(g, f.ret)} @\"z.#{f.symbol}\"(#{list.join(", ")})")
+  return v unless g.held.there
+
+  if g.held.comes[id]
+    settle(g)
+    settle_value(g, v, f.ret)
+  end
+  gives = args.any? { |a| block_form?(g.m, a) }
+  after_block(g) if args.any? { |a| fn_ty?(g.m.types, type_of(g, a)) and not block_form?(g.m, a) }
+  touch(g, any_array()) if gives and g.now[0].asks == ASKS_AFTER_BLOCKS
+  v
 end
 
 def _call_block(g: Gen, f: Int, args: Int[], ret: Int) -> String
@@ -361,7 +373,9 @@ def _call_block(g: Gen, f: Int, args: Int[], ret: Int) -> String
   end
   code = tmp(g, "extractvalue %fn #{block}, 0")
   env = tmp(g, "extractvalue %fn #{block}, 1")
-  _called(g, ret, "call fastcc #{reg(g, ret)} #{code}(ptr #{env}#{list.join("")})")
+  v = _called(g, ret, "call fastcc #{reg(g, ret)} #{code}(ptr #{env}#{list.join("")})")
+  after_block(g)
+  v
 end
 
 def _array(g: Gen, e: Int, items: Int[]) -> String

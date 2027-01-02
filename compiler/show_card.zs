@@ -32,7 +32,14 @@ def show_cards(m: Module) -> String
     out += _nest(m, check, 0) if check != nil
     out += "#{k.code}== halves\n#{k.halves}== grid\n#{k.grid}"
   end
-  "#{out}== small #{small_loops(m).join(" ")}\n#{javascript_loops(m)}\n"
+  all = ready_loops(m)
+  out += "== small #{small_loops(all, card_loops(m).length).join(" ")}\n#{javascript_loops(all)}\n"
+  for k in all
+    for words in card_binary(k.kernel)
+      out += "words #{words.join(" ")}\n"
+    end
+  end
+  out
 end
 
 def _ends(m: Module, e: TurnEnds) -> String

@@ -10,6 +10,7 @@ import "./maths.zs"
 import "./gen.zs"
 import "./builtins.zs"
 import "./calls.zs"
+import "./calls_card.zs"
 
 # A program of fewer lines is one module.
 const _ALONE = 5000
@@ -256,7 +257,11 @@ def _module_text(g: Gen, out: String[], globals: String[], whole: Bool) -> Strin
     more.push("declare void @llvm.dbg.declare(metadata, metadata, metadata)\n")
     more.push(g.debug.shared.join(""))
   end
-  more.push(_starts(g)) if whole
+  if whole
+    more.push(_starts(g))
+  elsif text.includes?("@zs_cards")
+    more.push("@zs_cards = external hidden constant [#{g.cards.length} x #{CARD_TYPE}]\n")
+  end
   # clang has only the usual way to call there.
   header_ = HEADER
   header_ = HEADER.replace("preserve_mostcc ", "") if g.opts.wasm
@@ -288,6 +293,7 @@ def _starts(g: Gen) -> String
   n = numbers.length
   out.push("@zs_starts = hidden constant [#{n} x { ptr, i32, i32 }] [#{table.join(", ")}]\n")
   out.push("@zs_start_count = hidden constant i64 #{n}\n")
+  out.push(g.card_text)
   out.join("")
 end
 
