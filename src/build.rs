@@ -326,8 +326,11 @@ pub fn compile(m: &Module, src: &Sources, path: &Path, out: &Path, opts: &Option
     }
     if cfg!(target_os = "macos") {
         link.push("-Wl,-dead_strip".into());
-    } else if cfg!(not(windows)) {
-        // Microsoft's linker does it without being asked.
+    } else if cfg!(windows) {
+        // Microsoft's linker leaves out what nothing uses without being asked. But it
+        // writes the time in the file, and the same program has to give the same one.
+        link.push("-Wl,/Brepro".into());
+    } else {
         link.push("-Wl,--gc-sections".into());
     }
     if cfg!(target_os = "linux") && !card::all(m).is_empty() {

@@ -1293,16 +1293,19 @@ fn is_called_from_ruby() {
     for file in ["extconf.rb", "native.c"] {
         std::fs::copy(root("ruby/ext/zeus").join(file), made.join(file)).unwrap();
     }
-    let run = |program: &str, args: &[String]| {
-        let out = Command::new(program).args(args).current_dir(&made).output();
+    // On Windows, Ruby has a `make` of its own, which reads the paths of its Makefile.
+    let tools: &[&str] = if cfg!(windows) { &["-rdevkit"] } else { &[] };
+    let run = |args: &[&str]| {
+        let out = Command::new("ruby").args(tools).args(args).current_dir(&made).output();
         out.map(|o| (o.status.success(), format!("{}{}", text(&o.stdout), text(&o.stderr)))).unwrap_or_default()
     };
-    let (_, said) = run("ruby", &["extconf.rb".into()]);
+    let (_, said) = run(&["extconf.rb"]);
     if !said.contains("ruby/thread.h... yes") {
         eprintln!("an extension of Ruby cannot be compiled here: ruby/ext is not tested");
         return;
     }
-    let (installed, log) = run("make", &["install".into(), format!("sitearchdir={}", tmp.0.display())]);
+    let place = format!("sitearchdir={}", tmp.0.display()).replace('\\', "/");
+    let (installed, log) = run(&["-e", "exit system('make', *ARGV)", "--", "install", &place]);
     assert!(installed, "{said}{log}");
     test("yes");
 }
