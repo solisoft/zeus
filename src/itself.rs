@@ -652,8 +652,10 @@ fn compare(made: &Made, args: &[&str], samples: &[Sample], want: impl Fn(&Path) 
                     .replace(
                         "The system cannot find the path specified. (os error 3)",
                         "No such file or directory (os error 2)",
-                    );
-                code.fetch_add(want.starts_with("%str") as usize, std::sync::atomic::Ordering::Relaxed);
+                    )
+                    // A folder in place of a file.
+                    .replace("Access is denied. (os error 5)", "Is a directory (os error 21)");
+                code.fetch_add(want.contains("\ndefine ") as usize, std::sync::atomic::Ordering::Relaxed);
                 if got != want {
                     let at = got.lines().zip(want.lines()).find(|(a, b)| a != b);
                     let _ = std::fs::copy(file, &keep);
@@ -670,8 +672,9 @@ fn compare(made: &Made, args: &[&str], samples: &[Sample], want: impl Fn(&Path) 
         let all: Vec<_> = (0..8).map(start).collect();
         all.into_iter().flat_map(|t| t.join().unwrap()).collect()
     });
-    println!("{}: {} texts, {} with code", args.join(" "), samples.len(), code.into_inner());
-    let all = samples.len();
+    let (all, code) = (samples.len(), code.into_inner());
+    println!("{}: {all} texts, {code} with code", args.join(" "));
+    assert!(args[0] != "ir" || code > all / 4, "{code} of {all} have code");
     assert!(wrong.is_empty(), "{} of {all} are not the same\n{:.9000}", wrong.len(), wrong.join("\n\n"));
 }
 
