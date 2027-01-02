@@ -408,10 +408,19 @@ def utf8?(text: String) -> Bool
   true
 end
 
+# A path with `/` everywhere, to cut it. Windows also writes `\`, and a message
+# shows the path of the program as it was given.
+def slashed(path: String) -> String
+  return path if getenv("OS") != "Windows_NT"
+
+  path.split("\\").join("/")
+end
+
 # The folder of a path, with its last `/`.
 def folder(path: String) -> String
+  cut = slashed(path)
   i = path.bytesize
-  while i > 0 and path.byte(i - 1) != 47
+  while i > 0 and cut.byte(i - 1) != 47
     i -= 1
   end
   path.byteslice(0, i)
@@ -420,7 +429,7 @@ end
 # A path without its `.` and the `..` that can be undone.
 def tidy(path: String) -> String
   let out: String[] = []
-  for part in path.split("/")
+  for part in slashed(path).split("/")
     next if part == "." or part == ""
 
     if part == ".." and not out.empty? and out[-1] != ".."
@@ -543,8 +552,8 @@ end
 
 # How the file `from` writes the path of the file `to`.
 def route(s: Sources, from: Int, to: Int) -> String
-  here = folder(s.files[from].path).split("/").filter { |p| p != "" and p != "." }
-  there = s.files[to].path.split("/").filter { |p| p != "" and p != "." }
+  here = slashed(folder(s.files[from].path)).split("/").filter { |p| p != "" and p != "." }
+  there = slashed(s.files[to].path).split("/").filter { |p| p != "" and p != "." }
   shared = 0
   while shared < here.length and shared < there.length - 1 and here[shared] == there[shared]
     shared += 1

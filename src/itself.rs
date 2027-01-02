@@ -879,12 +879,17 @@ fn builds_like_the_one_in_zeus() {
         let done = run.current_dir(&made.folder).args(["check", file]).env("ZEUS_OWN", root("src")).output().unwrap();
         assert!(done.status.success(), "{file}: {}", String::from_utf8_lossy(&done.stderr));
     }
-    // Windows gives paths as it writes them.
+    // Windows gives paths as it writes them, and a message shows them so. Here it
+    // is a file with that name.
     std::fs::create_dir_all(made.folder.join("deep")).unwrap();
-    std::fs::write(made.folder.join("deep/c.zs"), "import \"./d.zs\"\n\nprint(two())\n").unwrap();
     std::fs::write(made.folder.join("deep/d.zs"), "def two -> Int\n  2\nend\n").unwrap();
-    let mut run = Command::new(&made.exe);
-    run.current_dir(&made.folder).args(["check", "deep\\c.zs"]).env("ZEUS_OWN", root("src")).env("OS", "Windows_NT");
-    let done = run.output().unwrap();
-    assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+    let text = "import \"./d.zs\"\n\ndef one -> Int\n  two()\nend\n";
+    for (twice, said) in [("", ""), ("def one -> Int\n  1\nend\n", "the other one is at deep\\c.zs:3")] {
+        std::fs::write(made.folder.join("deep\\c.zs"), format!("{text}{twice}")).unwrap();
+        let mut run = Command::new(&made.exe);
+        run.current_dir(&made.folder).args(["check", "deep\\c.zs"]);
+        let done = run.env("ZEUS_OWN", root("src")).env("OS", "Windows_NT").output().unwrap();
+        let text = String::from_utf8_lossy(&done.stderr);
+        assert!(done.status.success() == said.is_empty() && text.contains(said), "{text}");
+    }
 }
