@@ -81,7 +81,7 @@ Soli 3.11.6 compiles a typed function over numbers and arrays of numbers to mach
 SOLI=path/to/soli bench/soli/run.sh
 ```
 
-A call costs about 110 ns, plus the copies. So move a whole loop to Zeus and not its body, and keep scratch arrays inside. Expect less from a function that only computes on integers, because Soli compiles it too.
+A call costs about 50 ns with the Soli that comes after 3.13.0, and 85 before, plus [the copies](/docs/soli#arrays-are-copied). So move a whole loop to Zeus and not its body, and keep scratch arrays inside. Expect less from a function that only computes on integers, because Soli compiles it too.
 
 ## Calling from Ruby
 
