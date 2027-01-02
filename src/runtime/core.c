@@ -195,11 +195,11 @@ _Noreturn __attribute__((cold)) void zs_fail_walk(ZAt at) {
 // For `tests/random`: no byte is lawful but those that were asked for, each
 // piece has a gap after it, and none is used twice.
 #include <sanitizer/asan_interface.h>
-enum { GAP = 16, KEEPS_BLOCKS = 0 };
+enum { GAP = 16, KEEPS_BLOCKS = 0, ALONE = 64 };
 #define HIDE(from, to) ASAN_POISON_MEMORY_REGION(from, (size_t)((to) - (from)))
 #define SHOW(from, bytes) ASAN_UNPOISON_MEMORY_REGION(from, (size_t)(bytes))
 #else
-enum { GAP = 0, KEEPS_BLOCKS = 1 };
+enum { GAP = 0, KEEPS_BLOCKS = 1, ALONE = 1024 * 1024 };
 #define HIDE(from, to) ((void)0)
 #define SHOW(from, bytes) ((void)0)
 #endif
@@ -233,7 +233,7 @@ void zs_arena_close(ZArena *a) {
 }
 
 __attribute__((noinline, cold)) static void *alloc_slow(ZArena *a, size_t size) {
-  size_t want = a->blocks ? a->blocks->size * 2 : BLOCK;
+  size_t want = a->ptr ? a->blocks->size * 2 : BLOCK;
   if (want > BLOCK_MAX) want = BLOCK_MAX;
   if (want < size + sizeof(ZBlock)) want = size + sizeof(ZBlock);
   ZBlock *b;
@@ -262,12 +262,42 @@ void *zs_alloc(ZArena *a, int64_t bytes) {
   return p;
 }
 
+// The items of an array or of a hash, which move when there are more. From `ALONE`
+// bytes on, they have a block for themselves, which goes when they leave it: what
+// grows does not keep all its old places until the arena ends.
+#define BLOCK_FOR(bytes) ((((size_t)(bytes) + 15) & ~(size_t)15) + GAP + sizeof(ZBlock))
+
+static void *new_items(ZArena *a, int64_t bytes) {
+  if (bytes < ALONE || (sizeof(size_t) < 8 && bytes > INT32_MAX)) return zs_alloc(a, bytes);
+  ZBlock *b = zs_memory(BLOCK_FOR(bytes));
+  // The first block is the one being filled, once there is one.
+  ZBlock **at = a->ptr ? &a->blocks->prev : &a->blocks;
+  *b = (ZBlock){.prev = *at, .size = BLOCK_FOR(bytes)};
+  *at = b;
+  HIDE((char *)(b + 1), (char *)b + b->size);
+  SHOW(b + 1, bytes);
+  return b + 1;
+}
+
+static void leave_items(ZArena *a, void *items, int64_t bytes) {
+  HIDE((char *)items, (char *)items + bytes);
+  if (bytes < ALONE) return;
+  // Those that a library was given are in none of them.
+  for (ZBlock **at = a->ptr ? &a->blocks->prev : &a->blocks, *b; (b = *at); at = &b->prev) {
+    if (b + 1 != items || b->size != BLOCK_FOR(bytes)) continue;
+    *at = b->prev;
+    LET_GO(b, b->size);
+    free(b);
+    return;
+  }
+}
+
 ZArray *zs_array_new(ZArena *a, int64_t n, int64_t elem, ZAt at) {
   int64_t bytes;
   if (n < 0) zs_fail(at, "an array cannot have a negative length");
   if (__builtin_mul_overflow(n, elem, &bytes) || bytes > INT64_MAX / 2) zs_fail(at, "this array is too large");
   ZArray *x = zs_alloc(a, sizeof *x);
-  x->data = zs_alloc(a, bytes);
+  x->data = new_items(a, bytes);
   x->len = x->cap = n;
   x->arena = a;
   return x;
@@ -277,12 +307,12 @@ ZArray *zs_array_new(ZArena *a, int64_t n, int64_t elem, ZAt at) {
 static void grow_to(ZArray *x, int64_t cap, int64_t elem) {
   ZArena *a = x->arena;
   int64_t old = (x->cap * elem + 15) & ~15ll, new = (cap * elem + 15) & ~15ll;
-  if (x->data + old == a->ptr && a->end - x->data >= new) {
+  if (x->data + old == a->ptr && a->end - x->data >= new && new < ALONE) {
     a->ptr = x->data + new; // The last thing allocated grows where it is.
   } else {
-    char *p = zs_alloc(a, new);
+    char *p = new_items(a, cap * elem);
     memcpy(p, x->data, (size_t)(x->len * elem));
-    HIDE(x->data, x->data + x->cap * elem);
+    leave_items(a, x->data, x->cap * elem);
     x->data = p;
   }
   x->cap = cap;
@@ -577,12 +607,14 @@ static void index_pair(ZHash *h, uint64_t mark, int64_t n) {
 // without its deleted pairs when they are many.
 __attribute__((noinline, cold)) static void hash_grow(ZHash *h, int64_t size) {
   char *from = h->entries;
+  int64_t old = h->cap;
   if (h->live > h->cap / 4 * 3 || !h->cap) {
     int64_t slots = h->cap ? (h->mask + 1) * 2 : 16;
     if (slots > (int64_t)1 << 32) zs_fail(0, "this hash is too large");
     // Both first: without memory, the hash stays as it was.
-    uint64_t *index = zs_alloc(h->arena, slots * 8);
-    h->entries = zs_alloc(h->arena, slots / 8 * 5 * size);
+    uint64_t *index = new_items(h->arena, slots * 8);
+    h->entries = new_items(h->arena, slots / 8 * 5 * size);
+    if (old) leave_items(h->arena, h->index, (h->mask + 1) * 8);
     h->index = index;
     h->mask = slots - 1;
     h->cap = slots / 8 * 5;
@@ -600,6 +632,7 @@ __attribute__((noinline, cold)) static void hash_grow(ZHash *h, int64_t size) {
   } else if (h->len) {
     memcpy(h->entries, from, (size_t)(h->len * size));
   }
+  if (h->cap > old && old) leave_items(h->arena, from, old * size);
   // Each pair goes to a place that is far from the one before, and a large table
   // is not in the cache. The memory brings the next places meanwhile.
   enum { AHEAD = 16 };

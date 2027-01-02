@@ -1270,6 +1270,28 @@ fn knows_which_arrays_a_library_writes() {
     assert_eq!(seen, 16);
 }
 
+/// An array that grows gives its old places back, and so does a hash.
+#[test]
+#[cfg(target_os = "linux")]
+fn gives_back_the_old_places_of_what_grows() {
+    let tmp = Temp::new("grows");
+    let program = tmp.file("grows.zs");
+    // A loop that Zeus sees through makes room once, so the pushes are in a function.
+    let source = "def add(xs: Int[], seen: Hash<Int, Int>, i: Int)\n  xs.push(i)\n  \
+                  seen[i * 7] = i if i % 20 == 0\nend\n\n\
+                  let xs: Int[] = []\nlet seen: Hash<Int, Int> = {}\n\
+                  while xs.length < 30_000_000\n  add(xs, seen, xs.length)\nend\n\
+                  print(xs.sum, seen[700])\nfor line in File.lines(\"/proc/self/status\")\n  \
+                  print(line) if line.starts_with?(\"VmHWM\")\nend\n";
+    std::fs::write(&program, source).unwrap();
+    let out = zeus(&["run", &program]);
+    let said = said(&out);
+    assert!(said.starts_with("449999985000000 100\n"), "{said}");
+    let most: u64 = said.split_whitespace().nth(3).unwrap().parse().unwrap();
+    // 240 MB of numbers, and some 130 for the hash. It was 670 with the old places.
+    assert!(most < 450_000, "{said}");
+}
+
 /// Each allocation of a call fails in turn, and the library is used again after
 /// each failure: see `tests/host/oom.c`. A `clang` ahead of the real one on the
 /// PATH gives the library that allocator.
