@@ -228,20 +228,22 @@ end
 const USED = "(used)"
 
 # The program that starts at `root`, and what stops it from being read. A part of
-# the program is missing then. `own` is the folder of `prelude.zs`. It throws when
-# `root` itself cannot be opened.
-def load(root: String, own: String) -> Loaded
-  src = add_source(no_sources(), root, read_source(root), false)
+# the program is missing then. `own` is the folder of `prelude.zs`, and `edited` has
+# the texts that replace those on the disk. It throws when `root` itself cannot be
+# opened.
+def load(root: String, own: String, edited: Hash<String, String>) -> Loaded
+  src = add_source(no_sources(), root, edited.get(root) ?? read_source(root), false)
   tree = new_tree()
   let diags: Diag[] = []
   let parsed: Program[] = []
   let known: Hash<String, Int> = {}
   known[root] = 0
   known[tidy(root)] = 0
+  room = lexer("", 0, 0, false, false)
   while parsed.length < src.files.length
     here = parsed.length
     src = _joined(src) if src.files[here].start >= src.text.bytesize
-    prog = _parsed(src, here, tree, diags)
+    prog = _parsed(src, here, room, tree, diags)
     take_tests(tree, prog, diags)
     for path in prog.imports
       shown = tidy(folder(src.files[here].path) + path.text)
@@ -249,7 +251,7 @@ def load(root: String, own: String) -> Loaded
       file = known.get(shown, -1)
       if file < 0
         try
-          text = read_source(shown)
+          text = edited.get(shown) ?? read_source(shown)
           file = src.files.length
           _announce(src, shown, text, false)
           known[shown] = file
@@ -286,14 +288,14 @@ def load(root: String, own: String) -> Loaded
   names.each { |name| _announce(src, "zeus", File.read(own + "/" + name), true) }
   src = _joined(src)
   for file in first...src.files.length
-    _add_own(src, file, tree, all, diags)
+    _add_own(src, file, room, tree, all, diags)
   end
   Loaded.new(src, tree, all, diags)
 end
 
 # What the compiler brings, with names that no program can have.
-def _add_own(src: Sources, file: Int, tree: Tree, all: Program, diags: Diag[])
-  prog = _parsed(src, file, tree, diags)
+def _add_own(src: Sources, file: Int, room: Lexer, tree: Tree, all: Program, diags: Diag[])
+  prog = _parsed(src, file, room, tree, diags)
   for one in prog.fns
     f = one
     f.generics = [Name.new(USED, f.name.start, f.name.stop)] if f.generics.empty?
@@ -309,11 +311,11 @@ def _add_own(src: Sources, file: Int, tree: Tree, all: Program, diags: Diag[])
 end
 
 # One file of the program, or what can be read of it, and the first mistake of
-# each line.
-def _parsed(src: Sources, file: Int, tree: Tree, diags: Diag[]) -> Program
+# each line. The tokens of every file are in the same `room`, one after the other.
+def _parsed(src: Sources, file: Int, room: Lexer, tree: Tree, diags: Diag[]) -> Program
   start = src.files[file].start
   stop = source_end(src, file)
-  l = lexer(src.text, start, stop, false, false)
+  l = lexer_again(room, src.text, start, stop)
   try
     lex(l)
     return parse(parser(src.text, l.out, l.parts, tree, l.diags, false))

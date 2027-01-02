@@ -138,7 +138,7 @@ end
 def close_arenas(g: Gen, keep: Int)
   i = g.arenas.length - 1
   while i >= keep
-    put(g, "call void @zs_arena_close(ptr #{g.arenas[i]})")
+    put(g, "call void @zs_arena_close(ptr #{g.names[g.arenas[i]]})")
     i -= 1
   end
 end
@@ -153,7 +153,7 @@ def _line(g: Gen, s: Int)
       end
       v = value(g, e)
       show_var(g, var, m.exprs[e].at)
-      p = field_ptr(g, var_ty(g, var), g.vars[var], path)
+      p = field_ptr(g, var_ty(g, var), where_is(g, var), path)
       write_mem(g, p.ty, v, p.at, "")
     end
     TStmtForm.Store(arr, at, path, e, known) => begin
@@ -205,7 +205,7 @@ end
 def _in_arena(g: Gen, body: Int[])
   a = slot(g, "%arena")
   put(g, "call void @zs_arena_open(ptr #{a})")
-  g.arenas.push(a)
+  g.arenas.push(named(g, a))
   write_block(g, body)
   close_arenas(g, g.arenas.length - 1) unless g.now[0].done
   g.arenas.pop
@@ -223,7 +223,7 @@ def _store(g: Gen, arr: Int, at: Int, path: Int[], e: Int, known: Bool)
   outer = g.looked[0]
   g.looked[0] = not_looked()
   if hash and path.empty? and _looks_again?(m, arr, at, e)
-    g.looked[0] = Looked.new(arr, at, find_pair(g, a, ty, i))
+    g.looked[0] = Looked.new(arr, at, named(g, find_pair(g, a, ty, i)))
   end
   v = value(g, e)
   looked = g.looked[0]
@@ -368,7 +368,7 @@ end
 # ---- loops ------------------------------------------------------------------
 
 def write_turn(g: Gen, body: Int[], next_: String, stop: String)
-  g.loops.push(LoopEnds.new(next_, stop, g.arenas.length))
+  g.loops.push(LoopEnds.new(named(g, next_), named(g, stop), g.arenas.length))
   write_block(g, body)
   g.loops.pop
 end
@@ -383,7 +383,7 @@ def _range(g: Gen, var: Int, from: Int, to: Int, inclusive: Bool, body: Int[])
   a = value(g, from)
   b = value(g, to)
   show_var(g, var, g.m.exprs[from].at)
-  where = g.vars[var]
+  where = where_is(g, var)
   run_ = label(g, "for")
   stop = label(g, "end")
   first = tmp(g, "icmp #{of_two(inclusive, "sle", "slt")} i64 #{a}, #{b}")
@@ -402,26 +402,26 @@ def _range(g: Gen, var: Int, from: Int, to: Int, inclusive: Bool, body: Int[])
   o = once_for(g, var, -1, body, -1)
   if o != nil
     turns = tmp(g, "sub i64 #{last}, #{a}")
-    ok = ["true"]
+    ok = [named(g, "true")]
     sure = nothing_sure()
     all_right(g, o, Ends.new(a, last, turns), "", "", ok, sure)
     totals = find_sums(g.m, body, sure)
     for t in totals
-      ok[0] = has_room(g, t, turns, ok[0])
+      ok[0] = named(g, has_room(g, t, turns, g.names[ok[0]]))
     end
     quick = label(g, "quick")
     checked = label(g, "checked")
-    branch(g, ok[0], quick, checked)
+    branch(g, g.names[ok[0]], quick, checked)
     open_label(g, quick)
     make_room(g, o, turns)
-    g.sure.push(sure)
+    before = now_sure(g, sure)
     if totals.empty?
       try_dot(g, var, b, body, stop) if a == "0" and not inclusive
       _count(g, where, last, known, body, stop)
     else
       _sums(g, totals, where, a, last, known, body, stop)
     end
-    g.sure.pop
+    now_sure(g, before)
     open_label(g, checked)
   end
   _count(g, where, last, known, body, stop)
@@ -484,7 +484,7 @@ def _sums(
   for t in totals
     sum = slot(g, ty)
     put(g, "store #{ty} 0, ptr #{sum}")
-    g.apart[t.var] = Apart.new(sum, ty)
+    g.apart[t.var] = Apart.new(named(g, sum), ty == "i32")
   end
   to = last
   unless at_once_
@@ -497,11 +497,11 @@ def _sums(
   _count(g, where, to, known, body, end_)
   open_label(g, end_)
   for t in totals
-    sum = g.apart[t.var].slot
+    sum = g.names[g.apart[t.var].slot]
     g.apart.delete(t.var)
     more = tmp(g, "load #{ty}, ptr #{sum}")
     more = tmp(g, "sext i32 #{more} to i64") if ty == "i32"
-    total = g.vars[t.var]
+    total = where_is(g, t.var)
     before = tmp(g, "load i64, ptr #{total}")
     after_ = tmp(g, "add nsw i64 #{before}, #{more}")
     put(g, "store i64 #{after_}, ptr #{total}")
@@ -532,11 +532,12 @@ def _add_apart(g: Gen, var: Int, e: Int)
   added = s.left
   added = s.right if var_of(g.m, s.left) == var
   x = value(g, added)
-  sum = g.apart[var]
-  x = tmp(g, "trunc i64 #{x} to i32") if sum.ty == "i32"
-  before = tmp(g, "load #{sum.ty}, ptr #{sum.slot}")
-  after_ = tmp(g, "#{plain_op(s.op)} nsw #{sum.ty} #{before}, #{x}")
-  put(g, "store #{sum.ty} #{after_}, ptr #{sum.slot}")
+  ty = of_two(g.apart[var].short, "i32", "i64")
+  sum = g.names[g.apart[var].slot]
+  x = tmp(g, "trunc i64 #{x} to i32") if ty == "i32"
+  before = tmp(g, "load #{ty}, ptr #{sum}")
+  after_ = tmp(g, "#{plain_op(s.op)} nsw #{ty} #{before}, #{x}")
+  put(g, "store #{ty} #{after_}, ptr #{sum}")
 end
 
 def _each_item(g: Gen, var: Int, index: Int, arr: Int, body: Int[])
@@ -553,7 +554,7 @@ def _each_item(g: Gen, var: Int, index: Int, arr: Int, body: Int[])
   i = ""
   if index >= 0
     show_var(g, index, at)
-    i = g.vars[index]
+    i = where_is(g, index)
   else
     i = slot(g, "i64")
   end
@@ -571,17 +572,17 @@ def _quick_each(g: Gen, o: Once, a: String, t: Int, i: String, var: Int, arr: In
   len = header(g, a, 1)
   last = tmp(g, "sub i64 #{len}, 1")
   some = tmp(g, "icmp ne i64 #{len}, 0")
-  ok = [apart_from(g, arr, a, o.grown, some)]
+  ok = [named(g, apart_from(g, arr, a, o.grown, some))]
   sure = nothing_sure()
   all_right(g, o, Ends.new("0", last, last), "", "", ok, sure)
   quick = label(g, "quick")
   checked = label(g, "checked")
-  branch(g, ok[0], quick, checked)
+  branch(g, g.names[ok[0]], quick, checked)
   open_label(g, quick)
   make_room(g, o, last)
-  g.sure.push(sure)
+  before = now_sure(g, sure)
   _each(g, a, t, i, var, body, stop)
-  g.sure.pop
+  now_sure(g, before)
   open_label(g, checked)
 end
 
@@ -599,7 +600,7 @@ def _each(g: Gen, a: String, t: Int, i: String, var: Int, body: Int[], stop: Str
   open_label(g, run_)
   p = item_ptr(g, a, n, t)
   v = read_mem(g, t, p, tag(t))
-  write_mem(g, t, v, g.vars[var], "")
+  write_mem(g, t, v, where_is(g, var), "")
   write_turn(g, body, step, stop)
   jump(g, step)
   open_label(g, step)
@@ -651,7 +652,7 @@ def _each_char(g: Gen, var: Int, text: Int, body: Int[])
   p = tmp(g, "getelementptr inbounds i8, ptr #{data}, i64 #{from}")
   c = tmp(g, "insertvalue %str undef, ptr #{p}, 0")
   c = tmp(g, "insertvalue %str #{c}, i64 #{size}, 1")
-  write_mem(g, STR, c, g.vars[var], "")
+  write_mem(g, STR, c, where_is(g, var), "")
   write_turn(g, body, test, stop)
   jump(g, test)
   open_label(g, stop)
@@ -694,7 +695,7 @@ def _each_pair(g: Gen, key: Int, val: Int, hash: Int, body: Int[])
     p = pair_field(g, ty, pair, field)
     x = read_mem(g, t, p, tag(t))
     show_var(g, var, at)
-    write_mem(g, t, x, g.vars[var], "")
+    write_mem(g, t, x, where_is(g, var), "")
   end
   write_turn(g, body, step, stop)
   jump(g, step)

@@ -27,7 +27,7 @@ struct Debug
   shared: String[]
   types: Hash<String, Int>
   # The nodes of the function being written.
-  nodes: String[]
+  nodes: Byte[]
   places: Hash<String, Int>
   declared: Bool[]
 end
@@ -67,7 +67,10 @@ end
 
 def _node(d: Debug, text: String) -> Int
   d.n[_NEXT] += 1
-  d.nodes.push("!#{d.n[_NEXT]} = #{text}\n")
+  line = "!#{d.n[_NEXT]} = #{text}\n"
+  for i in 0...line.bytesize
+    d.nodes.push(line.byte(i).to_byte)
+  end
   d.n[_NEXT]
 end
 
@@ -167,7 +170,7 @@ end
 # ---- types ------------------------------------------------------------------
 
 def _shared_node(d: Debug, id: Int, text: String) -> Int
-  d.shared.push("!#{id} = #{text}\n")
+  d.shared.push_copy("!#{id} = #{text}\n")
   id
 end
 

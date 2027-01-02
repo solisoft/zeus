@@ -80,6 +80,15 @@ def lexer(src: String, start: Int, stop: Int, mends: Bool, short: Bool) -> Lexer
   Lexer.new(src, stop, [start, 0, 0], [], [], [], [], keywords(), mends, short)
 end
 
+# The same for another part of the text, in the room that the tokens of `l` had.
+def lexer_again(l: Lexer, src: String, start: Int, stop: Int) -> Lexer
+  l.out.clear
+  l.parts.clear
+  l.outer.clear
+  l.diags.clear
+  Lexer.new(src, stop, [start, 0, 0], l.out, l.parts, l.outer, l.diags, l.keys, l.mends, l.short)
+end
+
 # The tokens of a part of a text. Without `mends`, the first mistake throws.
 def lex(l: Lexer)
   while l.s[AT] < l.stop

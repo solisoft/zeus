@@ -71,8 +71,11 @@ Options of run, build and test:
   --emit-ir    print the LLVM IR and stop
 ";
 
+/// A program and what it is once checked, or its mistakes.
+type Front = (Sources, Result<ir::Module, Vec<Diag>>);
+
 /// Reads and checks a program, and its tests if they are wanted.
-fn front(file: &str, edited: &Edited, tested: bool) -> Result<(Sources, Result<ir::Module, Vec<Diag>>), String> {
+fn front(file: &str, edited: &Edited, tested: bool) -> Result<Front, String> {
     let (src, mut prog, diags) = source::load(file, edited)?;
     if !diags.is_empty() {
         return Ok((src, Err(diags)));
@@ -109,6 +112,21 @@ fn apply(src: &Sources, diags: &[Diag], edited: &mut Edited) -> usize {
         }
     }
     n
+}
+
+/// Applies the safe fixes until there are none, and says how many there were.
+fn fix(file: &str, edited: &mut Edited) -> Result<(Front, usize), String> {
+    let (mut src, mut checked) = front(file, edited, true)?;
+    let mut total = 0;
+    while let Err(d) = &checked {
+        let n = apply(&src, d, edited);
+        if n == 0 {
+            break;
+        }
+        total += n;
+        (src, checked) = front(file, edited, true)?;
+    }
+    Ok(((src, checked), total))
 }
 
 /// Lays out each file, or names the ones that are not.
@@ -230,25 +248,17 @@ fn run() -> Result<ExitCode, String> {
         return Err("`--wasm` is an option of `zeus build`, without `--lib` or `--native`".into());
     }
     let path = Path::new(file);
-    let mut edited = Edited::new();
-    let tested = matches!(cmd, "check" | "fix" | "context");
-    let (mut src, mut checked) = front(file, &edited, tested)?;
-
-    if cmd == "fix" {
-        let mut total = 0;
-        while let Err(d) = &checked {
-            let n = apply(&src, d, &mut edited);
-            if n == 0 {
-                break;
-            }
-            total += n;
-            (src, checked) = front(file, &edited, tested)?;
-        }
+    let (src, checked) = if cmd == "fix" {
+        let mut edited = Edited::new();
+        let (front, total) = fix(file, &mut edited)?;
         for (path, text) in &edited {
             build::write(path, text)?;
         }
         println!("{total} correction{} applied", if total == 1 { "" } else { "s" });
-    }
+        front
+    } else {
+        front(file, &Edited::new(), matches!(cmd, "check" | "context"))?
+    };
     if cmd == "check" && json {
         let diags = checked.as_ref().err().map_or(&[][..], |d| d);
         println!("{}", diag::to_json(&src, diags));

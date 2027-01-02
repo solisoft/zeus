@@ -371,7 +371,7 @@ end
 # Computes whether all is right, for the numbers of the first and of the last turn,
 # and the same two after the line of a `while` that moves it, unless they are "".
 # `ok` gets it, and `sure` all that is sure then.
-def all_right(g: Gen, o: Once, ends: Ends, second: String, past: String, ok: String[], sure: Sure)
+def all_right(g: Gen, o: Once, ends: Ends, second: String, past: String, ok: Int[], sure: Sure)
   _items_right(g, o.before, ends.first, ends.last, ok, sure)
   _items_right(g, o.after, second, past, ok, sure) if second != ""
   let seen: TableAt[] = []
@@ -383,14 +383,14 @@ def all_right(g: Gen, o: Once, ends: Ends, second: String, past: String, ok: Str
     x = value(g, t.arr)
     len = header(g, x, 1)
     fits = tmp(g, "icmp ult i64 #{t.most}, #{len}")
-    ok[0] = _and(g, ok[0], fits)
+    ok[0] = named(g, _and(g, g.names[ok[0]], fits))
   end
   for t in o.totals
-    ok[0] = has_room(g, t, ends.turns, ok[0])
+    ok[0] = named(g, has_room(g, t, ends.turns, g.names[ok[0]]))
   end
   for b in o.bounds
     # A variable of the loop itself has no value yet, and needs none.
-    before = tmp(g, "load i64, ptr #{g.vars[b.var]}")
+    before = tmp(g, "load i64, ptr #{where_is(g, b.var)}")
     ends_of = [tmp(g, "freeze i64 #{before}")]
     if b.var == o.before.var
       ends_of = [ends.first, ends.last]
@@ -404,7 +404,7 @@ def all_right(g: Gen, o: Once, ends: Ends, second: String, past: String, ok: Str
         range *= 2
       end
       good = tmp(g, "icmp ule i64 #{x}, #{unsigned(range)}")
-      ok[0] = _and(g, ok[0], good)
+      ok[0] = named(g, _and(g, g.names[ok[0]], good))
     end
   end
   for x in o.narrow
@@ -416,22 +416,22 @@ def all_right(g: Gen, o: Once, ends: Ends, second: String, past: String, ok: Str
   _pushes_right(g, o, ends, ok, sure) unless o.pushes.empty?
 end
 
-def _items_right(g: Gen, part: Steady, first: String, last: String, ok: String[], sure: Sure)
+def _items_right(g: Gen, part: Steady, first: String, last: String, ok: Int[], sure: Sure)
   for item in part.items
     x = value(g, item.arr)
     len = header(g, x, 1)
     for turn in [first, last]
       i = _at_turn(g, item.at, part, turn, ok, sure)
       fits = tmp(g, "icmp ult i64 #{i}, #{len}")
-      ok[0] = _and(g, ok[0], fits)
+      ok[0] = named(g, _and(g, g.names[ok[0]], fits))
     end
     sure.right[item.at] = true
   end
 end
 
-def _pushes_right(g: Gen, o: Once, ends: Ends, ok: String[], sure: Sure)
+def _pushes_right(g: Gen, o: Once, ends: Ends, ok: Int[], sure: Sure)
   few = tmp(g, "icmp ult i64 #{ends.turns}, #{_MANY / o.pushes.length}")
-  ok[0] = _and(g, ok[0], few)
+  ok[0] = named(g, _and(g, g.names[ok[0]], few))
   # Two names of one array would share the place of one.
   let seen: Int[] = []
   for e in o.pushes
@@ -441,7 +441,7 @@ def _pushes_right(g: Gen, o: Once, ends: Ends, ok: String[], sure: Sure)
 
     seen.push(arr)
     x = value(g, arr)
-    ok[0] = apart_from(g, arr, x, o.grown, ok[0])
+    ok[0] = named(g, apart_from(g, arr, x, o.grown, g.names[ok[0]]))
   end
 end
 
@@ -533,9 +533,9 @@ def _array_at(g: Gen, e: Int, index: Int) -> Int
 end
 
 def _write_dot(g: Gen, var: Int, a: Int, b: Int, n: String, stop: String)
-  x = header(g, tmp(g, "load ptr, ptr #{g.vars[a]}"), 0)
-  y = header(g, tmp(g, "load ptr, ptr #{g.vars[b]}"), 0)
-  where = g.vars[var]
+  x = header(g, tmp(g, "load ptr, ptr #{where_is(g, a)}"), 0)
+  y = header(g, tmp(g, "load ptr, ptr #{where_is(g, b)}"), 0)
+  where = where_is(g, var)
   first = tmp(g, "load i64, ptr #{where}")
   sum = tmp(g, "call i64 @zs_small_dot(ptr #{x}, ptr #{y}, i64 #{n}, i64 #{first})")
   ok = tmp(g, "icmp sge i64 #{sum}, 0")
@@ -559,11 +559,10 @@ def write_while(g: Gen, cond: Int, body: Int[])
   # use the guard when evaluating the other operand cannot change `i`. `_goal`
   # checks for writes in the body.
   step = _proven_step(g, cond, body)
-  sure = g.sure[g.sure.length - 1]
-  step = -1 if step >= 0 and sure.fits.has_key(step)
-  sure.fits[step] = true if step >= 0
+  step = -1 if step >= 0 and g.sure.fits.has_key(step)
+  g.sure.fits[step] = true if step >= 0
   _turns_of_while(g, cond, body, stop)
-  sure.fits.delete(step) if step >= 0
+  g.sure.fits.delete(step) if step >= 0
   open_label(g, stop)
 end
 
@@ -609,9 +608,9 @@ def _quick_while(g: Gen, cond: Int, body: Int[], c: Goal, stop: String)
   return if o == nil
   return if not _keeps_lengths?(o, c.far) or not _keeps_lengths?(o, c.near)
 
-  ok = ["true"]
+  ok = [named(g, "true")]
   sure = nothing_sure()
-  first = tmp(g, "load i64, ptr #{g.vars[c.var]}")
+  first = tmp(g, "load i64, ptr #{where_is(g, c.var)}")
   # The other side of the condition, which stays the same.
   still = _steady(g.m, c.var, true, o.grown)
   far = _at_turn(g, c.far, still, first, ok, sure)
@@ -628,12 +627,12 @@ def _quick_while(g: Gen, cond: Int, body: Int[], c: Goal, stop: String)
   step = _at_turn(g, c.step, still, first, ok, sure)
   far = _careful(g, "sub", of_two(c.up, last, first), of_two(c.up, first, last), ok)
   runs = tmp(g, "icmp sge i64 #{far}, 0")
-  ok[0] = _and(g, ok[0], runs)
+  ok[0] = named(g, _and(g, g.names[ok[0]], runs))
   turns = far
   by = number_in(step)
   if by == nil
     moves = tmp(g, "icmp sgt i64 #{step}, 0")
-    ok[0] = _and(g, ok[0], moves)
+    ok[0] = named(g, _and(g, g.names[ok[0]], moves))
   elsif by != 1
     # The last value that it takes is not always the last that it could.
     turns = tmp(g, "udiv i64 #{far}, #{by}")
@@ -650,12 +649,12 @@ def _quick_while(g: Gen, cond: Int, body: Int[], c: Goal, stop: String)
   all_right(g, o, Ends.new(first, last, turns), second, past, ok, sure)
   quick = label(g, "quick")
   checked = label(g, "checked")
-  branch(g, ok[0], quick, checked)
+  branch(g, g.names[ok[0]], quick, checked)
   open_label(g, quick)
   make_room(g, o, turns)
-  g.sure.push(sure)
+  before = now_sure(g, sure)
   _turns_of_while(g, cond, body, stop)
-  g.sure.pop
+  now_sure(g, before)
   open_label(g, checked)
 end
 
@@ -679,7 +678,7 @@ end
 
 # The index `e` at the turn where the loop counts `turn`. `ok` becomes false if a
 # number on the way does not fit.
-def _at_turn(g: Gen, e: Int, s: Steady, turn: String, ok: String[], sure: Sure) -> String
+def _at_turn(g: Gen, e: Int, s: Steady, turn: String, ok: Int[], sure: Sure) -> String
   match form(g, e)
     TForm.Var(v) => begin
       return turn if v == s.var
@@ -703,7 +702,7 @@ def _at_turn(g: Gen, e: Int, s: Steady, turn: String, ok: String[], sure: Sure) 
       return value(g, e) if op != Builtin.ArrayLen
 
       x = value(g, args[0])
-      ok[0] = apart_from(g, args[0], x, s.grown, ok[0])
+      ok[0] = named(g, apart_from(g, args[0], x, s.grown, g.names[ok[0]]))
       header(g, x, 1)
     end
     _ => value(g, e),
@@ -711,18 +710,18 @@ def _at_turn(g: Gen, e: Int, s: Steady, turn: String, ok: String[], sure: Sure) 
 end
 
 # The result of an operation. `ok` becomes false if it does not fit.
-def _careful(g: Gen, op: String, a: String, b: String, ok: String[]) -> String
+def _careful(g: Gen, op: String, a: String, b: String, ok: Int[]) -> String
   p = tmp(g, "call {i64, i1} @llvm.s#{op}.with.overflow.i64(i64 #{a}, i64 #{b})")
   o = tmp(g, "extractvalue {i64, i1} #{p}, 1")
   fits = tmp(g, "xor i1 #{o}, true")
-  ok[0] = _and(g, ok[0], fits)
+  ok[0] = named(g, _and(g, g.names[ok[0]], fits))
   tmp(g, "extractvalue {i64, i1} #{p}, 0")
 end
 
 # Is there room for a total of small numbers, whatever they are? It then has no
 # addition to check.
 def has_room(g: Gen, t: SmallSum, turns: String, ok: String) -> String
-  before = tmp(g, "load i64, ptr #{g.vars[t.var]}")
+  before = tmp(g, "load i64, ptr #{where_is(g, t.var)}")
   up = tmp(g, "add i64 #{before}, #{LARGEST}")
   small = tmp(g, "icmp ult i64 #{up}, -9223372036854775808")
   few = tmp(g, "icmp ult i64 #{turns}, #{LARGEST / t.most}")
@@ -732,12 +731,12 @@ end
 
 # Is this index right, or does this push have its place?
 def right?(g: Gen, e: Int) -> Bool
-  g.sure[g.sure.length - 1].right.has_key(e)
+  g.sure.right.has_key(e)
 end
 
 # Does the result of this operation have room?
 def fits?(g: Gen, e: Int) -> Bool
-  g.sure[g.sure.length - 1].fits.has_key(e)
+  g.sure.fits.has_key(e)
 end
 
 # Is this index looked at for the first turn and the last one?

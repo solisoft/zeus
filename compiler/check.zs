@@ -504,21 +504,41 @@ def _spread_effects(fns: TFn[])
   end
 end
 
+# The functions that can come back to themselves. Most cannot, and go first: those
+# that only call such functions.
 def _find_recursion(fns: TFn[])
-  for i in 0...fns.length
-    arena
-      seen = Array.new(fns.length, false)
+  arena
+    count = fns.length
+    may = Array.new(count, true)
+    more = true
+    while more
+      more = false
+      # A function is often after those that it calls, or before.
+      for k in 0...2 * count
+        i = k
+        i = 2 * count - 1 - k if k >= count
+        next if not may[i] or fns[i].calls.any? { |j| may[j] }
+
+        may[i] = false
+        more = true
+      end
+    end
+    # The last function that looked at each one.
+    seen = Array.new(count, -1)
+    for i in 0...count
+      next unless may[i]
+
       next_ = fns[i].calls.slice(0)
       while not next_.empty?
         j = next_.pop
-        next if seen[j]
+        next if seen[j] == i or not may[j]
 
-        seen[j] = true
+        seen[j] = i
         for k in fns[j].calls
           next_.push(k)
         end
       end
-      fns[i].recursive = seen[i]
+      fns[i].recursive = seen[i] == i
     end
   end
 end

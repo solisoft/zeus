@@ -87,7 +87,7 @@ def _both_sides(g: Gen, cond: Int, yes: Int[], no: Int[], first: VarValue[], sec
   sides.push(second.map { |x| _both(g, x.value) })
   g.now[0].exact = -1
   # Hardly any number is not that small.
-  x = tmp(g, "load i64, ptr #{g.vars[one.var]}")
+  x = tmp(g, "load i64, ptr #{where_is(g, one.var)}")
   up = tmp(g, "add i64 #{x}, #{1 << one.power}")
   small = tmp(g, "icmp ule i64 #{up}, #{1 << (one.power + 1)}")
   rare = label(g, "large")
@@ -123,7 +123,7 @@ def _both_sides(g: Gen, cond: Int, yes: Int[], no: Int[], first: VarValue[], sec
     done.push(v)
   end
   for i in 0...done.length
-    write_mem(g, var_ty(g, done[i].var), chosen[i], g.vars[done[i].var], "")
+    write_mem(g, var_ty(g, done[i].var), chosen[i], where_is(g, done[i].var), "")
   end
   jump(g, stop)
   open_label(g, stop)
@@ -133,7 +133,7 @@ def _side_value(g: Gen, v: Int, ty: Int, side: VarValue[], texts: String[]) -> S
   for i in 0...side.length
     return texts[i] if side[i].var == v
   end
-  read_mem(g, ty, g.vars[v], "")
+  read_mem(g, ty, where_is(g, v), "")
 end
 
 # Writes the least or the greatest of a number and an element there.
@@ -180,13 +180,14 @@ def _add_either(g: Gen, cond: Int, totals: Either[])
     a = _both_or_zero(g, t.yes)
     b = _both_or_zero(g, t.no)
     x = tmp(g, "select i1 #{c}, i64 #{a}, i64 #{b}")
-    where = g.vars[t.var]
+    where = where_is(g, t.var)
     before = tmp(g, "load i64, ptr #{where}")
     after = ""
+    op = of_two(t.less, "sub", "add")
     if (t.yes < 0 or fits?(g, t.all_yes)) and (t.no < 0 or fits?(g, t.all_no))
-      after = tmp(g, "#{t.op} nsw i64 #{before}, #{x}")
+      after = tmp(g, "#{op} nsw i64 #{before}, #{x}")
     else
-      p = tmp(g, "call {i64, i1} @llvm.s#{t.op}.with.overflow.i64(i64 #{before}, i64 #{x})")
+      p = tmp(g, "call {i64, i1} @llvm.s#{op}.with.overflow.i64(i64 #{before}, i64 #{x})")
       o = tmp(g, "extractvalue {i64, i1} #{p}, 1")
       wrong = label(g, "bad")
       fine = label(g, "fits")
@@ -427,7 +428,8 @@ end
 # is -1 on a side that does not.
 struct Either
   var: Int
-  op: String
+  # It takes the number away.
+  less: Bool
   yes: Int
   all_yes: Int
   no: Int
@@ -443,30 +445,28 @@ def _totals(m: Module, yes: VarValue[], no: VarValue[], all: Either[]) -> Bool
     x = addend(m, one.var, one.value)
     return false if x < 0
 
-    all.push(Either.new(one.var, _op_name(m, one.value), x, one.value, -1, -1))
+    all.push(Either.new(one.var, _takes_away?(m, one.value), x, one.value, -1, -1))
   end
   for one in no
     x = addend(m, one.var, one.value)
     return false if x < 0
 
-    op = _op_name(m, one.value)
+    less = _takes_away?(m, one.value)
     if all.length == 1 and all[0].var == one.var
-      return false if all[0].op != op
+      return false if all[0].less != less
 
       all[0].no = x
       all[0].all_no = one.value
     else
-      all.push(Either.new(one.var, op, -1, -1, x, one.value))
+      all.push(Either.new(one.var, less, -1, -1, x, one.value))
     end
   end
   not all.empty?
 end
 
-def _op_name(m: Module, e: Int) -> String
+def _takes_away?(m: Module, e: Int) -> Bool
   s = sides_of(m, e)
-  return "" if s == nil
-
-  plain_op(s.op)
+  s != nil and s.op == BinOp.Sub
 end
 
 # Is this computed there too?

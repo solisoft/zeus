@@ -311,7 +311,7 @@ def _c_string(s: String) -> String
   out.join("")
 end
 
-def _effects_json(e: Effects) -> String
+def effects_json(e: Effects) -> String
   let on: String[] = []
   on.push("\"prints\"") if e.prints
   on.push("\"allocates\"") if e.allocates
@@ -341,7 +341,7 @@ def manifest(m: Module, src: Sources, all: Exported[], name: String) -> String
     abi = 2 if array_ty?(m.types, f.ret)
     symbol = "#{name}_#{f.name}"
     named = "\"name\":#{JSON.stringify(f.name)},\"symbol\":#{JSON.stringify(symbol)}"
-    "    {#{named},\"params\":[#{params.join(",")}],\"returns\":#{ret},\"effects\":#{_effects_json(f.effects)}}"
+    "    {#{named},\"params\":[#{params.join(",")}],\"returns\":#{ret},\"effects\":#{effects_json(f.effects)}}"
   end
   # What to look at to know that the library is out of date.
   let sources: String[] = []

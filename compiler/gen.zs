@@ -4,6 +4,10 @@
 #
 # As in the checker, a function gets a copy of `Gen`, whose arrays are shared. So
 # what changes is in arrays: `g.now[0]` has the rest.
+#
+# Each function is written in an `arena`, and nothing here keeps a text of it. The
+# lines are added to arrays of bytes, and the names that are needed later are
+# copied in `names`, where `named` gives them a number.
 import "./diag.zs"
 import "./tree.zs"
 import "./types.zs"
@@ -30,8 +34,9 @@ end
 # The loop that the lines are in: where its next turn starts, where it ends, and
 # how many arenas are open around it.
 struct LoopEnds
-  next: String
-  stop: String
+  # Two of `names`.
+  next: Int
+  stop: Int
   arenas: Int
 end
 
@@ -46,17 +51,19 @@ struct Sure
   narrow: Hash<Int, Int>
 end
 
-# A hash, a key, and where the pair is, or null. `hash` is -1 without one.
+# A hash, a key, and where the pair is, or null, as one of `names`. `hash` is -1
+# without one.
 struct Looked
   hash: Int
   key: Int
-  entry: String
+  entry: Int
 end
 
-# A total that a loop adds up apart: where, and on 32 bits or 64.
+# A total that a loop adds up apart: where, as one of `names`, and on 32 bits or
+# 64.
 struct Apart
-  slot: String
-  ty: String
+  slot: Int
+  short: Bool
 end
 
 # Where a function starts: a file, and a line in it.
@@ -76,15 +83,17 @@ struct Doing
   done: Bool
   # The position of the next instructions, for the debugger, or -1.
   here: Int
+  # How many are written.
+  lines: Int
   ret: Int
   # Where the arenas and the loops of the function or of the block being written
   # start in `arenas` and in `loops`.
   arenas: Int
   loops: Int
-  # In the body of a `try`: where the value to return goes, or "", and the answers
-  # that it gives, one bit for each.
+  # In the body of a `try`: where the value to return goes, as one of `names`, or
+  # -1, and the answers that it gives, one bit for each.
   tries: Bool
-  slot: String
+  slot: Int
   used: Int
   # A variable, and a number that divides it on this side of an `if`, or 0.
   exact: Int
@@ -102,24 +111,25 @@ struct Gen
   by_name: Hash<String, Int>
   debug: Debug
   now: Doing[]
-  globals: String[]
+  globals: Byte[]
   # The lines being written. Those of a block that becomes a function come after
   # those of the function around it, until they are in `blocks`.
-  body: String[]
-  slots: String[]
-  blocks: String[]
-  # Where each variable of the function is.
-  vars: String[]
-  arenas: String[]
+  body: Byte[]
+  slots: Byte[]
+  blocks: Byte[]
+  # What the function calls its variables, its arenas and its labels.
+  names: String[]
+  # Where each variable of the function is, and the arenas that are open.
+  vars: Int[]
+  arenas: Int[]
   loops: LoopEnds[]
-  # The last one is the one of now.
-  sure: Sure[]
+  # For the turns of now.
+  sure: Sure
   # The pair of a hash that the statement of now has looked for.
   looked: Looked[]
   apart: Hash<Int, Apart>
-  # How LLVM writes each type, in a register and in memory, or "".
+  # How LLVM writes each type in a register.
   regs: String[]
-  mems: String[]
   # By the names that LLVM has for them: the structs, and the functions of C.
   structs: Hash<String, Int>
   externs: Hash<String, Int>
@@ -135,8 +145,37 @@ def nothing_sure -> Sure
   Sure.new({}, {}, {})
 end
 
+# Puts what is `sure` in the place of what was, which it gives back.
+def now_sure(g: Gen, sure: Sure) -> Sure
+  old = nothing_sure()
+  _all_sure(g.sure, old)
+  for e in g.sure.right.keys
+    g.sure.right.delete(e)
+  end
+  for e in g.sure.fits.keys
+    g.sure.fits.delete(e)
+  end
+  for v in g.sure.narrow.keys
+    g.sure.narrow.delete(v)
+  end
+  _all_sure(sure, g.sure)
+  old
+end
+
+def _all_sure(from: Sure, to: Sure)
+  for e in from.right
+    to.right[e] = true
+  end
+  for e in from.fits
+    to.fits[e] = true
+  end
+  for v in from.narrow
+    to.narrow[v] = from.narrow[v]
+  end
+end
+
 def not_looked -> Looked
-  Looked.new(-1, -1, "")
+  Looked.new(-1, -1, -1)
 end
 
 def new_gen(m: Module, src: Sources, opts: Options, salt: Int) -> Gen
@@ -154,11 +193,12 @@ def new_gen(m: Module, src: Sources, opts: Options, salt: Int) -> Gen
     next: 0,
     done: false,
     here: -1,
+    lines: 0,
     ret: VOID,
     arenas: 0,
     loops: 0,
     tries: false,
-    slot: "",
+    slot: -1,
     used: 0,
     exact: -1,
     by: 0,
@@ -176,14 +216,14 @@ def new_gen(m: Module, src: Sources, opts: Options, salt: Int) -> Gen
     body: [],
     slots: [],
     blocks: [],
+    names: [],
     vars: [],
     arenas: [],
     loops: [],
-    sure: [nothing_sure()],
+    sure: nothing_sure(),
     looked: [not_looked()],
     apart: {},
-    regs: Array.new(m.types.forms.length, ""),
-    mems: Array.new(m.types.forms.length, ""),
+    regs: [],
     structs: {},
     externs: {},
     starts: {},
@@ -191,6 +231,12 @@ def new_gen(m: Module, src: Sources, opts: Options, salt: Int) -> Gen
   )
   for i in 0...m.structs.length
     g.structs[struct_name(m, i)] = i unless m.structs[i].open
+  end
+  for t in 0...m.types.forms.length
+    g.regs.push("")
+  end
+  for t in 0...m.types.forms.length
+    _find_reg(g, t)
   end
   for i in 0...m.fns.length
     next if m.fns[i].kind != FnKind.Extern or g.externs.has_key(m.fns[i].name)
@@ -306,12 +352,16 @@ end
 
 # The type of a value in a register.
 def reg(g: Gen, t: Int) -> String
-  old = g.regs[t]
-  return old if old != ""
+  g.regs[t]
+end
 
-  text = _reg_text(g, t)
-  g.regs[t] = text
-  text
+# All of them are written at the start, those inside first.
+def _find_reg(g: Gen, t: Int)
+  return if g.regs[t] != ""
+
+  inside = inner_ty(g.m.types, t)
+  _find_reg(g, inside) if inside >= 0
+  g.regs[t] = _reg_text(g, t)
 end
 
 def _reg_text(g: Gen, t: Int) -> String
@@ -410,31 +460,61 @@ end
 
 # ---- instructions -----------------------------------------------------------
 
-def put(g: Gen, text: String)
-  here = g.now[0].here
-  if here >= 0
-    g.body.push("  #{text}, !dbg !#{here}\n")
-  else
-    g.body.push("  #{text}\n")
+# Adds a text to those of `out`.
+def add(out: Byte[], text: String)
+  for i in 0...text.bytesize
+    out.push(text.byte(i).to_byte)
   end
+end
+
+# What `all` has from a byte on, which leaves it.
+def cut(all: Byte[], from: Int) -> String
+  text = all.slice(from).to_s
+  while all.length > from
+    all.pop
+  end
+  text
+end
+
+# Keeps a copy of a name, and gives its place in `names`.
+def named(g: Gen, name: String) -> Int
+  g.names.push_copy(name)
+  g.names.length - 1
+end
+
+# Where a variable of the function is.
+def where_is(g: Gen, v: Int) -> String
+  g.names[g.vars[v]]
+end
+
+def put(g: Gen, text: String)
+  add(g.body, "  ")
+  add(g.body, text)
+  _end_line(g)
+end
+
+def _end_line(g: Gen)
+  here = g.now[0].here
+  add(g.body, ", !dbg !#{here}") if here >= 0
+  g.body.push(10)
+  g.now[0].lines += 1
 end
 
 def tmp(g: Gen, text: String) -> String
   g.now[0].next += 1
   name = "%t#{g.now[0].next}"
-  here = g.now[0].here
-  if here >= 0
-    g.body.push("  #{name} = #{text}, !dbg !#{here}\n")
-  else
-    g.body.push("  #{name} = #{text}\n")
-  end
+  add(g.body, "  ")
+  add(g.body, name)
+  add(g.body, " = ")
+  add(g.body, text)
+  _end_line(g)
   name
 end
 
 def slot(g: Gen, ty: String) -> String
   g.now[0].next += 1
   name = "%s#{g.now[0].next}"
-  g.slots.push("  #{name} = alloca #{ty}\n")
+  add(g.slots, "  #{name} = alloca #{ty}\n")
   name
 end
 
@@ -444,7 +524,8 @@ def label(g: Gen, name: String) -> String
 end
 
 def open_label(g: Gen, name: String)
-  g.body.push("#{name}:\n")
+  add(g.body, "#{name}:\n")
+  g.now[0].lines += 1
   g.now[0].done = false
 end
 
@@ -518,7 +599,7 @@ end
 
 # Says where a variable is, the first time it gets a value.
 def show_var(g: Gen, v: Int, at: Span)
-  show_var_in(g, v, at, g.vars[v], "")
+  show_var_in(g, v, at, where_is(g, v), "")
 end
 
 def show_var_in(g: Gen, v: Int, at: Span, where: String, how: String)
@@ -592,7 +673,7 @@ end
 def arena_now(g: Gen) -> String
   return "%arena" if g.arenas.length == g.now[0].arenas
 
-  g.arenas[g.arenas.length - 1]
+  g.names[g.arenas[g.arenas.length - 1]]
 end
 
 # A string value in memory, for the runtime to read.

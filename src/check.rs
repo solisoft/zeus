@@ -269,15 +269,29 @@ fn spread_effects(fns: &mut [Func]) {
 }
 
 fn find_recursion(fns: &mut [Func]) {
-    for i in 0..fns.len() {
-        let mut seen = vec![false; fns.len()];
+    // Most functions cannot come back to themselves, and go first: those that only
+    // call such functions.
+    let mut may = vec![true; fns.len()];
+    let mut more = true;
+    while std::mem::take(&mut more) {
+        // A function is often after those that it calls, or before.
+        for i in (0..fns.len()).chain((0..fns.len()).rev()) {
+            if may[i] && !fns[i].calls.iter().any(|&j| may[j]) {
+                may[i] = false;
+                more = true;
+            }
+        }
+    }
+    // The last function that looked at each one.
+    let mut seen = vec![usize::MAX; fns.len()];
+    for i in (0..fns.len()).filter(|&i| may[i]) {
         let mut next = fns[i].calls.clone();
         while let Some(j) = next.pop() {
-            if !std::mem::replace(&mut seen[j], true) {
+            if may[j] && std::mem::replace(&mut seen[j], i) != i {
                 next.extend(&fns[j].calls);
             }
         }
-        fns[i].recursive = seen[i];
+        fns[i].recursive = seen[i] == i;
     }
 }
 

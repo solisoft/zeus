@@ -29,18 +29,28 @@ const _ANY = 0x7fffffffffffffff
 const _ONE_NUMBER = "tan asin acos atan sinh cosh tanh"
 const _TWO_NUMBERS = "atan2 hypot"
 
+# What was written of each function, by its number: see `Written`.
+struct Pieces
+  code: String[]
+  bridge: String[]
+  globals: String[]
+  lines: Int[]
+end
+
 # All the functions, or none when there are more lines than that.
-def _pieces(g: Gen, most: Int) -> Written[]
-  let all: Written[] = []
+def _pieces(g: Gen, most: Int) -> Pieces
+  all = Pieces.new([], [], [], [])
   size = 0
   for id in 0...g.m.fns.length
-    w = write_function(g, id)
-    size += w.lines
-    if size > most
-      all.clear
-      return all
+    arena
+      w = write_function(g, id)
+      size += w.lines
+      all.code.push_copy(w.code)
+      all.bridge.push_copy(w.bridge)
+      all.globals.push_copy(w.globals)
+      all.lines.push(w.lines)
     end
-    all.push(w)
+    return Pieces.new([], [], [], []) if size > most
   end
   all
 end
@@ -52,12 +62,36 @@ def generate(m: Module, src: Sources, opts: Options) -> String
   _unit(g, pieces, _all_of(pieces), true)
 end
 
-def _all_of(pieces: Written[]) -> Int[]
+def _all_of(pieces: Pieces) -> Int[]
   let ids: Int[] = []
-  for i in 0...pieces.length
+  for i in 0...pieces.code.length
     ids.push(i)
   end
   ids
+end
+
+# A program cut into LLVM modules. `unit_text` writes each one, so that they are
+# not all in memory.
+struct Cut
+  g: Gen
+  pieces: Pieces
+  # The functions of each, and no list for a program that is `whole`.
+  ids: Int[][]
+  whole: Bool
+end
+
+def unit_count(c: Cut) -> Int
+  return 1 if c.whole
+
+  # What moves with the lines is apart, and quick to compile.
+  c.ids.length + 1
+end
+
+def unit_text(c: Cut, i: Int) -> String
+  return _unit(c.g, c.pieces, _all_of(c.pieces), true) if c.whole
+  return _starts(c.g) if i == c.ids.length
+
+  _unit(c.g, c.pieces, c.ids[i], false)
 end
 
 # The program as LLVM modules, for as many clangs at once. The cut depends on the
@@ -67,10 +101,10 @@ end
 # A change in a function changes its unit, and those with a copy of it. The name
 # and the size of a function decide whether a unit ends there, and not what comes
 # before: so after a change, the next cuts are where they were.
-def units(m: Module, src: Sources, opts: Options) -> String[]
+def units(m: Module, src: Sources, opts: Options) -> Cut
   g = new_gen(m, src, opts, -1)
   pieces = _pieces(g, _ALONE)
-  return [_unit(g, pieces, _all_of(pieces), true)] unless pieces.empty?
+  return Cut.new(g, pieces, [], true) unless pieces.code.empty?
 
   # Two functions have the same number about once in 10,000 programs of 1,000
   # functions. Another salt then gives other numbers.
@@ -82,24 +116,22 @@ def units(m: Module, src: Sources, opts: Options) -> String[]
     g = new_gen(m, src, opts, salt)
     pieces = _pieces(g, _ANY)
   end
-  let out: String[] = []
+  let all: Int[][] = []
   let ids: Int[] = []
   size = 0
-  for id in 0...pieces.length
-    lines = pieces[id].lines
+  for id in 0...pieces.lines.length
+    lines = pieces.lines[id]
     size += lines
     ids.push(id)
     ends = _rest_of(mix(0, m.fns[id].symbol), _EVERY) < lines
-    if id + 1 < pieces.length and (size >= _LONGEST or size >= _LEAST and ends)
-      out.push(_unit(g, pieces, ids, false))
-      ids.clear
+    if id + 1 < pieces.lines.length and (size >= _LONGEST or size >= _LEAST and ends)
+      all.push(ids)
+      ids = []
       size = 0
     end
   end
-  out.push(_unit(g, pieces, ids, false))
-  # What moves with the lines is apart, and quick to compile.
-  out.push(_starts(g))
-  out
+  all.push(ids)
+  Cut.new(g, pieces, all, false)
 end
 
 # The rest of a number without a sign.
@@ -108,10 +140,10 @@ def _rest_of(n: Int, by: Int) -> Int
   (high % by * 2 + (n & 1)) % by
 end
 
-def _c_declaration(g: Gen, pieces: Written[], name: String, ty: String, count: Int) -> String
+def _c_declaration(g: Gen, pieces: Pieces, name: String, ty: String, count: Int) -> String
   # A program can declare them too, with `extern def`. Then its line is the one.
   id = g.externs.get(name, -1)
-  return pieces[id].code if id >= 0
+  return pieces.code[id] if id >= 0
 
   "declare #{ty} @#{name}(#{Array.new(count, ty).join(", ")}) nounwind\n"
 end
@@ -123,7 +155,7 @@ end
 # The functions `ids` as a module. Unless it is the `whole` program, it also
 # declares what it calls elsewhere, and carries a copy of the small ones for LLVM
 # to inline.
-def _unit(g: Gen, pieces: Written[], ids: Int[], whole: Bool) -> String
+def _unit(g: Gen, pieces: Pieces, ids: Int[], whole: Bool) -> String
   m = g.m
   let out: String[] = []
   for n in g.natives
@@ -148,14 +180,13 @@ def _unit(g: Gen, pieces: Written[], ids: Int[], whole: Bool) -> String
     f = m.fns[id]
     next if f.generic or _of_c?(f, names)
 
-    p = pieces[id]
-    globals.push(p.globals)
+    globals.push(pieces.globals[id])
     if whole
-      out.push(p.code)
+      out.push(pieces.code[id])
     else
-      _push_changed(out, p.code, "define internal fastcc", "define hidden fastcc")
+      _push_changed(out, pieces.code[id], "define internal fastcc", "define hidden fastcc")
     end
-    out.push(p.bridge)
+    out.push(pieces.bridge[id])
     for c in f.calls
       next_.push(c)
     end
@@ -168,7 +199,6 @@ def _unit(g: Gen, pieces: Written[], ids: Int[], whole: Bool) -> String
     f = m.fns[id]
     next if _of_c?(f, names)
 
-    p = pieces[id]
     if f.kind == FnKind.Keep
       out.push("#{kept_value(f)} = external hidden global #{mem(g, kept_type(f))}\n")
       out.push("#{kept_room(f)} = external hidden global #{ROOM}\n")
@@ -176,10 +206,10 @@ def _unit(g: Gen, pieces: Written[], ids: Int[], whole: Bool) -> String
     most = _SMALL
     most = _WITH_BLOCK if takes_block?(m, f)
     if f.kind == FnKind.Extern
-      out.push(p.code)
-    elsif p.lines <= most and not f.recursive
-      _push_changed(out, p.code, "define internal", "define available_externally hidden")
-      globals.push(p.globals)
+      out.push(pieces.code[id])
+    elsif pieces.lines[id] <= most and not f.recursive
+      _push_changed(out, pieces.code[id], "define internal", "define available_externally hidden")
+      globals.push(pieces.globals[id])
       for c in f.calls
         next_.push(c)
       end
@@ -197,9 +227,9 @@ def _push_changed(out: String[], text: String, old: String, new: String)
   if at < 0
     out.push(text)
   else
-    first = text.byteslice(0, at)
-    last = text.byteslice(at + old.bytesize, text.bytesize)
-    out.push("#{first}#{new}#{last}")
+    out.push(text.byteslice(0, at))
+    out.push(new)
+    out.push(text.byteslice(at + old.bytesize, text.bytesize))
   end
 end
 
@@ -230,8 +260,8 @@ def _module_text(g: Gen, out: String[], globals: String[], whole: Bool) -> Strin
   # clang has only the usual way to call there.
   header_ = HEADER
   header_ = HEADER.replace("preserve_mostcc ", "") if g.opts.wasm
-  text = text + more.join("")
-  header_ + _struct_types(g, text) + text
+  last = more.join("")
+  "#{header_}#{_struct_types(g, text, last)}#{text}#{last}"
 end
 
 # Where each function starts: see `ZStart` in the runtime.
@@ -261,12 +291,13 @@ def _starts(g: Gen) -> String
   out.join("")
 end
 
-# The structs that a text uses, and those that are in them. The others are left
-# out: they may change, and this text does not.
-def _struct_types(g: Gen, text: String) -> String
+# The structs that two texts use, and those that are in them. The others are left
+# out: they may change, and these texts do not.
+def _struct_types(g: Gen, text: String, more: String) -> String
   let lines: Hash<Int, String> = {}
   let next_: Int[] = []
   _structs_in(text, g.structs, next_)
+  _structs_in(more, g.structs, next_)
   while not next_.empty?
     i = next_.pop
     next if lines.has_key(i)

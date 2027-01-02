@@ -49,12 +49,10 @@ struct Wanted
   fast: Bool
 end
 
-# A file for clang, and the object it becomes.
+# A file for clang, and where its object is kept, or "".
 struct ForClang
   file: String
-  text: String
   args: String[]
-  # Where the object is kept, or "".
   kept: String
 end
 
@@ -95,18 +93,116 @@ def _processor -> String
   one.join("\n")
 end
 
-# Makes an executable or a library, and gives its path: `out`, or a place in the
-# cache if the same one was made before. `path` is the one of the program.
+# What an object is made of, besides its text.
+struct Making
+  args: String[]
+  lib: Bool
+  # With `--native`, the processor of this machine, or "" when nothing says it.
+  processor: String
+end
+
+# Where the object of this text is kept, or "".
+def _kept_object(h: Host, kind: String, text: String, how: Making) -> String
+  of_machine = how.args.includes?("-march=native")
+  return "" if of_machine and how.processor.empty?
+
+  about = [kind, "library #{how.lib}", how.args.join(" "), text]
+  about.push(how.processor) if of_machine
+  kept = kept_path(h, about)
+  return "" if kept.empty?
+
+  kept + ".o"
+end
+
+# Writes the units of a program for clang, one after the other, and gives what
+# keeps each object.
+def _write_units(h: Host, c: Cut, how: Making) -> String[]
+  let all: String[] = []
+  for i in 0...unit_count(c)
+    arena
+      text = unit_text(c, i)
+      kept = _kept_object(h, "ll", text, how)
+      all.push_copy(kept)
+      write_file("#{h.folder}/unit#{i}.ll", text) unless kept_file?(h, kept)
+    end
+  end
+  all
+end
+
+# What is left to do for an executable or a library, once its files are written.
+struct Plan
+  # Where it will be: where it was wanted, or a place in the cache if the same one
+  # was made before. There is nothing to do then.
+  out: String
+  done: Bool
+  # The line of clang for each object that is not kept, the object, and where to
+  # keep it.
+  commands: String[]
+  made: String[]
+  kept: String[]
+  # The line that links them all, and where to keep the whole.
+  link: String
+  whole: String
+  # What a debugger needs goes beside it.
+  apart: Bool
+end
+
+# Makes an executable or a library, and gives its path. `path` is the one of the
+# program.
 def compile(h: Host, m: Module, src: Sources, path: String, out: String, opts: Wanted) -> String
+  compile_all(h, [plan(h, m, src, path, out, opts)])[0]
+end
+
+# Makes all of these, with clang on every processor.
+def compile_all(h: Host, plans: Plan[]) -> String[]
+  let commands: String[] = []
+  let links: String[] = []
+  for p in plans
+    next if p.done
+
+    p.commands.each { |c| commands.push(c) }
+    links.push(p.link)
+  end
+  clang_lines(h, commands)
+  for p in plans
+    for i in 0...p.made.length
+      keep_file(h, p.made[i], p.kept[i])
+    end
+  end
+  clang_lines(h, links)
+  for p in plans
+    next if p.done
+
+    if p.apart
+      # The linker leaves the lines in the objects, which are about to go.
+      throw "dsymutil failed" if System.status(["dsymutil", p.out]) != 0
+    end
+    unless p.whole.empty?
+      keep_file(h, p.out, p.whole)
+      clean_cache(h)
+    end
+  end
+  plans.map { |p| p.out }
+end
+
+# Writes the files of a program for clang, in the folder of the build.
+def plan(h: Host, m: Module, src: Sources, path: String, out: String, opts: Wanted) -> Plan
   name = module_name(path)
   own = ["-O0"]
   own = _words(_FAST) if opts.fast
   own.push("-march=native") if opts.native
-  files = [ForClang.new("native.c", runtime_texts(opts.own, ["native.c"])[0], _words("#{_FAST} #{_SECTIONS}"), "")]
+  processor = ""
+  processor = _processor() if opts.native
+  of_program = Making.new(own, opts.lib, processor)
+  of_runtime = Making.new(_words("#{_FAST} #{_SECTIONS}"), opts.lib, "")
+  native = runtime_texts(opts.own, ["native.c"])[0]
+  files = [ForClang.new("native.c", of_runtime.args, _kept_object(h, ".c", native, of_runtime))]
+  write_file(h.folder + "/native.c", native)
   if opts.lib
     all = exports(m)
     wrappers(m, src, all, name).each_with_index do |text, i|
-      files.push(ForClang.new("library#{i}.c", text, own, ""))
+      files.push(ForClang.new("library#{i}.c", own, _kept_object(h, ".c", text, of_program)))
+      write_file("#{h.folder}/library#{i}.c", text)
     end
     beside = folder(out) + name
     write_file(beside + ".h", c_header(m, all, name))
@@ -120,21 +216,8 @@ def compile(h: Host, m: Module, src: Sources, path: String, out: String, opts: W
     threads: false,
     arm: arm?(h)
   )
-  units(m, src, how).each_with_index do |text, i|
-    files.push(ForClang.new("unit#{i}.ll", text, own, ""))
-  end
-  processor = ""
-  processor = _processor() if opts.native
-  for i in 0...files.length
-    f = files[i]
-    of_machine = f.args.includes?("-march=native")
-    next if of_machine and processor.empty?
-
-    kind = f.file.byteslice(f.file.bytesize - 2, 2)
-    about = [kind, "library #{opts.lib}", f.args.join(" "), f.text]
-    about.push(processor) if of_machine
-    kept = kept_path(h, about)
-    files[i].kept = kept + ".o" unless kept.empty?
+  _write_units(h, units(m, src, how), of_program).each_with_index do |kept, i|
+    files.push(ForClang.new("unit#{i}.ll", own, kept))
   end
 
   let link: String[] = []
@@ -152,42 +235,31 @@ def compile(h: Host, m: Module, src: Sources, path: String, out: String, opts: W
   whole = ""
   if not apart and files.all? { |f| f.kept != "" }
     whole = kept_path(h, files.map { |f| f.kept } + link)
-    return whole if kept_file?(h, whole)
+    return Plan.new(whole, true, [], [], [], "", "", false) if kept_file?(h, whole)
   end
 
   _write_runtime(h, opts.own, _words(_SHARED))
-  let commands: String[][] = []
+  let commands: String[] = []
   let objects: String[] = []
-  let made: Int[] = []
-  for i in 0...files.length
-    f = files[i]
+  let made: String[] = []
+  let kept: String[] = []
+  for f in files
     if kept_file?(h, f.kept)
       objects.push(f.kept)
       next
     end
-    made.push(i)
-    file = "#{h.folder}/#{f.file}"
-    object = file.byteslice(0, file.bytesize - f.file.bytesize) + stem(f.file) + ".o"
-    write_file(file, f.text)
+    object = "#{h.folder}/#{stem(f.file)}.o"
     words = f.args + ["-Wno-override-module", "-c"]
     words = words + ["-DZS_LIB", "-fPIC", "-fvisibility=hidden"] if opts.lib
-    commands.push(words + [file, "-o", object])
+    commands.push(clang_line(words + ["#{h.folder}/#{f.file}", "-o", object]))
     objects.push(object)
+    made.push(object)
+    kept.push(f.kept)
   end
-  clangs(h, commands)
-  for i in made
-    keep_file(h, objects[i], files[i].kept)
-  end
-  clangs(h, [objects + link + ["-o", out, "-lm", "-lpthread"]])
-  if apart
-    # The linker leaves the lines in the objects, which are about to go.
-    throw "dsymutil failed" if System.status(["dsymutil", out]) != 0
-  end
-  unless whole.empty?
-    keep_file(h, out, whole)
-    clean_cache(h)
-  end
-  out
+  # A program of half a million lines has too many objects for a line.
+  words = h.folder + "/words"
+  write_file(words, clang_line(objects + link + ["-o", out, "-lm", "-lpthread"]))
+  Plan.new(out, false, commands, made, kept, clang_line(["@" + words]), whole, apart)
 end
 
 # Makes an executable or a library at `out`.

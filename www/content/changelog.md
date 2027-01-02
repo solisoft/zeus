@@ -5,7 +5,8 @@ What each version brings, the newest first.
 ## After 1.4.1, not released yet
 
 - "`area` is a method of Square" names the first type of the program that has it. When several had one, the answer changed from one run to the next.
-- The [compiler in Zeus](/docs/internals#a-compiler-in-zeus) has the checker, the code generator and `build` too. It makes the same files as the one in Rust, to the last byte, and it compiles itself.
+- An array or a hash that grows gives its old place back at once, from 1 MB on, instead of at the end of its `arena`. Thirty million numbers and a hash, pushed one by one, take 370 MB instead of 670.
+- The [compiler in Zeus](/docs/internals#a-compiler-in-zeus) has the checker, the code generator, `build`, `test`, `fix` and `context` too. It makes the same files as the one in Rust, to the last byte, and it compiles itself. Half a million lines take it [about as much memory](/docs/benchmarks#compiling-half-a-million-lines) as in Rust, and less time.
 - Very long programs compile faster. Each name was looked for in the list of all the functions: too quick to see in 20,000 lines, and most of the time of a check in 500,000. Checking [500,000 lines](/docs/benchmarks#compiling-half-a-million-lines) takes 1.3 s instead of 5.8.
 - A call from [Ruby](/docs/ruby#what-a-call-costs) takes 0.14 µs instead of 2.2, with an extension that the gem compiles. A million floats take 2.5 ms instead of 21, and a string of bytes is no longer copied. On 1 KiB, where Ruby was nearly as fast, Zeus now counts bytes 13 times as fast.
 - A call from [JavaScript](/docs/browser#what-a-call-costs) takes about 20 ns instead of 80, and 40 instead of 230 with a short array. The module keeps its views of the memory, and makes them again only when it grows. Build your modules again to get it.

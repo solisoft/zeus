@@ -27,7 +27,7 @@ Some of the language is made in Zeus, in files that come with the compiler. `src
 
 ### A compiler in Zeus
 
-`compiler` has most of the compiler again, in 25,000 lines of Zeus: `run`, `build` with its programs, libraries and WebAssembly modules, `check` and `fmt`. What is left is the code of the graphics card, and the commands `test`, `fix`, `context` and `lsp`. The `zeus` that you install does not use them. They are a large program to write in the language, and they show what it lacks: `System.status` and `System.warn` come from there.
+`compiler` has most of the compiler again, in 26,000 lines of Zeus: `run`, `build` with its programs, libraries and WebAssembly modules, `test`, `check`, `fix`, `fmt` and `context`. What is left is the code of the graphics card, and the language server. The `zeus` that you install does not use them. They are a large program to write in the language, and they show what it lacks: `System.status` and `System.warn` come from there.
 
 It can compile itself. `ZEUS_OWN` tells it where the runtime and the prelude are:
 
@@ -38,18 +38,18 @@ export ZEUS_OWN=$PWD/src
 cmp zeus-in-zeus again
 ```
 
-The two files are the same, to the last byte. It starts clang through `sh`, so it works on Linux and macOS only.
+The two files are the same, to the last byte. It starts clang and the tests through `sh`, so it builds on Linux and macOS only.
 
-Here is the time that each of the two takes for these 25,000 lines, and its memory:
+Here is the time that each of the two takes for these 26,000 lines, and its memory:
 
 | | In Zeus | In Rust |
 |---|---|---|
-| Check them | 64 ms, 148 MB | 148 ms, 51 MB |
-| Check them and write their 273,000 lines of IR | 154 ms, 257 MB | 232 ms, 71 MB |
+| Check them | 60 ms, 103 MB | 150 ms, 54 MB |
+| Check them and write their 295,000 lines of IR | 140 ms, 141 MB | 240 ms, 75 MB |
 
-The one in Zeus needs more memory, because it frees nothing before its end.
+The one in Zeus writes each function in an [arena](/docs/memory), which gives back its drafts at once. What it knows of the program stays until the end, and takes twice as much as in Rust here. For [half a million lines](/docs/benchmarks#compiling-half-a-million-lines), both need about the same.
 
-`src/itself.rs` builds them and compares them with the Rust: the same tree, the same types or the same errors, and the same IR to the last character, for each program of the repository and for thousands of altered copies. It also compares the finished executables, libraries and modules of ten programs, one of which is the compiler.
+`src/itself.rs` builds them and compares them with the Rust: the same tree, the same types or the same errors, and the same IR to the last character, for each program of the repository and for thousands of altered copies. It also compares the finished executables, libraries and modules of ten programs, one of which is the compiler. `tests/suite.rs` compares what the commands print.
 
 ## Why a build is quick
 
@@ -203,7 +203,7 @@ An arena is a list of blocks, the first of 64 KB and each next one twice as larg
 
 What a library [keeps](/docs/memory#what-a-library-keeps) is in an arena of its own for each `keep`, which ends with the program, and in a global variable. The check gives it a `lo` and a `hi` of 0, above the arena of any call. A function that uses it first asks `src/runtime/keep.c` if it is made. What comes from the host takes a lock before, and a loop on the card marks these arrays, so that they stay there when the call ends. Before a `fork`, the process waits for the call that runs and brings them back, because a card does not follow into the copy.
 
-An array is a header (address, length, capacity, arena) and its data. When it is the last thing allocated, it grows where it is; otherwise its data moves. A string is an address and a length, which is why `split`, `trim` and `byteslice` copy nothing.
+An array is a header (address, length, capacity, arena) and its data. When it is the last thing allocated, it grows where it is; otherwise its data moves. From 1 MB on, it has a block of memory for itself, and gives it back when it moves. A string is an address and a length, which is why `split`, `trim` and `byteslice` copy nothing.
 
 A hash keeps its pairs in one block, in the order they were added, and a separate index that finds them. The hash function starts from a number drawn when the program starts, so nobody can prepare keys that all fall in the same place.
 

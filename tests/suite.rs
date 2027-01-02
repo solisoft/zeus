@@ -355,6 +355,85 @@ fn runs_tests() {
     }
 }
 
+/// The compiler in Zeus answers as this one does: the same words, and the same code
+/// when something is wrong.
+#[test]
+#[cfg(unix)]
+fn answers_like_the_one_in_zeus() {
+    let tmp = Temp::new("answers");
+    let exe = tmp.file("zeus-in-zeus");
+    let out = zeus(&["build", "compiler/main.zs", "-o", &exe]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let odd = "test(\"leaves\") do\n  exit(3)\nend\n\nit(\"says much\") do\n  System.warn(\"a word\")\n  \
+               print(\"é\\ttab\")\n  throw \"two\\nlines\"\nend\n\ndef deep(n: Int) -> Int\n  deep(n + 1) + 1\nend\n\n\
+               test(\"goes too deep\") do\n  print(deep(0))\nend\n";
+    for (file, source) in [
+        ("with space/odd.zs", odd),
+        ("with space/target/no.zs", odd),
+        (".hidden/no.zs", odd),
+        // In the order of a folder, `a` comes before `a.zs`.
+        ("a/z.zs", "test(\"a\") do\n  assert(true)\nend\n"),
+        ("a.zs", "test(\"a\") do\n  assert(true)\nend\n"),
+        ("bad.zs", "test(\"a\") do\n  assert(x)\nend\n"),
+    ] {
+        std::fs::create_dir_all(Path::new(&tmp.file(file)).parent().unwrap()).unwrap();
+        std::fs::write(tmp.file(file), source).unwrap();
+    }
+    let all = tmp.0.to_string_lossy().into_owned();
+    let run = |exe: &str, args: &[&str]| {
+        let mut zeus = Command::new(exe);
+        zeus.current_dir(env!("CARGO_MANIFEST_DIR")).env("XDG_CACHE_HOME", env!("CARGO_TARGET_TMPDIR"));
+        let out = zeus.env("ZEUS_OWN", root("src")).args(args).output().unwrap();
+        // How long it took changes each time.
+        let plain = |line: &str| {
+            let line = line.rsplit_once(", in ").filter(|(_, ms)| ms.ends_with(" ms")).map_or(line, |(line, _)| line);
+            let mut parts = line.split("\"ms\":");
+            let first = parts.next().unwrap_or("").to_string();
+            parts.fold(first, |all, part| all + part.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.'))
+        };
+        let said = text(&out.stdout) + "== errors\n" + &text(&out.stderr);
+        (said.lines().map(plain).collect::<Vec<_>>().join("\n"), out.status.code())
+    };
+    let commands: [&[&str]; 24] = [
+        &["test", "tests/units"],
+        &["test", "tests/units", "-O0", "--jobs", "3"],
+        &["test", "tests/units/", "--json"],
+        &["test", "tests/units/passes.zs", "--filter", "half", "--jobs", "1"],
+        &["test", "tests/units", "--filter", "nothing like this"],
+        &["test", "tests/bad/tests.zs"],
+        &["test", "tests/bad/tests.zs", "--json"],
+        &["test", &all],
+        &["test", &all, "--json"],
+        &["test", "nofile.zs"],
+        &["test", "--jobs", "0"],
+        &["test", "--jobs"],
+        &["check", "examples/tour.zs", "--filter", "a"],
+        &["check", "tests/bad/imports.zs"],
+        &["check", "tests/bad/imports.zs", "--json"],
+        &["context", "examples/tour.zs", "length"],
+        &["context", "tests/run/methods.zs", "Ball.shake", "--json"],
+        &["context", "examples/tour.zs", "nothere"],
+        &["context", "tests/bad/imports.zs", "a"],
+        &["fix", "nofile.zs"],
+        &["fix"],
+        &["fmt", "--check", "examples/tour.zs", "nofile.zs"],
+        &["run", "tests/bad/imports.zs"],
+        &["build", "examples/tour.zs", "-o", &all],
+    ];
+    for args in commands {
+        let (want, got) = (run(env!("CARGO_BIN_EXE_zeus"), args), run(&exe, args));
+        same(&args.join(" "), &got.0, &want.0).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(got.1, want.1, "{args:?}");
+    }
+    // A correction goes to the file that needs it, and the rest is left alone.
+    let fixed = [env!("CARGO_BIN_EXE_zeus"), &exe].map(|exe| {
+        let f = tmp.file("push.zs");
+        std::fs::copy(root("tests/bad/escape_push.zs"), &f).unwrap();
+        (run(exe, &["fix", &f]), read(&f))
+    });
+    assert!(fixed[0] == fixed[1] && fixed[1].1.contains("push_copy"), "{fixed:?}");
+}
+
 #[test]
 fn runs_the_examples() {
     for name in ["tour", "torture"] {

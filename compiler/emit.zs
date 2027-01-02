@@ -130,10 +130,10 @@ def add_or_find(g: Gen, looked: Looked, h: String, hash: Int, key: String, from:
   new = label(g, "new")
   stop = label(g, "end")
   where = slot(g, "ptr")
-  found = tmp(g, "icmp ne ptr #{looked.entry}, null")
+  found = tmp(g, "icmp ne ptr #{g.names[looked.entry]}, null")
   branch(g, found, there, new)
   open_label(g, there)
-  p = pair_field(g, type_of(g, hash), looked.entry, 2)
+  p = pair_field(g, type_of(g, hash), g.names[looked.entry], 2)
   put(g, "store ptr #{p}, ptr #{where}")
   jump(g, stop)
   open_label(g, new)
@@ -147,7 +147,7 @@ end
 # The pair of a key, or null, which may be known.
 def look_pair(g: Gen, h: String, hash: Int, key: String, from: Int) -> String
   l = g.looked[0]
-  return l.entry if l.hash >= 0 and alike?(g.m, l.hash, hash) and alike?(g.m, l.key, from)
+  return g.names[l.entry] if l.hash >= 0 and alike?(g.m, l.hash, hash) and alike?(g.m, l.key, from)
 
   find_pair(g, h, type_of(g, hash), key)
 end
@@ -187,7 +187,7 @@ end
 # whole struct.
 def address(g: Gen, e: Int) -> Address?
   match form(g, e)
-    TForm.Var(v) => Address.new(g.vars[v], false),
+    TForm.Var(v) => Address.new(where_is(g, v), false),
     TForm.Index(a, i) => begin
       x = value(g, a)
       k = value(g, i)
@@ -234,12 +234,12 @@ def _value(g: Gen, e: Int) -> String
     TForm.Bool(yes) => yes.to_s,
     TForm.Str(text) => begin
       name = _constant(g)
-      g.globals.push("#{name} = private unnamed_addr constant [#{text.bytesize} x i8] #{quoted_bytes(text, false)}\n")
+      add(g.globals, "#{name} = private unnamed_addr constant [#{text.bytesize} x i8] #{quoted_bytes(text, false)}\n")
       "{ ptr #{name}, i64 #{text.bytesize} }"
     end
     TForm.Var(v) => begin
-      x = read_mem(g, ty, g.vars[v], "")
-      most = g.sure[g.sure.length - 1].narrow.get(v, -1)
+      x = read_mem(g, ty, where_is(g, v), "")
+      most = g.sure.narrow.get(v, -1)
       if most >= 0
         fits = tmp(g, "icmp ule i64 #{x}, #{most}")
         put(g, "call void @llvm.assume(i1 #{fits})")
@@ -372,7 +372,7 @@ def _array(g: Gen, e: Int, items: Int[]) -> String
     vals = items.map { |x| _in_table(g, x) }
     list = "[#{vals.length} x #{mem(g, t)}]"
     name = _constant(g)
-    g.globals.push("#{name} = private unnamed_addr constant #{list} [#{vals.join(", ")}]\n")
+    add(g.globals, "#{name} = private unnamed_addr constant #{list} [#{vals.join(", ")}]\n")
     a = new_array(g, vals.length.to_s, t, e)
     data = header(g, a, 0)
     size = "ptrtoint (ptr getelementptr (#{list}, ptr null, i64 1) to i64)"

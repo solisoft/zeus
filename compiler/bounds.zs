@@ -41,10 +41,11 @@ struct Bounds
   # To look at what the functions of the program give.
   calls: Bool
   # The variables that a turn sets, when all their values have bounds: where each
-  # is in the two after that, its size and what this needs.
+  # is in `sizes`, and its size. This needs the `needs` between two of `ends`.
   set: Hash<Int, Int>
   sizes: Size[]
-  needs: VarSize[][]
+  needs: VarSize[]
+  ends: Int[]
   # How many times a turn sets each. A loop counts one more.
   sets: Hash<Int, Int>
   in_loop: Bool
@@ -54,7 +55,7 @@ struct Bounds
 end
 
 def _bounds(m: Module, given: Int, most: Int) -> Bounds
-  Bounds.new(m, false, {}, [], [], {}, false, given, most)
+  Bounds.new(m, false, {}, [], [], [0], {}, false, given, most)
 end
 
 # `values` has what the turns give to whole variables. The number `counts` goes no
@@ -64,7 +65,7 @@ def read_bounds(m: Module, counts: Int, sets: Hash<Int, Int>, values: VarValue[]
   for v in sets
     mine[v] = sets[v] if v != counts
   end
-  b = Bounds.new(m, true, {}, [], [], mine, true, -1, 0)
+  b = Bounds.new(m, true, {}, [], [], [0], mine, true, -1, 0)
   # Each time, some have bounds because others do.
   more = true
   while more
@@ -95,7 +96,10 @@ def read_bounds(m: Module, counts: Int, sets: Hash<Int, Int>, values: VarValue[]
 
       vars.push(VarSize.new(v, size))
       b.sizes.push(size)
-      b.needs.push(vars)
+      for x in vars
+        b.needs.push(x)
+      end
+      b.ends.push(b.needs.length)
       new.push(v)
     end
     for i in 0...new.length
@@ -137,11 +141,15 @@ def narrow_ones(b: Bounds) -> VarSize[]
     size = b.sizes[i]
     next unless size.up and size.most > 0xffff and size.most <= 0xffffffff
 
-    for x in b.needs[i]
-      all.push(x)
-    end
+    _add_needs(b, i, all)
   end
   all
+end
+
+def _add_needs(b: Bounds, i: Int, all: VarSize[])
+  for k in b.ends[i]...b.ends[i + 1]
+    all.push(b.needs[k])
+  end
 end
 
 def _size(b: Bounds, e: Int, vars: VarSize[]) -> Size
@@ -229,9 +237,7 @@ def _look_var(b: Bounds, v: Int, ty: Int, vars: VarSize[]) -> Size?
 
   i = b.set.get(v, -1)
   if i >= 0
-    for x in b.needs[i]
-      vars.push(x)
-    end
+    _add_needs(b, i, vars)
     return b.sizes[i]
   end
   return nil if b.sets.has_key(v)

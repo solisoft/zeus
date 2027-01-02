@@ -61,16 +61,16 @@ How long does a very long program take to compile? This one has 500,000 lines in
 | | Zeus 1.4.1 | Zeus | Zeus in Zeus | Rust, 1 crate | Rust, 16 crates |
 |---|---:|---:|---:|---:|---:|
 | Check only | 5.8 s | 1.3 s | 0.6 s | 24.0 s | 3.1 s |
-| First build, not optimised | 13.9 s | 6.2 s | 6.3 s | 39.5 s | 7.1 s |
-| After an edit | 12.4 s | 3.2 s | 2.8 s | 9.0 s | 0.8 s |
-| First build, optimised | 27.9 s | 19.7 s | 20.4 s | 60.0 s | 27.3 s |
+| First build, not optimised | 13.9 s | 6.4 s | 5.2 s | 39.5 s | 7.1 s |
+| After an edit | 12.4 s | 3.2 s | 1.9 s | 9.0 s | 0.8 s |
+| First build, optimised | 27.9 s | 19.6 s | 18.4 s | 60.0 s | 27.3 s |
 
 Seconds on the clock, the best of two runs on 16 threads. "Zeus" is the source that comes after 1.4.1, and "Zeus in Zeus" is [the compiler written in Zeus](/docs/internals#a-compiler-in-zeus), which you do not install.
 
 - **After an edit, 16 crates of Rust are the fastest.** Cargo only looks at the crate that changed, and keeps what rustc knew of it. Zeus reads and checks the whole program each time, then compiles the part that changed.
 - **Most of an optimised build is LLVM**, in both languages. It takes 231 s of processor in Zeus, and 339 to 385 in Rust.
 - **Zeus 1.4.1 compared each name with all the functions.** With 20,000 lines nobody sees it: both versions check them in 0.05 s.
-- **Memory**: the largest process of an optimised build takes 0.9 GB in Zeus, and 4.8 in Rust with one crate. With 16 crates it takes 0.4, and several run at once. The compiler in Zeus takes 3.9, because it frees nothing before its end.
+- **Memory**: the largest process of an optimised build takes 0.9 GB in Zeus, and 4.8 in Rust with one crate. With 16 crates it takes 0.4, and several run at once. The compiler in Zeus takes 1.0.
 
 A program made by a script says nothing of yours: this one has no dependencies, no macros of its own and hardly any generic function, and they often take a large part of the time in Rust.
 

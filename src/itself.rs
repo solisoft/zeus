@@ -797,6 +797,52 @@ fn around_text(path: &Path) -> String {
     diags.iter().map(diag).collect()
 }
 
+/// `zeus context` says the same of every function.
+#[test]
+fn explains_like_the_one_in_zeus() {
+    let own = root("src");
+    compare(&made("contexts"), &["contexts", own.to_str().unwrap()], &samples(|_, _| Vec::new()), contexts_text);
+}
+
+/// What `main.zs` writes for `contexts`: that of every function, or the mistakes.
+fn contexts_text(path: &Path) -> String {
+    let (src, mut prog, diags) = source::load(path.to_str().unwrap(), &Default::default()).unwrap();
+    crate::tests::keep(&mut prog);
+    let checked = if diags.is_empty() { crate::check::check_types(&src, &prog) } else { Err(diags) };
+    let m = match checked {
+        Ok(m) => m,
+        Err(all) => return all.iter().map(diag).collect(),
+    };
+    let here = m.fns.iter().filter(|f| !src.files[src.file(f.span.start)].own);
+    let one = |f: &crate::ir::Func| {
+        [false, true]
+            .map(|json| crate::context::context(&m, &src, &f.name, json).unwrap_or(format!("no function {}\n", f.name)))
+    };
+    here.flat_map(one).collect::<Vec<_>>().join("== function\n")
+}
+
+/// `zeus fix` corrects the same, in the programs with mistakes.
+#[test]
+fn corrects_like_the_one_in_zeus() {
+    let all = samples(|text, count| {
+        let count = if text.contains("import \"") { 0 } else { count.div_ceil(2) };
+        (0..count).map(|seed| (format!("altered {seed}"), altered(text, seed))).collect()
+    });
+    let own = root("src");
+    compare(&made("fixed"), &["fixed", own.to_str().unwrap()], &all, fixed_text);
+}
+
+/// What `main.zs` writes for `fixed`: the files that change, and the mistakes left.
+fn fixed_text(path: &Path) -> String {
+    let mut edited = source::Edited::new();
+    let ((_, left), _) = crate::fix(path.to_str().unwrap(), &mut edited).unwrap();
+    let mut texts: Vec<String> = edited.into_values().collect();
+    texts.sort();
+    // The one in Zeus does not know yet what the graphics card refuses.
+    let left: String = left.err().iter().flatten().filter(|d| d.code != "E0217").map(diag).collect();
+    texts.join("== file\n") + "== left\n" + &left
+}
+
 /// The compiler in Zeus makes the files that this one makes, byte by byte. The first
 /// of them is itself.
 #[test]

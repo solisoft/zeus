@@ -12,6 +12,8 @@
 #   ./zeus-in-zeus typed FOLDER FILE.zs...
 #   ./zeus-in-zeus ir FOLDER HOW FILE.zs...
 #   ./zeus-in-zeus around FOLDER FILE.zs...
+#   ./zeus-in-zeus contexts FOLDER FILE.zs...
+#   ./zeus-in-zeus fixed FOLDER FILE.zs...
 import "./diag.zs"
 import "./lexer.zs"
 import "./layout.zs"
@@ -30,10 +32,12 @@ import "./c_side.zs"
 import "./page.zs"
 import "./host.zs"
 import "./build.zs"
+import "./context.zs"
+import "./tests.zs"
 
 # Writes the mistakes on the error output, for a person.
 def report(s: Sources, diags: Diag[])
-  System.warn(render_all(s, diags, false))
+  System.warn(render_all(s, diags, in_colors?(2)))
   many = "s"
   many = "" if diags.length == 1
   System.warn("#{diags.length} error#{many}")
@@ -121,14 +125,14 @@ struct Front
 end
 
 def front(file: String, own: String, tested: Bool) -> Front
-  l = load(file, own)
+  front_with(file, own, tested, {})
+end
+
+def front_with(file: String, own: String, tested: Bool, edited: Hash<String, String>) -> Front
+  l = load(file, own, edited)
   return Front.new(l.src, new_module(), l.diags) unless l.diags.empty?
 
-  if tested
-    for t in l.prog.tests
-      l.prog.fns.push(t.run)
-    end
-  end
+  keep_tests(l.prog) if tested
   done = check(l.src, l.tree, l.prog)
   Front.new(l.src, done.m, done.diags)
 end
@@ -160,7 +164,14 @@ def show_ir(file: String, own: String, how: String[]) -> String
     threads: threads,
     arm: how.includes?("aarch64")
   )
-  return units(f.m, f.src, opts).join("== unit\n") if how.includes?("units")
+  if how.includes?("units")
+    c = units(f.m, f.src, opts)
+    let all: String[] = []
+    for i in 0...unit_count(c)
+      all.push(unit_text(c, i))
+    end
+    return all.join("== unit\n")
+  end
 
   generate(f.m, f.src, opts)
 end
@@ -179,6 +190,62 @@ def show_around(file: String, own: String) -> String
   out.join("== part\n")
 end
 
+# The context of every function, for a person and for a tool, or the mistakes of a
+# program.
+def show_contexts(file: String, own: String) -> String
+  f = front(file, own, true)
+  return f.diags.map { |d| show_diag(d) }.join("") unless f.diags.empty?
+
+  let out: String[] = []
+  for g in f.m.fns
+    next if f.src.files[file_at(f.src, g.at.start)].own
+
+    for json in [false, true]
+      out.push(context(f.m, f.src, g.name, json) ?? "no function #{g.name}\n")
+    end
+  end
+  out.join("== function\n")
+end
+
+# Applies the safe corrections of one pass, the last one first so that the places of
+# the others stay true. How many are there?
+def apply_fixes(src: Sources, diags: Diag[], edited: Hash<String, String>) -> Int
+  let fixes: Fix[] = []
+  for d in diags
+    fix = d.fix
+    fixes.push(fix) if fix != nil and fix.safe
+  end
+  limit = src.text.bytesize
+  last = -1
+  n = 0
+  for fix in fixes.sort_by { |x| -x.start }
+    next if fix.stop > limit
+
+    file = file_at(src, fix.start)
+    path = src.files[file].path
+    # It can be the text of an earlier pass.
+    edited[path] = source_text(src, file) if file != last
+    last = file
+    from = src.files[file].start
+    text = edited[path]
+    after = text.byteslice(fix.stop - from, text.bytesize - (fix.stop - from))
+    edited[path] = text.byteslice(0, fix.start - from) + fix.text + after
+    limit = fix.start
+    n += 1
+  end
+  n
+end
+
+# The files of a program that `zeus fix` changes, and the mistakes that are left.
+def show_fixed(file: String, own: String) -> String
+  let edited: Hash<String, String> = {}
+  f = front_with(file, own, true, edited)
+  while apply_fixes(f.src, f.diags, edited) > 0
+    f = front_with(file, own, true, edited)
+  end
+  edited.values.sort.join("== file\n") + "== left\n" + f.diags.map { |d| show_diag(d) }.join("")
+end
+
 # ---- the commands -----------------------------------------------------------
 
 const _USAGE = "zeus — a compiled sibling of Soli for low-level work
@@ -189,11 +256,21 @@ const _USAGE = "zeus — a compiled sibling of Soli for low-level work
                                    header and a JSON manifest beside it
   zeus build FILE.zs --wasm        compile to WebAssembly, with a JavaScript
                                    module beside it that loads it
+  zeus test [PATH...]              run the tests of these files and folders,
+                                   or of all that is in this one
   zeus check FILE.zs [--json]      report errors, without compiling
+  zeus fix FILE.zs                 apply the corrections that are safe
   zeus fmt FILE.zs... [--check]    put spaces, indentation and empty lines in
                                    order, or only name the files to change
+  zeus context FILE.zs NAME [--json]
+                                   what is needed to change one function
 
-Options of run and build:
+Options of test:
+  --filter TEXT   only the tests whose name has this text
+  --jobs N        how many run at the same time (one for each core)
+  --json          what happened, for a tool
+
+Options of run, build and test:
   --wrap       integer overflow wraps instead of stopping the program
   --native     use every instruction of this processor (not portable)
   -g           keep the lines and the variables for a debugger or a profiler
@@ -208,6 +285,8 @@ struct Command
   # The options that were there.
   on: String[]
   out: String?
+  filter: String?
+  jobs: String?
   # What `zeus run` gives to the program.
   given: String[]
 end
@@ -219,6 +298,8 @@ def command_of(args: String[]) -> Command
   let words: String[] = []
   let on: String[] = []
   let out: String? = nil
+  let filter: String? = nil
+  let jobs: String? = nil
   of_run = _OF_RUN.split(" ")
   switches = _SWITCHES.split(" ")
   i = 0
@@ -229,12 +310,17 @@ def command_of(args: String[]) -> Command
       # What follows the file is for the program, from the first word that is not
       # an option of `zeus`. After `--`, everything is.
       i -= 1 if a != "--"
-      return Command.new(words, on, out, args.slice(i))
+      return Command.new(words, on, out, filter, jobs, args.slice(i))
     end
-    if a == "-o"
-      throw "`-o` needs a file name" if i >= args.length
+    if a == "-o" or a == "--filter" or a == "--jobs"
+      needs = {"-o": "a file name", "--filter": "a text", "--jobs": "a number"}
+      throw "`#{a}` needs #{needs[a]}" if i >= args.length
 
-      out = args[i]
+      case a
+      when "-o" then out = args[i]
+      when "--filter" then filter = args[i]
+      else jobs = args[i]
+      end
       i += 1
     elsif of_run.includes?(a) or switches.includes?(a)
       on.push(a)
@@ -244,23 +330,23 @@ def command_of(args: String[]) -> Command
       words.push(a)
     end
   end
-  Command.new(words, on, out, [])
+  Command.new(words, on, out, filter, jobs, [])
 end
 
 def _own -> String
   getenv("ZEUS_OWN") ?? "src"
 end
 
-def _front_of(file: String, tested: Bool) -> Front
+def _front_of(file: String, tested: Bool, edited: Hash<String, String>) -> Front
   try
-    return front(file, _own(), tested)
+    return front_with(file, _own(), tested, edited)
   catch e
     throw "cannot read #{file}: #{e}"
   end
 end
 
 def _check(file: String, json: Bool) -> Int
-  all = _front_of(file, true)
+  all = _front_of(file, true, {})
   if json
     print(to_json(all.src, all.diags))
   elsif not all.diags.empty?
@@ -271,6 +357,40 @@ def _check(file: String, json: Bool) -> Int
   1
 end
 
+def _fix(file: String) -> Int
+  let edited: Hash<String, String> = {}
+  f = _front_of(file, true, edited)
+  total = 0
+  while true
+    n = apply_fixes(f.src, f.diags, edited)
+    break if n == 0
+
+    total += n
+    f = _front_of(file, true, edited)
+  end
+  edited.each { |path, text| write_file(path, text) }
+  many = "s"
+  many = "" if total == 1
+  print("#{total} correction#{many} applied")
+  return 0 if f.diags.empty?
+
+  report(f.src, f.diags)
+  1
+end
+
+def _context(file: String, name: String, json: Bool) -> Int
+  f = _front_of(file, true, {})
+  unless f.diags.empty?
+    report(f.src, f.diags)
+    return 1
+  end
+  text = context(f.m, f.src, name, json)
+  throw "there is no function `#{name}` in #{file}" if text == nil
+
+  print(text.rstrip)
+  0
+end
+
 # `zeus run` and `zeus build`.
 def _compile(c: Command) -> Int
   file = c.words[1]
@@ -279,21 +399,14 @@ def _compile(c: Command) -> Int
   if wasm and (c.words[0] == "run" or lib or c.on.includes?("--native"))
     throw "`--wasm` is an option of `zeus build`, without `--lib` or `--native`"
   end
-  f = _front_of(file, false)
+  f = _front_of(file, false, {})
   unless f.diags.empty?
     report(f.src, f.diags)
     return 1
   end
   throw "the compiler in Zeus has no code for the graphics card yet" if f.m.loops.any? { |p| p.card }
 
-  opts = Wanted.new(
-    own: _own(),
-    overflow: not c.on.includes?("--wrap"),
-    native: c.on.includes?("--native"),
-    lib: lib and c.words[0] == "build",
-    debug: c.on.includes?("-g"),
-    fast: not c.on.includes?("-O0")
-  )
+  opts = _wanted(c, lib and c.words[0] == "build")
   h = host_for(opts.own)
   try
     return _compile_on(h, c, f, opts, wasm)
@@ -339,6 +452,37 @@ def _compile_on(h: Host, c: Command, f: Front, opts: Wanted, wasm: Bool) -> Int
   0
 end
 
+def _test(c: Command) -> Int
+  for a in ["--lib", "--wasm", "--emit-ir", "--check"]
+    throw "`zeus test` does not have this option\n\n#{_USAGE}" if c.on.includes?(a)
+  end
+  throw "`zeus test` does not have this option\n\n#{_USAGE}" if c.out != nil
+
+  jobs = 0
+  text = c.jobs
+  if text != nil
+    jobs = text.to_i if text.bytes.all? { |b| b >= 48 and b <= 57 }
+    throw "`--jobs` needs a number from 1" if jobs == 0
+  end
+  paths = c.words.slice(1)
+  paths = ["."] if paths.empty?
+  return 0 if run_tests(TestsAsked.new(paths, c.filter, jobs, c.on.includes?("--json")), _wanted(c, false))
+
+  1
+end
+
+# How to compile, by the options.
+def _wanted(c: Command, lib: Bool) -> Wanted
+  Wanted.new(
+    own: _own(),
+    overflow: not c.on.includes?("--wrap"),
+    native: c.on.includes?("--native"),
+    lib: lib,
+    debug: c.on.includes?("-g"),
+    fast: not c.on.includes?("-O0")
+  )
+end
+
 # Shows each of these programs, for the tests.
 def _show_all(files: String[], show_one: Fn(String) -> String) -> Int
   for file in files
@@ -368,13 +512,21 @@ def run(args: String[]) -> Int
   when "tree" then return _show_all(files, fn(f) show(File.read(f)))
   when "typed" then return _show_all(files.slice(1), fn(f) show_typed(f, files[0]))
   when "around" then return _show_all(files.slice(1), fn(f) show_around(f, files[0]))
+  when "contexts" then return _show_all(files.slice(1), fn(f) show_contexts(f, files[0]))
+  when "fixed" then return _show_all(files.slice(1), fn(f) show_fixed(f, files[0]))
   when "ir" then return _show_all(files.slice(2), fn(f) show_ir(f, files[0], files[1].split(",")))
   end
-  known = ["run", "build", "check", "fmt"].includes?(w[0])
+  known = ["run", "build", "test", "check", "fix", "fmt", "context"].includes?(w[0])
   throw "unknown command `#{w[0]}`\n\n#{_USAGE}" unless known
+  return _test(c) if w[0] == "test"
+  throw "`--filter` and `--jobs` are options of `zeus test`" if c.filter != nil or c.jobs != nil
   throw "`zeus #{w[0]}` needs a file" if files.empty?
   return fmt(files, c.on.includes?("--check")) if w[0] == "fmt"
-  throw "wrong number of arguments for `zeus #{w[0]}`\n\n#{_USAGE}" if files.length > 1
+  wanted = 1
+  wanted = 2 if w[0] == "context"
+  throw "wrong number of arguments for `zeus #{w[0]}`\n\n#{_USAGE}" if files.length != wanted
+  return _context(files[0], files[1], c.on.includes?("--json")) if w[0] == "context"
+  return _fix(files[0]) if w[0] == "fix"
   return _check(files[0], c.on.includes?("--json")) if w[0] == "check"
 
   _compile(c)

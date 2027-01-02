@@ -40,7 +40,7 @@ end
 
 # Runs some lines of `sh`, whose first argument is the folder of the build. What
 # they write is in its file `said`.
-def _sh(folder: String, lines: String, words: String[]) -> Int
+def run_lines(folder: String, lines: String, words: String[]) -> Int
   command = ["sh", "-c", "{ #{lines}\n} > \"$1/said\" 2>&1", "sh", folder]
   System.status(command + words)
 end
@@ -49,7 +49,7 @@ end
 def new_host(sources: String[]) -> Host
   folder = "#{getenv("TMPDIR") ?? "/tmp"}/zeus-#{any_name()}"
   mkdir_p(folder)
-  _sh(folder, _ASK, [])
+  run_lines(folder, _ASK, [])
   said = File.lines(folder + "/said")
   clang = ""
   clang = said[2] if said.length > 2
@@ -67,6 +67,14 @@ def new_host(sources: String[]) -> Host
   end
   cache += "/zeus" unless cache.empty?
   Host.new(folder, said[0], said[1], clang, cache, base, [])
+end
+
+# Whether the output 1 or the error output 2 is read in colors: by a person, who did
+# not ask for none (https://no-color.org).
+def in_colors?(output: Int) -> Bool
+  return false if (getenv("NO_COLOR") ?? "") != "" or getenv("TERM") == "dumb"
+
+  System.status(["test", "-t", output.to_s]) == 0
 end
 
 # Removes the folder of the build. What the build has used is kept for some time
@@ -101,7 +109,7 @@ end
 def kept_file?(h: Host, path: String) -> Bool
   return false if path.empty? or not File.is_file(path)
 
-  h.used.push(path)
+  h.used.push_copy(path)
   true
 end
 
@@ -183,18 +191,20 @@ end
 
 # Runs clang once for each of these lists of words, on all the processors.
 def clangs(h: Host, all: String[][])
-  return if all.empty?
+  clang_lines(h, all.map { |words| clang_line(words) })
+end
+
+# These words on a line, as `xargs` reads them, and clang in a file.
+def clang_line(words: String[]) -> String
+  words.map { |w| xargs_word(w) }.join(" ") + "\n"
+end
+
+def clang_lines(h: Host, lines: String[])
+  return if lines.empty?
   throw _no_clang(h) if h.clang.empty?
 
-  let code = 0
-  if all.length == 1
-    code = _sh(h.folder, "shift; clang \"$@\"", all[0])
-  else
-    lines = all.map { |words| words.map { |w| _word(w) }.join(" ") + "\n" }
-    File.write(h.folder + "/clangs", lines.join(""))
-    code = _sh(h.folder, _CLANGS, [])
-  end
-  return if code == 0
+  File.write(h.folder + "/clangs", lines.join(""))
+  return if run_lines(h.folder, _CLANGS, []) == 0
 
   said = File.read(h.folder + "/said")
   if said.includes?("No available targets are compatible with triple \"wasm32")
@@ -205,7 +215,7 @@ def clangs(h: Host, all: String[][])
 end
 
 # A word as `xargs` reads it.
-def _word(text: String) -> String
+def xargs_word(text: String) -> String
   out = ""
   from = 0
   for i in 0...text.bytesize

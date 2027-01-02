@@ -90,7 +90,7 @@ def write_function(g: Gen, id: Int) -> Written
   for i in 0...f.params.length
     # Without a position, so a breakpoint on the function comes after.
     g.now[0].here = -1
-    write_mem(g, f.params[i].ty, "%a#{i}", g.vars[i], "")
+    write_mem(g, f.params[i].ty, "%a#{i}", where_is(g, i), "")
     mark(g, f.at.start)
     show_var(g, i, f.at)
   end
@@ -101,16 +101,17 @@ def write_function(g: Gen, id: Int) -> Written
     _make_kept(g, k.value)
     show_var(g, k.field, f.vars[k.field].at)
   end
-  store_params = _cut(g.body, 0)
+  store_params = cut(g.body, 0)
+  g.now[0].lines = 0
   write_lines(g, f.body)
   unless g.now[0].done
     mark(g, stop)
     put(g, of_two(f.ret == VOID, "ret void", "unreachable"))
   end
-  blocks = _cut(g.blocks, 0)
-  lines = g.body.length
-  body = _cut(g.body, 0)
-  slots = _cut(g.slots, 0)
+  blocks = cut(g.blocks, 0)
+  lines = g.now[0].lines
+  body = cut(g.body, 0)
+  slots = cut(g.slots, 0)
   if id + 1 == m.fns.length
     return _written(g, "\ndefine hidden void @zs_main(ptr %arena) #{attrs} {\nentry:\n#{slots}#{body}}\n#{blocks}", "")
   end
@@ -120,7 +121,7 @@ def write_function(g: Gen, id: Int) -> Written
     mark(g, f.at.start)
     _stack_check(g, f.at)
   end
-  check = _cut(g.body, 0)
+  check = cut(g.body, 0)
   # Its slots come with the others, and it has none.
   let list: String[] = []
   for i in 0...f.params.length
@@ -162,17 +163,8 @@ def write_function(g: Gen, id: Int) -> Written
 end
 
 def _written(g: Gen, code: String, bridge: String) -> Written
-  globals = _cut(g.globals, 0) + _cut(g.debug.nodes, 0)
+  globals = cut(g.globals, 0) + cut(g.debug.nodes, 0)
   Written.new(code, bridge, globals, code.count("\n"))
-end
-
-# The lines from one on, which leave the list.
-def _cut(all: String[], from: Int) -> String
-  text = all.slice(from).join("")
-  while all.length > from
-    all.pop
-  end
-  text
 end
 
 def _start_function(g: Gen, id: Int, f: TFn)
@@ -185,21 +177,23 @@ def _start_function(g: Gen, id: Int, f: TFn)
   now.next = 0
   now.done = false
   now.here = -1
+  now.lines = 0
   now.ret = f.ret
   now.arenas = 0
   now.loops = 0
   now.tries = false
-  now.slot = ""
+  now.slot = -1
   now.used = 0
   g.now[0] = now
+  g.names.clear
   g.arenas.clear
   g.vars.clear
   for v in 0...f.vars.length
     k = f.keeps.find { |one| one.field == v }
     if k == nil
-      g.vars.push(slot(g, mem(g, f.vars[v].ty)))
+      g.vars.push(named(g, slot(g, mem(g, f.vars[v].ty))))
     else
-      g.vars.push(kept_value(g.m.fns[k.value]))
+      g.vars.push(named(g, kept_value(g.m.fns[k.value])))
     end
   end
 end
@@ -342,16 +336,16 @@ def write_inner(g: Gen, body: Int[], params: Int[], ret: Int, mine: Bool[], at: 
   for v in taken
     if given[v]
       t = mem(g, f.vars[v].ty)
-      held.push(Held.new(t, tmp(g, "load #{t}, ptr #{g.vars[v]}")))
+      held.push(Held.new(t, tmp(g, "load #{t}, ptr #{where_is(g, v)}")))
     else
-      held.push(Held.new("ptr", g.vars[v]))
+      held.push(Held.new("ptr", where_is(g, v)))
     end
   end
   # Where the value of a `return` goes: in the function, not in a `try` around.
   back = ""
   if what == TRY and g.now[0].ret != VOID
-    back = g.now[0].slot
-    back = slot(g, mem(g, g.now[0].ret)) if back == ""
+    back = slot(g, mem(g, g.now[0].ret)) if g.now[0].slot < 0
+    back = g.names[g.now[0].slot] if g.now[0].slot >= 0
     held.push(Held.new("ptr", back))
   end
   list = "{ #{held.map { |h| h.ty }.join(", ")} }"
@@ -370,7 +364,7 @@ def write_inner(g: Gen, body: Int[], params: Int[], ret: Int, mine: Bool[], at: 
   now.arenas = g.arenas.length
   now.loops = g.loops.length
   now.tries = what == TRY
-  now.slot = ""
+  now.slot = -1
   now.used = 0
   now.ret = ret if what != TRY
   now.here = -1
@@ -389,17 +383,17 @@ def write_inner(g: Gen, body: Int[], params: Int[], ret: Int, mine: Bool[], at: 
     _take(g, taken[i], i + 1, list, given[taken[i]], at, what)
   end
   for v in 0...count
-    g.vars[v] = slot(g, mem(g, f.vars[v].ty)) if used[v] and mine[v]
+    g.vars[v] = named(g, slot(g, mem(g, f.vars[v].ty))) if used[v] and mine[v]
   end
   if back != ""
     p = tmp(g, "getelementptr #{list}, ptr %env, i32 0, i32 #{taken.length + 1}")
-    g.now[0].slot = tmp(g, "load ptr, ptr #{p}")
+    g.now[0].slot = named(g, tmp(g, "load ptr, ptr #{p}"))
   end
   let taking: String[] = []
   for i in 0...params.length
     v = params[i]
     taking.push(", #{reg(g, f.vars[v].ty)} %a#{i}")
-    write_mem(g, f.vars[v].ty, "%a#{i}", g.vars[v], "")
+    write_mem(g, f.vars[v].ty, "%a#{i}", where_is(g, v), "")
     show_var(g, v, at)
   end
   write_block(g, body)
@@ -418,8 +412,8 @@ def write_inner(g: Gen, body: Int[], params: Int[], ret: Int, mine: Bool[], at: 
   end
   with_arena = of_two(what == TURNS, ", ptr %arena", "")
   head = "\ndefine internal #{gives} #{name}(ptr %env#{with_arena}#{taking.join("")}) #{attrs} {\nentry:\n"
-  slots = _cut(g.slots, first_slot)
-  g.blocks.push("#{head}#{slots}#{_cut(g.body, first_line)}}\n")
+  slots = cut(g.slots, first_slot)
+  add(g.blocks, "#{head}#{slots}#{cut(g.body, first_line)}}\n")
   # It goes on where it was, but for what counts through all of it.
   now = g.now[0]
   outer.next = now.next
@@ -443,8 +437,8 @@ def _take(g: Gen, v: Int, i: Int, list: String, given: Bool, at: Span, what: Int
   if given or what == TURNS
     t = mem(g, var_ty(g, v))
     x = tmp(g, "load #{t}, ptr #{p}")
-    g.vars[v] = slot(g, t)
-    put(g, "store #{t} #{x}, ptr #{g.vars[v]}")
+    g.vars[v] = named(g, slot(g, t))
+    put(g, "store #{t} #{x}, ptr #{where_is(g, v)}")
     show_var(g, v, at)
     return
   end
@@ -454,7 +448,7 @@ def _take(g: Gen, v: Int, i: Int, list: String, given: Bool, at: Span, what: Int
     put(g, "store ptr #{p}, ptr #{where}")
     show_var_in(g, v, at, where, "DW_OP_deref")
   end
-  g.vars[v] = p
+  g.vars[v] = named(g, p)
 end
 
 # ---- try --------------------------------------------------------------------
@@ -463,7 +457,7 @@ end
 def give_back(g: Gen, v: String)
   now = g.now[0]
   if now.tries
-    write_mem(g, now.ret, v, now.slot, "") if v != "" and now.slot != ""
+    write_mem(g, now.ret, v, g.names[now.slot], "") if v != "" and now.slot >= 0
     _answer(g, _RETURNS)
     return
   end
@@ -492,7 +486,9 @@ def leave_loop(g: Gen, stop: Bool)
   end
   l = g.loops[g.loops.length - 1]
   close_arenas(g, l.arenas)
-  jump(g, of_two(stop, l.stop, l.next))
+  to = l.next
+  to = l.stop if stop
+  jump(g, g.names[to])
 end
 
 def write_try(g: Gen, s: Int)
@@ -511,7 +507,7 @@ def write_try(g: Gen, s: Int)
       if var >= 0
         message = tmp(g, "load %str, ptr #{failure}")
         show_var(g, var, at)
-        put(g, "store %str #{message}, ptr #{g.vars[var]}")
+        put(g, "store %str #{message}, ptr #{where_is(g, var)}")
       end
       write_block(g, after_)
       jump(g, later)
