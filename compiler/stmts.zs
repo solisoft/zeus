@@ -14,6 +14,7 @@ import "./parallel.zs"
 import "./methods.zs"
 import "./json.zs"
 import "./asserts.zs"
+import "./notes.zs"
 
 def block(c: Checker, stmts: Int[]) -> Int[]
   open_scope(c)
@@ -128,7 +129,9 @@ def stmt(c: Checker, id: Int, out: Int[])
       end
       out.push(each(c, over, [name], false, body))
     end
-    StmtForm.Each(_, iter, indexed, vars, body) => _each_block(c, iter, indexed, vars, body, at, out),
+    StmtForm.Each(name, iter, indexed, vars, body) => begin
+      _each_block(c, iter, indexed, name_at(name), vars, body, at, out)
+    end
     StmtForm.Arena(body) => begin
       c.now[0].level += 1
       inside = block(c, body)
@@ -161,11 +164,21 @@ def _runs?(c: Checker, e: Int, t: Int) -> Bool
   changes_something?(c, t) or own?(c, expr_at(c, e))
 end
 
-def _each_block(c: Checker, iter: Int, indexed: Bool, vars: Name[], body: Int[], at: Span, out: Int[])
+def _each_block(
+  c: Checker,
+  iter: Int,
+  indexed: Bool,
+  name_at: Span,
+  vars: Name[],
+  body: Int[],
+  at: Span,
+  out: Int[]
+)
   over = present(c, expr(c, iter, NONE))
   ty = ty_of(c, over)
   name = "each"
   name = "each_with_index" if indexed
+  note_method(c, ty, name_at, name)
   what = ""
   shape = ""
   n = 1

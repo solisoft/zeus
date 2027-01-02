@@ -6,7 +6,7 @@ import "./sources.zs"
 import "./c_side.zs"
 
 # What a function does besides giving a value.
-def _words(e: Effects) -> String[]
+def effect_words(e: Effects) -> String[]
   let on: String[] = []
   on.push("prints") if e.prints
   on.push("allocates") if e.allocates
@@ -190,7 +190,7 @@ def context(m: Module, src: Sources, name: String, json: Bool) -> String?
 
   let out: String[] = []
   out.push("# in #{path}\n") if first > 0
-  effects = _words(e).join(", ")
+  effects = effect_words(e).join(", ")
   effects = "none" if effects.empty?
   out.push("# effects: #{effects}\n")
   out.push("# changes: #{changes.join(", ")}\n") unless changes.empty?

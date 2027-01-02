@@ -16,6 +16,7 @@ import "./stmts.zs"
 import "./blocks.zs"
 import "./lexer.zs"
 import "./json.zs"
+import "./notes.zs"
 
 # More would not help to understand the mistake.
 const _SHOWN = 3
@@ -103,11 +104,14 @@ def variant_value(c: Checker, s: Int, name: String, at: Span, args: Arg[], whole
     return bad(c, whole)
   end
   st = c.m.structs[s]
+  note_variant(c, s, k, at)
+  note_arguments(c, s, name, args)
   given = given_fields(c, st.variants[k].fields, "`#{st.name}.#{name}`", args, false, whole)
   build(c, s, name, given, whole)
 end
 
 def no_variant(c: Checker, s: Int, name: String, at: Span)
+  offer_made(c, "", s, name)
   st = c.m.structs[s]
   message = "`#{st.name}` has no variant `#{name}`"
   if method_of(c, struct_ty(c.m.types, s), name) >= 0
@@ -542,6 +546,7 @@ def _variant_pattern(
   end
   v = c.m.structs[s].variants[k]
   n = v.fields.length
+  note_variant(c, s, k, name_at(name))
   seen.tests.push(variant_test(c, value, k, at))
   return _shape(all, ShapeForm.Variant(s, k), _any(all, n)) if fields == nil
 

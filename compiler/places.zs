@@ -8,6 +8,7 @@ import "./state.zs"
 import "./exprs.zs"
 import "./kept.zs"
 import "./absent.zs"
+import "./notes.zs"
 
 enum Target
   Var(var: Int, path: Int[], ty: Int)
@@ -247,6 +248,7 @@ def _place_named(c: Checker, n: String, at: Span) -> Target
     err_help(c, "E0207", at, "`#{n}` is set by its loop", help)
     return Target.Bad
   end
+  note_variable(c, v, at)
   Target.Var(v, [], ty)
 end
 

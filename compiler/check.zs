@@ -18,6 +18,8 @@ import "./kept.zs"
 import "./writes.zs"
 import "./card.zs"
 import "./lexer.zs"
+import "./notes.zs"
+import "./names.zs"
 
 struct Checked
   m: Module
@@ -27,7 +29,14 @@ end
 
 # With `card`, the loops that the graphics card refuses are mistakes too.
 def check(src: Sources, tree: Tree, prog: Program, card: Bool) -> Checked
-  c = new_checker(src, tree, prog)
+  check_noting(src, tree, prog, card, no_notes())
+end
+
+# The same, and `notes` gets what each name stands for, if it wants it. A part of the
+# program can be missing.
+def check_noting(src: Sources, tree: Tree, prog: Program, card: Bool, notes: Notes) -> Checked
+  c = new_checker(src, tree, prog, notes)
+  note_declarations(c, prog) if notes.on
   _declare(c, prog)
   # The functions that make what a library keeps come first: the others need
   # the types.
@@ -451,6 +460,7 @@ def _check_main(c: Checker, lines: Int[]) -> TFn
 end
 
 def _leave(c: Checker, name: String, kind: FnKind, params: Slot[], ret: Int, body: Int[], at: Span) -> TFn
+  note_types(c)
   file = file_at(c.src, at.start)
   # A test has its title between quotes.
   symbol = name.replace("\\", "\\5C").replace("\"", "\\22")

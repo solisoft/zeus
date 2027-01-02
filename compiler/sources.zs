@@ -17,6 +17,13 @@ struct SourceFile
   own: Bool
 end
 
+# An `import`, and the file that it names.
+struct Link
+  start: Int
+  stop: Int
+  file: Int
+end
+
 struct Sources
   # Every text, with a line break after each.
   text: String
@@ -28,6 +35,7 @@ struct Sources
   waiting: String[]
   # How long all of them are.
   size: Int[]
+  links: Link[]
 end
 
 # A place as a person counts: the file, the line in it and the column, in
@@ -39,7 +47,7 @@ struct Place
 end
 
 def no_sources -> Sources
-  Sources.new("", [], [], [], [0])
+  Sources.new("", [], [], [], [0], [])
 end
 
 def add_source(s: Sources, path: String, text: String, own: Bool) -> Sources
@@ -64,7 +72,7 @@ end
 def _joined(s: Sources) -> Sources
   return s if s.waiting.empty?
 
-  Sources.new(s.text + s.waiting.join(""), s.files, s.lines, [], s.size)
+  Sources.new(s.text + s.waiting.join(""), s.files, s.lines, [], s.size, s.links)
 end
 
 # Where the text of a file ends, without the line break added after it.
@@ -262,6 +270,7 @@ def load(root: String, own: String, edited: Hash<String, String>) -> Loaded
         end
       end
       src.files[here].imports.push(file)
+      src.links.push(Link.new(path.start, path.stop, file))
     end
     if here > 0
       unless prog.main.empty?

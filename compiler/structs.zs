@@ -13,6 +13,7 @@ import "./absent.zs"
 import "./choose.zs"
 import "./methods.zs"
 import "./generics.zs"
+import "./notes.zs"
 
 # More structs, or a longer name, come from one that holds itself with a larger
 # type each time.
@@ -314,14 +315,19 @@ def infer(c: Checker, t: Int, name: String, at: Span, args: Arg[], whole: Span) 
 
     params = decl.fields
   else
-    for v in list
-      params = v.fields if v.name.text == name
+    for k in 0...list.length
+      next if list[k].name.text != name or params != nil
+
+      note_variant(c, t, k, at)
+      params = list[k].fields
     end
     if params == nil
       no_variant(c, t, name, at)
       return bad(c, whole)
     end
   end
+  note_arguments(c, t, name, args)
+  note_known(c, at, name, "MADE")
   before = c.diags.length
   what = "`#{decl.name.text}.#{name}`"
   slots = arg_slots(c, params.map { |p| p.name }, what, args, false)
@@ -418,6 +424,8 @@ def construct_in(c: Checker, s: Int, method: String, at: Span, args: Arg[], whol
   return variant_value(c, s, method, at, args, whole) if enum?(c, struct_ty(c.m.types, s))
   return only_new(c, s, method, at, whole) if method != "new"
 
+  note_known(c, at, method, "MADE")
+  note_arguments(c, s, method, args)
   given = struct_args(c, s, args, false, whole)
   build(c, s, method, given, whole)
 end

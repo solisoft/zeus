@@ -77,9 +77,7 @@ pub fn serve() {
             Ok(m) => m,
             Err(mpsc::TryRecvError::Disconnected) => return,
             Err(mpsc::TryRecvError::Empty) => {
-                if std::mem::take(&mut server.stale) {
-                    server.say_errors();
-                }
+                server.errors().into_iter().for_each(write);
                 let Ok(m) = messages.recv() else { return };
                 m
             }
@@ -87,8 +85,20 @@ pub fn serve() {
         if m.get("method").text() == Some("exit") {
             std::process::exit(!server.stopped as i32);
         }
-        server.receive(&m);
+        server.receive(&m).into_iter().for_each(write);
     }
+}
+
+/// What the server writes when it reads these messages one by one.
+#[cfg(all(test, unix))]
+pub fn said(messages: &[Json]) -> Vec<Json> {
+    let mut server = Server::default();
+    let mut all = Vec::new();
+    for m in messages {
+        all.extend(server.receive(m));
+        all.extend(server.errors());
+    }
+    all
 }
 
 fn read(input: &mut impl BufRead) -> Option<Json> {
@@ -125,17 +135,17 @@ fn write(m: Json) {
     let _ = out.flush();
 }
 
-fn tell(method: &str, params: Json) {
-    write([("jsonrpc", "2.0".into()), ("method", method.into()), ("params", params)].into());
+fn notice(method: &str, params: Json) -> Json {
+    [("jsonrpc", "2.0".into()), ("method", method.into()), ("params", params)].into()
 }
 
 /// An answer, or a number and a text that say why there is none.
 type Answer = Result<Json, (i32, String)>;
 
 impl Server {
-    fn receive(&mut self, m: &Json) {
-        let (id, method, params) = (m.get("id"), m.get("method").text(), m.get("params"));
-        let Some(method) = method else { return };
+    /// Gives what there is to write for it.
+    fn receive(&mut self, m: &Json) -> Option<Json> {
+        let (id, method, params) = (m.get("id"), m.get("method").text()?, m.get("params"));
         if *id == Json::Null {
             return self.hear(method, params);
         }
@@ -146,12 +156,12 @@ impl Server {
             Ok(v) => ("result", v),
             Err((code, text)) => ("error", [("code", Json::Number(code.into())), ("message", text.into())].into()),
         };
-        write([("jsonrpc", "2.0".into()), ("id", id.clone()), (name, value)].into());
+        Some([("jsonrpc", "2.0".into()), ("id", id.clone()), (name, value)].into())
     }
 
     // ---- what the editor says -----------------------------------------------
 
-    fn hear(&mut self, method: &str, p: &Json) {
+    fn hear(&mut self, method: &str, p: &Json) -> Option<Json> {
         let uri = p.get("textDocument.uri").text().unwrap_or("");
         match method {
             "initialized" if self.watches => {
@@ -162,7 +172,7 @@ impl Server {
                     ("method", "workspace/didChangeWatchedFiles".into()),
                     ("registerOptions", options),
                 ];
-                write(
+                return Some(
                     [
                         ("jsonrpc", "2.0".into()),
                         ("id", "watch".into()),
@@ -196,6 +206,7 @@ impl Server {
             "textDocument/didSave" | "workspace/didChangeWatchedFiles" => self.changed(),
             _ => {}
         }
+        None
     }
 
     fn changed(&mut self) {
@@ -222,8 +233,12 @@ impl Server {
         d.look.clone()
     }
 
-    /// Shows the errors of the open files, and of what they import.
-    fn say_errors(&mut self) {
+    /// The messages that show the errors of the open files, and of what they import,
+    /// if something changed.
+    fn errors(&mut self) -> Vec<Json> {
+        if !std::mem::take(&mut self.stale) {
+            return Vec::new();
+        }
         let mut all: BTreeMap<String, Vec<Json>> = BTreeMap::new();
         for uri in self.docs.keys().cloned().collect::<Vec<_>>() {
             all.entry(uri.clone()).or_default();
@@ -245,12 +260,15 @@ impl Server {
         for uri in std::mem::take(&mut self.said) {
             all.entry(uri).or_default();
         }
+        let mut out = Vec::new();
         for (uri, list) in all {
             if !list.is_empty() {
                 self.said.insert(uri.clone());
             }
-            tell("textDocument/publishDiagnostics", [("uri", uri.into()), ("diagnostics", list.into())].into());
+            let params = [("uri", uri.into()), ("diagnostics", list.into())].into();
+            out.push(notice("textDocument/publishDiagnostics", params));
         }
+        out
     }
 
     // ---- what the editor asks -----------------------------------------------

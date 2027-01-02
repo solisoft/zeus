@@ -37,6 +37,8 @@ import "./host.zs"
 import "./build.zs"
 import "./context.zs"
 import "./tests.zs"
+import "./editor.zs"
+import "./lsp.zs"
 
 # Writes the mistakes on the error output, for a person.
 def report(s: Sources, diags: Diag[])
@@ -135,8 +137,9 @@ def front_with(file: String, own: String, tested: Bool, edited: Hash<String, Str
   l = load(file, own, edited)
   return Front.new(l.src, new_module(), l.diags) unless l.diags.empty?
 
-  keep_tests(l.prog) if tested
-  done = check(l.src, l.tree, l.prog, card)
+  prog = l.prog
+  prog = keep_tests(prog) if tested
+  done = check(l.src, l.tree, prog, card)
   Front.new(l.src, done.m, done.diags)
 end
 
@@ -274,6 +277,7 @@ const _USAGE = "zeus — a compiled sibling of Soli for low-level work
                                    order, or only name the files to change
   zeus context FILE.zs NAME [--json]
                                    what is needed to change one function
+  zeus lsp                         the language server, for an editor
 
 Options of test:
   --filter TEXT   only the tests whose name has this text
@@ -525,6 +529,10 @@ def run(args: String[]) -> Int
   when "contexts" then return _show_all(files.slice(1), fn(f) show_contexts(f, files[0]))
   when "fixed" then return _show_all(files.slice(1), fn(f) show_fixed(f, files[0]))
   when "ir" then return _show_all(files.slice(2), fn(f) show_ir(f, files[0], files[1].split(",")))
+  end
+  if w[0] == "lsp"
+    throw "`zeus lsp` takes no arguments" unless files.empty?
+    return serve(_own())
   end
   known = ["run", "build", "test", "check", "fix", "fmt", "context"].includes?(w[0])
   throw "unknown command `#{w[0]}`\n\n#{_USAGE}" unless known

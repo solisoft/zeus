@@ -5,7 +5,6 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use crate::ast::{FnDecl, FnKind, Param, Program, StructDecl};
-use crate::builtins::Doc;
 use crate::diag::{Diag, Span};
 use crate::ir::Module;
 use crate::lexer::{self, KEYWORDS, StrPart, Tok, Token};
@@ -485,12 +484,10 @@ pub fn signature(root: &str, edited: &Edited, file: &PathBuf, at: usize) -> Opti
             (format!("{}.new({})", d.name, fields.join(", ")), fields)
         }
         Kind::Function | Kind::Method => (code, look.function(u.to)?.params.iter().map(|p| look.param(p)).collect()),
-        Kind::Variant => {
-            let fields = code.split_once('(').map_or("", |(_, f)| f.trim_end_matches(')'));
-            let fields = fields.split(", ").filter(|f| !f.is_empty()).map(str::to_string).collect();
+        Kind::Variant | Kind::Known(_) => {
+            let fields = takes(&code);
             (code, fields)
         }
-        Kind::Known(d) => (code, takes(d)),
         Kind::Parameter => (code, Vec::new()),
         _ => return None,
     };
@@ -498,9 +495,28 @@ pub fn signature(root: &str, edited: &Edited, file: &PathBuf, at: usize) -> Opti
     Some(Signature { label, text: said, params, current: current.min(last) })
 }
 
-fn takes(d: &Doc) -> Vec<String> {
-    let inside = d.0.split_once('(').and_then(|(_, rest)| rest.split_once(')')).map_or("", |(p, _)| p);
-    inside.split(", ").filter(|p| !p.is_empty()).map(str::to_string).collect()
+/// What is between the brackets of `f(a, b)`. A part can have brackets of its own.
+fn takes(code: &str) -> Vec<String> {
+    let (mut out, mut part, mut depth, mut last) = (Vec::new(), String::new(), 0, ' ');
+    for c in code[code.find('(').map_or(code.len(), |i| i + 1)..].chars() {
+        match c {
+            '(' | '[' | '{' | '<' => depth += 1,
+            '>' if last == '-' => {}
+            ')' if depth == 0 => break,
+            ')' | ']' | '}' | '>' => depth -= 1,
+            ',' if depth == 0 => {
+                out.push(std::mem::take(&mut part).trim().to_string());
+                last = c;
+                continue;
+            }
+            _ => {}
+        }
+        part.push(c);
+        last = c;
+    }
+    out.push(part.trim().to_string());
+    out.retain(|p| !p.is_empty());
+    out
 }
 
 // ---- several files ----------------------------------------------------------

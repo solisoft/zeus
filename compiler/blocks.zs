@@ -12,6 +12,7 @@ import "./places.zs"
 import "./absent.zs"
 import "./stmts.zs"
 import "./generics.zs"
+import "./notes.zs"
 
 const STRAY = "nothing takes a block here"
 
@@ -24,9 +25,15 @@ end
 def param_ty(c: Checker, id: Int) -> Int
   match c.tree.types[id].form
     TypeForm.Fn(params, ret) => begin
+      at = type_at(c, id)
+      note_type(c, "Fn", Span.new(at.start, at.start + 2))
       takes = params.map { |t| ty_written(c, t) }
       gives = VOID
-      gives = ty_written(c, ret) unless void_form?(c.tree, ret)
+      if void_form?(c.tree, ret)
+        note_type(c, "Void", type_at(c, ret))
+      else
+        gives = ty_written(c, ret)
+      end
       fn_ty(c.m.types, takes, gives)
     end
     _ => ty_written(c, id),

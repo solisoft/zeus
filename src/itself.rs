@@ -7,6 +7,8 @@ use std::process::Command;
 
 use crate::ast::*;
 use crate::diag::{Diag, Span};
+#[cfg(unix)]
+use crate::json::Json;
 use crate::json::json_str;
 use crate::{build, codegen, fmt, lexer, parser, source, wasm, writes};
 
@@ -884,6 +886,155 @@ fn fixed_text(path: &Path) -> String {
     texts.sort();
     let left: String = left.err().iter().flatten().map(diag).collect();
     texts.join("== file\n") + "== left\n" + &left
+}
+
+/// `zeus lsp` answers the same to an editor, about programs that are often wrong.
+#[test]
+#[cfg(unix)]
+fn answers_like_the_one_in_zeus() {
+    let all = samples(|text, count| {
+        // The start of a program is what someone has written so far.
+        let cut = |seed: u64| {
+            let at = numbers(seed ^ text.len() as u64)(text.len());
+            text[..(0..=at).rev().find(|i| text.is_char_boundary(*i)).unwrap()].to_string()
+        };
+        let one = |seed: u64| [(format!("altered {seed}"), altered(text, seed)), (format!("cut {seed}"), cut(seed))];
+        (0..count.div_ceil(2)).flat_map(one).collect()
+    });
+    let made = made("lsp");
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let some: Vec<&[Sample]> = all.chunks(25).collect();
+    let work = |n: usize| {
+        let folder = made.folder.join(n.to_string());
+        std::fs::create_dir_all(&folder).unwrap();
+        let folder = folder.canonicalize().unwrap();
+        let mut wrong = Vec::new();
+        while let Some(some) = some.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+            let mut messages = vec![message(Some(0), "initialize", [("rootUri", Json::Null)].into())];
+            let mut from = Vec::new();
+            for (i, s) in some.iter().enumerate() {
+                from.push(messages.len());
+                let (path, text) = match &s.text {
+                    None => (root(&s.name).canonicalize().unwrap(), std::fs::read_to_string(root(&s.name)).unwrap()),
+                    Some(text) => (folder.join(format!("{i}.zs")), text.clone()),
+                };
+                talk(&path, &text, &mut messages);
+            }
+            let name = |i: usize| &some[from.iter().filter(|f| **f <= i).count().saturating_sub(1)].name;
+            let (got, want) = (written(&made.exe, &messages), crate::lsp::said(&messages));
+            let asked =
+                |m: &Json| messages.iter().position(|a| m.get("id") != &Json::Null && a.get("id") == m.get("id"));
+            let mut last = 0;
+            for (i, want) in want.iter().enumerate() {
+                last = asked(want).unwrap_or(last);
+                if got.get(i) != Some(want) {
+                    let got = got.get(i).map_or("nothing".into(), |m| m.to_string());
+                    wrong.push(format!("{}: {}\n  in Zeus: {got}\n  here:    {want}", name(last), messages[last]));
+                    break;
+                }
+            }
+        }
+        wrong
+    };
+    let wrong: Vec<String> = std::thread::scope(|s| {
+        let work = &work;
+        let start =
+            move |n: usize| std::thread::Builder::new().stack_size(64 << 20).spawn_scoped(s, move || work(n)).unwrap();
+        let all: Vec<_> = (0..8).map(start).collect();
+        all.into_iter().flat_map(|t| t.join().unwrap()).collect()
+    });
+    assert!(
+        wrong.is_empty(),
+        "{} of {} talks differ\n{}",
+        wrong.len(),
+        some.len(),
+        wrong[..wrong.len().min(8)].join("\n")
+    );
+}
+
+#[cfg(unix)]
+fn message(id: Option<usize>, method: &str, params: Json) -> Json {
+    let head = [("jsonrpc".to_string(), "2.0".into())].into_iter();
+    let id = id.map(|n| ("id".to_string(), n.into()));
+    Json::Map(head.chain(id).chain([("method".to_string(), method.into()), ("params".to_string(), params)]).collect())
+}
+
+#[cfg(unix)]
+/// An editor opens a file, asks about it in some places, and closes it.
+fn talk(path: &Path, text: &str, to: &mut Vec<Json>) {
+    let path = path.display().to_string().replace('\\', "/").replace(' ', "%20");
+    let path = path.strip_prefix("//?/").unwrap_or(&path);
+    let uri = format!("file://{}{path}", if path.starts_with('/') { "" } else { "/" });
+    let doc = || -> Json { [("uri", uri.clone().into())].into() };
+    let open = [("uri", uri.clone().into()), ("text", text.into())].into();
+    to.push(message(None, "textDocument/didOpen", [("textDocument", open)].into()));
+    let mut ask = |method: &str, more: Vec<(&str, Json)>| {
+        let all = [("textDocument", doc())].into_iter().chain(more);
+        let params = Json::Map(all.map(|(k, v)| (k.to_string(), v)).collect());
+        to.push(message(Some(to.len()), &format!("textDocument/{method}"), params));
+    };
+    for method in ["documentSymbol", "semanticTokens/full", "formatting"] {
+        ask(method, Vec::new());
+    }
+    let point = |line: usize, column: usize| -> Json { [("line", line.into()), ("character", column.into())].into() };
+    let whole = [("start", point(0, 0)), ("end", point(1 << 20, 0))].into();
+    ask("codeAction", vec![("range", whole)]);
+    let lines: Vec<&str> = text.lines().collect();
+    let mut pick = numbers(text.len() as u64);
+    // A compiler that is not optimised is slow.
+    let slow = cfg!(debug_assertions);
+    for n in 0..if slow { 8 } else { 24 } {
+        let line = pick(lines.len() + 1);
+        let here = lines.get(line).copied().unwrap_or("");
+        // Most of what someone asks is after a dot or a bracket, or on a word.
+        let marks: Vec<usize> = here
+            .char_indices()
+            .filter(|(_, c)| if n % 2 == 0 { ".@(,:".contains(*c) } else { *c == ' ' })
+            .map(|(i, _)| i + 1)
+            .collect();
+        let at = if marks.is_empty() { pick(here.len() + 2) } else { marks[pick(marks.len())] };
+        let at = || vec![("position", point(line, at))];
+        ask("hover", at());
+        ask("definition", at());
+        ask("documentHighlight", at());
+        ask("prepareRename", at());
+        // Each of these checks the program again, with all that it imports.
+        if n < if text.contains("import \"") { 2 - slow as usize } else { 6 } {
+            ask("completion", at());
+            ask("signatureHelp", at());
+        }
+    }
+    to.push(message(None, "textDocument/didClose", [("textDocument", doc())].into()));
+}
+
+#[cfg(unix)]
+/// What the server in Zeus writes when it reads these messages.
+fn written(exe: &Path, messages: &[Json]) -> Vec<Json> {
+    use std::io::Write;
+    let mut server = Command::new(exe)
+        .arg("lsp")
+        .env("ZEUS_OWN", root("src"))
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = server.stdin.take().unwrap();
+    let text: String =
+        messages.iter().map(|m| m.to_string()).map(|m| format!("Content-Length: {}\r\n\r\n{m}", m.len())).collect();
+    let write = std::thread::spawn(move || input.write_all(text.as_bytes()));
+    let out = server.wait_with_output().unwrap().stdout;
+    let _ = write.join();
+    let out = String::from_utf8(out).unwrap();
+    let (mut left, mut all) = (&out[..], Vec::new());
+    while let Some((head, rest)) = left.split_once("\r\n\r\n") {
+        let size: usize = head.strip_prefix("Content-Length: ").unwrap().parse().unwrap();
+        if rest.len() < size {
+            break;
+        }
+        all.push(Json::parse(&rest[..size]).unwrap());
+        left = &rest[size..];
+    }
+    all
 }
 
 /// The compiler in Zeus makes the files that this one makes, byte by byte. The first

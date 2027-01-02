@@ -20,6 +20,9 @@ import "./json.zs"
 import "./lanes.zs"
 import "./asserts.zs"
 import "./places.zs"
+import "./notes.zs"
+import "./names.zs"
+import "./docs.zs"
 
 const LOWEST = -0x7fffffffffffffff - 1
 const BUILTINS = "fn print len swap clock assert throw int float exit input getenv hasenv mkdir_p assert_not assert_eq assert_ne assert_null assert_not_null assert_gt assert_lt assert_contains assert_hash_has_key assert_raises"
@@ -40,8 +43,10 @@ def constant(c: Checker, name: String, from: Span) -> Int
   private = name.starts_with?("_")
   i = c.const_names.first_of(name)
   while i >= 0
-    return c.consts[i].value if sees?(c, from, c.consts[i].at, private)
-
+    if sees?(c, from, c.consts[i].at, private)
+      note(c, from, name, NameKind.Constant, c.consts[i].at)
+      return c.consts[i].value
+    end
     i = c.const_names.next[i]
   end
   -1
@@ -51,8 +56,10 @@ end
 def struct_named(c: Checker, name: String, from: Span) -> Int
   i = c.struct_names.first_of(name)
   while i >= 0
-    return i if sees?(c, from, c.m.structs[i].at, false)
-
+    if sees?(c, from, c.m.structs[i].at, false)
+      note_struct(c, i, from)
+      return i
+    end
     i = c.struct_names.next[i]
   end
   -1
@@ -89,6 +96,7 @@ def ty_written(c: Checker, id: Int) -> Int
       WRONG
     end
     TypeForm.Hash(k, v) => begin
+      note_type(c, "Hash", Span.new(at.start, at.start + 4))
       key = ty_written(c, k)
       key_type(c, key, type_at(c, k))
       hash_ty(c.m.types, key, ty_written(c, v))
@@ -99,6 +107,7 @@ def ty_written(c: Checker, id: Int) -> Int
 end
 
 def _ty_named(c: Checker, n: String, at: Span) -> Int
+  note_type(c, n, at)
   case n
   when "Int" then return INT
   when "Float" then return FLOAT
@@ -118,7 +127,10 @@ def _ty_named(c: Checker, n: String, at: Span) -> Int
     return WRONG
   end
   for g in c.now[0].generics
-    return g.ty if g.name == n
+    if g.name == n
+      note_named(c, n, at)
+      return g.ty
+    end
   end
   i = struct_named(c, n, at)
   if i >= 0
@@ -132,6 +144,7 @@ def _ty_named(c: Checker, n: String, at: Span) -> Int
 end
 
 def no_type(c: Checker, name: String, others: String[], at: Span)
+  offer_types(c, name, at)
   first = c.struct_names.first_of(name)
   if first >= 0
     out_of_sight(c, name, at, c.m.structs[first].at, false)
@@ -385,6 +398,7 @@ end
 # ---- names ------------------------------------------------------------------
 
 def undefined(c: Checker, n: String, at: Span)
+  offer_values(c, n, at)
   if n == "self"
     err(c, "E0201", at, "`self` and `@` are for the methods of a struct")
     return
@@ -449,8 +463,10 @@ def field(c: Checker, ty: Int, name: String, at: Span) -> Int
   end
   st = c.m.structs[s]
   i = slot_named(st.fields, name)
-  return i if i >= 0
-
+  if i >= 0
+    note_field(c, s, i, at)
+    return i
+  end
   if method_of(c, ty, name) >= 0
     err(c, "E0207", at, "`#{name}` is a method of #{st.name}, and cannot be assigned")
     return -1
@@ -852,6 +868,7 @@ def count?(c: Checker, what: String, want: Int, got: Int, at: Span) -> Bool
 end
 
 def no_function(c: Checker, name: String, at: Span)
+  offer_values(c, name, at)
   return if method_named?(c, name, at)
 
   let names: String[] = []
@@ -880,17 +897,23 @@ def _call(c: Checker, name: String, name_at: Span, args: Int[], at: Span) -> Int
   v = lookup(c, name)
   if v >= 0
     match c.m.types.forms[c.vars[v].ty]
-      TyForm.Fn(params, ret) => return call_block(c, name, v, params, ret, args, at),
+      TyForm.Fn(params, ret) => begin
+        note_variable(c, v, name_at)
+        return call_block(c, name, v, params, ret, args, at)
+      end
       _ => begin
       end
     end
   end
+  note_known(c, name_at, name, "FUNCTIONS")
   return assertion(c, name, args, at) if assert?(name)
   return _builtin_call(c, name, args, at) if builtin?(name)
 
   f = sig_named(c, name, name_at)
-  return call_function(c, f, name, args, -1, at) if f >= 0
-
+  if f >= 0
+    note(c, name_at, name, NameKind.Function, c.sigs[f].at)
+    return call_function(c, f, name, args, -1, at)
+  end
   for a in args
     expr(c, a, NONE)
   end
@@ -1026,23 +1049,29 @@ def _method(c: Checker, recv: Int, name: String, name_at: Span, args: Arg[], hin
     end
   end
   if name == "nil?"
+    note_known(c, name_at, name, "ABSENT")
     count?(c, "`nil?`", 0, args.length, at)
     return nil_test(c, recv, true, at)
   end
   extreme = name == "min" or name == "max"
   match c.tree.exprs[recv].form
     ExprForm.Array(items) => begin
-      return extreme_of(c, items, name, name_at, args, at) if extreme and not items.empty?
+      if extreme and not items.empty?
+        note_known(c, name_at, name, "ARRAY")
+        return extreme_of(c, items, name, name_at, args, at)
+      end
     end
     _ => begin
     end
   end
   before = c.now[0].effects.allocates
   r = value_of(c, recv, NONE)
+  note_method(c, ty_of(c, r), name_at, name)
   if name == "inspect" and method_of(c, ty_of(c, r), name) < 0
     count?(c, "`inspect`", 0, args.length, at)
     return moved(c, inspected(c, r), at)
   end
+  offer_members(c, ty_of(c, r), name)
   r = wide(c, present(c, r))
   ty = ty_of(c, r)
   if ty == WRONG
@@ -1077,11 +1106,15 @@ def _struct_method(c: Checker, recv: Int, r: Int, name: String, name_at: Span, a
     return variant_name(c, s, r, at)
   end
   if name == "with" and not of_enum
+    note_arguments(c, s, name, args)
     given = struct_args(c, s, args, true, at)
     return mk(c, TForm.With(r, given), ty, reach_fields(c, reg_of(c, r), given), at)
   end
   f = method_of(c, ty, name)
-  return call_method(c, f, recv, r, name, name_at, args, at) if f >= 0
+  if f >= 0
+    note(c, name_at, name, NameKind.Method, c.sigs[f].at)
+    return call_method(c, f, recv, r, name, name_at, args, at)
+  end
 
   if name == "to_s" and slot_named(c.m.structs[s].fields, name) < 0
     count?(c, "`to_s`", 0, args.length, at)
@@ -1350,6 +1383,7 @@ def _construct(
     return bad(c, at)
   end
   s = struct_named(c, ty, ty_at)
+  offer_made(c, ty, s, method)
   if s >= 0
     return construct_in(c, s, method, method_at, args, at) if c.m.structs[s].generics.empty?
 
@@ -1358,6 +1392,8 @@ def _construct(
     return construct_in(c, h, method, method_at, args, at) if h >= 0 and origin(c, h) == s
     return infer(c, s, method, method_at, args, at)
   end
+  note_type(c, ty, ty_at)
+  note_known(c, method_at, method, after_name_of(ty))
   case ty
   when "Math" then return maths(c, method, method_at, args, at)
   when "Float32x8" then return new_lanes(c, FLOAT32X8, method, method_at, args, at)

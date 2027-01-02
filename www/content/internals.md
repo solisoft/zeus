@@ -27,7 +27,7 @@ Some of the language is made in Zeus, in files that come with the compiler. `src
 
 ### A compiler in Zeus
 
-`compiler` has the compiler again, in 35,000 lines of Zeus: `run`, `build` with its programs, libraries, WebAssembly modules and loops for the graphics card, `test`, `check`, `fix`, `fmt` and `context`. What is left is the language server. The `zeus` that you install does not use them. They are a large program to write in the language, and they show what it lacks: `System.status` and `System.warn` come from there.
+`compiler` has the compiler again, in 38,000 lines of Zeus: `run`, `build` with its programs, libraries, WebAssembly modules and loops for the graphics card, `test`, `check`, `fix`, `fmt`, `context` and `lsp`. The `zeus` that you install does not use them. They are a large program to write in the language, and they show what it lacks: `System.status` and `System.warn` come from there.
 
 It can compile itself. `ZEUS_OWN` tells it where the runtime and the prelude are:
 
@@ -40,16 +40,17 @@ cmp zeus-in-zeus again
 
 The two files are the same, to the last byte. It starts clang and the tests through `sh`, so it builds on Linux and macOS only.
 
-Here is the time that each of the two takes for these 35,000 lines, and its memory:
+Here is the time that each of the two takes for these 38,000 lines, and its memory:
 
 | | In Zeus | In Rust |
 |---|---|---|
-| Check them | 90 ms, 146 MB | 230 ms, 69 MB |
-| Check them and write their 387,000 lines of IR | 200 ms, 183 MB | 340 ms, 96 MB |
+| Check them | 96 ms, 149 MB | 235 ms, 74 MB |
+| Check them and write their 418,000 lines of IR | 217 ms, 194 MB | 364 ms, 103 MB |
+| Answer an editor after a change in them | 109 ms, 179 MB | 228 ms, 88 MB |
 
 The one in Zeus writes each function in an [arena](/docs/memory), which gives back its drafts at once. What it knows of the program stays until the end, and takes twice as much as in Rust here. For [half a million lines](/docs/benchmarks#compiling-half-a-million-lines), both need about the same.
 
-`src/itself.rs` builds them and compares them with the Rust: the same tree, the same types or the same errors, and the same IR to the last character, for each program of the repository and for thousands of altered copies. It also compares the finished executables, libraries and modules of thirteen programs, one of which is the compiler. `tests/suite.rs` compares what the commands print.
+`src/itself.rs` builds them and compares them with the Rust: the same tree, the same types or the same errors, and the same IR to the last character, for each program of the repository and for thousands of altered copies. It compares what both language servers answer in some places of each program, and of copies that someone is still writing. It also compares the finished executables, libraries and modules of thirteen programs, one of which is the compiler. `tests/suite.rs` compares what the commands print.
 
 ## Why a build is quick
 

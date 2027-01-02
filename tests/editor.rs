@@ -53,7 +53,9 @@ impl Editor {
 
     /// An editor open on a folder that is there, and stays.
     fn on(folder: PathBuf) -> Editor {
-        let mut server = Command::new(env!("CARGO_BIN_EXE_zeus"))
+        // The compiler in Zeus has to answer the same: see `src/itself.rs`.
+        let program = std::env::var("ZEUS_SERVER").unwrap_or(env!("CARGO_BIN_EXE_zeus").into());
+        let mut server = Command::new(program)
             .arg("lsp")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -654,4 +656,29 @@ fn works_in_neovim() {
     assert!(said.starts_with("zeus zeus 1 E0202"), "{said}");
     assert!(said.contains(&format!("zeus {}", env!("CARGO_PKG_VERSION"))) && said.contains("files are Zeus"), "{said}");
     assert!(!said.contains("ERROR"), "{said}");
+}
+
+/// The server of the compiler in Zeus passes the same tests. Those of this file run
+/// again, in a process that starts that one.
+#[test]
+#[cfg(unix)]
+fn the_server_in_zeus_answers_too() {
+    if std::env::var("ZEUS_SERVER").is_ok() {
+        return;
+    }
+    let folder = std::env::temp_dir().join(format!("zeus-editor-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let program = folder.join("zeus-in-zeus");
+    let main = Path::new(env!("CARGO_MANIFEST_DIR")).join("compiler/main.zs");
+    let made = Command::new(env!("CARGO_BIN_EXE_zeus")).arg("build").args([&main, Path::new("-o"), &program]).output();
+    let made = made.unwrap();
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    let own = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let again = Command::new(std::env::current_exe().unwrap())
+        .env("ZEUS_SERVER", &program)
+        .env("ZEUS_OWN", own)
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&folder);
+    assert!(again.status.success(), "{}", String::from_utf8_lossy(&again.stdout));
 }

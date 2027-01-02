@@ -9,6 +9,8 @@ import "./types.zs"
 import "./ir.zs"
 import "./sources.zs"
 import "./natives.zs"
+import "./names.zs"
+import "./notes.zs"
 
 # A name that stands for a type, or for NONE while nobody knows it.
 struct Named
@@ -234,13 +236,15 @@ struct Checker
   kept_calls: KeptCall[]
   # The functions of the runtime.
   natives: Native[]
+  # What an editor asks.
+  notes: Notes
 end
 
 def no_effects -> Effects
   Effects.new(false, false, false, false, false, false, false, false)
 end
 
-def new_checker(src: Sources, tree: Tree, prog: Program) -> Checker
+def new_checker(src: Sources, tree: Tree, prog: Program, notes: Notes) -> Checker
   now = Now.new(
     here: -1,
     current: -1,
@@ -292,7 +296,8 @@ def new_checker(src: Sources, tree: Tree, prog: Program) -> Checker
     kept: [],
     kept_here: [],
     kept_calls: [],
-    natives: new_natives()
+    natives: new_natives(),
+    notes: notes
   )
 end
 
@@ -490,8 +495,9 @@ def called(c: Checker, ty: Int) -> String
 
   # A type that a call will decide has a name in the source.
   known = c.now[0].generics
-  return name.replace(UNKNOWN, known[0].name) if known.length == 1 and known[0].ty == WRONG
-
+  if not known.empty? and known[0].ty == WRONG and known.all? { |g| g.name == known[0].name }
+    return name.replace(UNKNOWN, known[0].name)
+  end
   name.replace(UNKNOWN, "?")
 end
 
@@ -581,12 +587,14 @@ end
 def bind(c: Checker, name: String, at: Span, ty: Int, reg: Region, set_by: SetBy) -> Int
   v = new_var(c, name, ty, reg, set_by)
   c.vars[v].at = at
+  note_variable(c, v, at)
   c.bound.push(Bound.new(name, lookup(c, name)))
   c.names[name] = v
   v
 end
 
 def read(c: Checker, v: Int, at: Span) -> Int
+  note_variable(c, v, at)
   reg = c.vars[v].reg
   # Only nil so far, but a loop may come back here with an array.
   reg.lo = 0 if reg.lo == FAR

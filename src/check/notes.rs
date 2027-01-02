@@ -204,7 +204,7 @@ impl Checker<'_> {
                 items.extend(fields.map(|(f, (_, t))| Item {
                     name: f.name.clone(),
                     kind: Kind::Field,
-                    shows: format!("{}: {}", f.name, ty_name(&self.structs, t)),
+                    shows: format!("{}: {}", f.name, self.name(t)),
                     to: f.span,
                 }));
             }
@@ -273,11 +273,10 @@ impl Checker<'_> {
     }
 
     fn types_seen(&self, from: Span) -> Vec<Item> {
-        let mut items: Vec<Item> = self
-            .generics
-            .keys()
-            .map(|n| Item { name: n.clone(), kind: Kind::Type, shows: n.clone(), to: Span::default() })
-            .collect();
+        let mut names: Vec<&String> = self.generics.keys().collect();
+        names.sort();
+        let named = |n: &String| Item { name: n.clone(), kind: Kind::Type, shows: n.clone(), to: Span::default() };
+        let mut items: Vec<Item> = names.into_iter().map(named).collect();
         for d in self.decls.iter().filter(|d| self.sees(from, d.span, false) && !self.is_own(d.span)) {
             let (kind, word) = if d.variants.is_some() { (Kind::Enum, "enum") } else { (Kind::Struct, "struct") };
             items.push(Item { name: d.name.clone(), kind, shows: format!("{word} {}", d.name), to: d.name_span });

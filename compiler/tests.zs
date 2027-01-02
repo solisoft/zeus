@@ -13,7 +13,7 @@ const _WHICH = "ZEUS_TEST_NUMBER"
 const _LONGEST = 60
 
 # Makes a program that runs one of its tests.
-def _only_tests(tree: Tree, prog: Program)
+def _only_tests(tree: Tree, prog: Program) -> Program
   t = tree
   t.exprs.push(Expr.new(ExprForm.Text(_WHICH), 0, 0))
   t.exprs.push(Expr.new(ExprForm.Call(Name.new("getenv", 0, 0), [t.exprs.length - 1]), 0, 0))
@@ -33,10 +33,9 @@ def _only_tests(tree: Tree, prog: Program)
   keep_tests(prog)
 end
 
-# The tests are functions of the program.
-def keep_tests(prog: Program)
-  prog.tests.each { |t| prog.fns.push(t.run) }
-  prog.tests.clear
+# The program with its tests as functions.
+def keep_tests(prog: Program) -> Program
+  prog.with(fns: prog.fns + prog.tests.map { |t| t.run }, tests: [])
 end
 
 # ---- running them -----------------------------------------------------------
@@ -87,18 +86,22 @@ end
 const _FIND = "cd \"$2\" && find . -type d \\( -name '.?*' -o -name target -o -name node_modules \\) -prune \\
   -o -name '*.zs' -print"
 
-# Every `.zs` file in a folder, except in those that hide or that tools fill, and
+# Every `.zs` file in a folder, in order, except in those that hide or that tools fill, and
 # in links to other folders, which can go round.
-def _files_in(h: Host, folder: String) -> String[]
-  run_lines(h.folder, _FIND, [folder])
-  found = File.lines(h.folder + "/said").filter { |f| f.starts_with?("./") }
+def zeus_files(temp: String, folder: String) -> String[]
+  run_lines(temp, _FIND, [folder])
+  found = File.lines(temp + "/said").filter { |f| f.starts_with?("./") }
   # As folders are read: by the names, one level after the other.
   found = found.sort_by { |f| f.replace("/", "\u{1}") }
   before = folder.delete_suffix("/") + "/"
   before = "" if folder == "."
+  found.map { |f| before + f.delete_prefix("./") }
+end
+
+# Those that have tests.
+def _tested_in(h: Host, folder: String) -> String[]
   let all: String[] = []
-  for f in found
-    path = before + f.delete_prefix("./")
+  for path in zeus_files(h.folder, folder)
     # Most files have no tests, and need no reading in full.
     arena
       if File.is_file(path)
@@ -130,8 +133,7 @@ def _suite_of(h: Host, path: String, filter: String?, opts: Wanted, colors: Bool
     end
     return Suite.new(path, [], nil, [], nil, "") if tests.empty?
 
-    _only_tests(l.tree, l.prog)
-    done = check(l.src, l.tree, l.prog, true)
+    done = check(l.src, l.tree, _only_tests(l.tree, l.prog), true)
     if done.diags.empty?
       todo = plan(h, done.m, l.src, path, h.folder + "/program", opts)
       return Suite.new(path, tests, todo, h.used, nil, "")
@@ -221,7 +223,7 @@ def _run_in(h: Host, w: TestsAsked, opts: Wanted, start: Float) -> Bool
   let paths: String[] = []
   for p in w.paths
     if File.is_dir(p)
-      _files_in(h, p).each { |f| paths.push(f) }
+      _tested_in(h, p).each { |f| paths.push(f) }
     else
       paths.push(p)
     end
