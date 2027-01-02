@@ -31,10 +31,17 @@ end
 # ---- what the module gives --------------------------------------------------
 
 const _GIVEN = "
-declare ptr @zs_open()
+declare ptr @llvm.stacksave.p0()
+declare ptr @zs_open(ptr)
+declare ptr @zs_before(ptr)
 declare void @zs_close(ptr)
 declare ptr @zs_given(ptr, i32, i32)
-define ptr @\"js:open\"() { %c = call ptr @zs_open() ret ptr %c }
+define ptr @\"js:open\"() {
+  %s = call ptr @llvm.stacksave.p0()
+  %c = call ptr @zs_open(ptr %s)
+  ret ptr %c
+}
+define ptr @\"js:before\"(ptr %c) { %s = call ptr @zs_before(ptr %c) ret ptr %s }
 define void @\"js:close\"(ptr %c) { call void @zs_close(ptr %c) ret void }
 define ptr @\"js:given\"(ptr %c, i32 %n, i32 %size) {
   %a = call ptr @zs_given(ptr %c, i32 %n, i32 %size)
@@ -113,6 +120,19 @@ def _js_array(item: Int) -> String
   when INT16 then "Int16Array"
   when INT32 then "Int32Array"
   else "Uint8Array"
+  end
+end
+
+# The view of the memory with the same items.
+def _js_kind(item: Int) -> String
+  case item
+  when FLOAT then "$f64"
+  when FLOAT32 then "$f32"
+  when INT then "$i64"
+  when INT8 then "$i8"
+  when INT16 then "$i16"
+  when INT32 then "$i32"
+  else "$u8"
   end
 end
 
@@ -215,7 +235,7 @@ def _page_function(m: Module, e: Exported) -> String
   shared = "export " if me == f.name
   out.push(" * @returns {#{_js_type(m, f.ret, true, false)}}\n */\n")
   out.push("#{shared}function #{me}(#{params.join(", ")}) {\n")
-  out.push("  const $c = $wasm.open(), $s = $wasm.stack.value;\n  try {\n")
+  out.push("  const $c = $wasm.open();\n  try {\n")
   args = ""
   after = ""
   for i in 0...params.length
@@ -233,26 +253,26 @@ def _page_function(m: Module, e: Exported) -> String
       args += ", $text($c, \"#{p}\", #{p})"
     elsif array_ty?(m.types, ty)
       item = item_ty(m.types, ty)
-      array = _js_array(item)
+      kind = _js_kind(item)
       if e.writes[i]
         # The function may put its variable in another place.
-        at = "$at#{i} = $view().getUint32($#{i}, true)"
-        out.push("    const $#{i} = $given($c, \"#{p}\", #{p}, #{array}, null), #{at};\n")
-        after += "    #{p}.set(new #{array}($wasm.memory.buffer, $at#{i}, #{p}.length));\n"
+        at = "$at#{i} = $place($#{i}, 0, #{kind})"
+        out.push("    const $#{i} = $given($c, \"#{p}\", #{p}, #{kind}), #{at};\n")
+        after += "    $back(#{p}, $at#{i}, #{kind});\n"
         args += ", $#{i}"
       else
         one = _small(item)
         one = "$number" if one == ""
         one = "$int" if item == INT
         one = "$bool" if item == BOOL
-        args += ", $given($c, \"#{p}\", #{p}, #{array}, #{one})"
+        args += ", $given($c, \"#{p}\", #{p}, #{kind}, #{one})"
       end
     end
   end
   out.push("    $wasm.zx_#{f.name}($c + 16#{args}, $c);\n#{after}")
   result = _page_result(m, f.ret)
   out.push("    return #{result};\n") if result != ""
-  out.push("  } catch ($e) {\n    throw $failed($e, $s);\n  } finally {\n    $wasm.close($c);\n  }\n}\n")
+  out.push("  } catch ($e) {\n    throw $failed($e, $wasm.before($c));\n  } finally {\n    $wasm.close($c);\n  }\n}\n")
   out.push("export { #{me} as #{f.name} };\n") if me != f.name
   out.join("")
 end
@@ -261,21 +281,20 @@ end
 def _page_result(m: Module, ret: Int) -> String
   if array_ty?(m.types, ret)
     item = item_ty(m.types, ret)
-    at = "$view().getUint32($c, true)"
-    return "Array.from($items(#{at}, Uint8Array), (b) => b === 1)" if item == BOOL
+    return "Array.from($items($c, $u8), (b) => b === 1)" if item == BOOL
 
-    return "$items(#{at}, #{_js_array(item)}).slice()"
+    return "$items($c, #{_js_kind(item)})"
   end
   case ret
-  when INT then "$whole($view().getBigInt64($c, true))"
-  when FLOAT then "$view().getFloat64($c, true)"
-  when FLOAT32 then "$view().getFloat32($c, true)"
-  when BYTE then "$view().getUint8($c)"
-  when INT8 then "$view().getInt8($c)"
-  when INT16 then "$view().getInt16($c, true)"
-  when INT32 then "$view().getInt32($c, true)"
-  when BOOL then "$view().getUint8($c) === 1"
-  when STR then "$decode($items($c, Uint8Array))"
+  when INT then "$whole($c)"
+  when FLOAT then "$one($c, $f64)"
+  when FLOAT32 then "$one($c, $f32)"
+  when BYTE then "$one($c, $u8)"
+  when INT8 then "$one($c, $i8)"
+  when INT16 then "$one($c, $i16)"
+  when INT32 then "$one($c, $i32)"
+  when BOOL then "$one($c, $u8) === 1"
+  when STR then "$said($c)"
   else ""
   end
 end

@@ -226,15 +226,18 @@ double zs_clock(void) { return js_clock(); }
 // ---- calls from JS ---------------------------------------------------------
 
 // A call from outside, which can happen during another one.
-typedef struct { int64_t result[2]; ZArena arena; ZGuard *guard; } ZCall;
+typedef struct { int64_t result[2]; ZArena arena; ZGuard *guard; void *stack; } ZCall;
 
-ZCall *zs_open(void) {
+ZCall *zs_open(void *stack) {
   ZCall *c = zs_memory(sizeof *c);
+  c->stack = stack;
   zs_arena_open(&c->arena);
   c->guard = z_guard; // a failure of this call goes to who made it
   z_guard = NULL;
   return c;
 }
+// Where the stack was before the call: an exception leaves it where it is.
+void *zs_before(ZCall *c) { return c->stack; }
 // What the call made ends here. After an exception, so do its other arenas.
 void zs_close(ZCall *c) {
   close_to(&c->arena);

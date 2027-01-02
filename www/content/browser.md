@@ -76,9 +76,32 @@ A file of 50 lines builds in 0.16 s, and one of 10,000 lines in 2. clang does al
 
 An argument of the wrong type is a `TypeError` that names it, and a number that does not fit is a `RangeError`. The comments in `stats.js` give these types to an editor.
 
-WebAssembly has a memory of its own, so arrays are copied on the way in, and again on the way out when the function writes in them. Copying 8 MB takes under half a millisecond. A call by itself takes about 0.1 µs, and 0.3 µs with a short array.
+WebAssembly has a memory of its own, so arrays are copied on the way in, and again on the way out when the function writes in them. Copying 8 MB takes 0.2 ms.
 
 An array that the function writes has to be a typed one: an ordinary array would be left as it was, so it is refused.
+
+### What a call costs
+
+A call takes about 20 ns, and 40 with a short array. So a function can be worth it from a hundred numbers or so. Here is the sum of an array of floats, in nanoseconds:
+
+| Numbers | JavaScript | Zeus |
+|---:|---:|---:|
+| 1 | 5 | 44 |
+| 16 | 14 | 59 |
+| 128 | 75 | 75 |
+| 1,024 | 630 | 170 |
+| 16,384 | 10,100 | 2,900 |
+
+What the loop does counts more than its length. Zeus adds several floats at once, and an engine of JavaScript does not. Both take 1.5 ms for the gravity between 1,024 points, which is square roots and divisions. On whole numbers, Zeus checks 64 bits where the engine often has 32 to look at: the longest Collatz sequence below 1,024 takes 56 µs in Zeus, and 42 in JavaScript.
+
+Give typed arrays. An ordinary array of 1,024 numbers takes 1.4 µs to cross, because each one is checked, and a `Float64Array` takes 0.1.
+
+These are medians in Node 26.7 on an AMD Ryzen 7 255, with the compiler that comes after Zeus 1.4.1. To repeat them:
+
+```bash
+zeus build bench/crossing.zs --wasm -o crossing.js && cp crossing.js crossing.mjs
+node bench/crossing.mjs crossing.mjs
+```
 
 ## Pixels of a canvas
 

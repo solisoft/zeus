@@ -58,6 +58,31 @@ const longer = new BigInt64Array([1n, 2n]);
 assert.equal(names.adds(longer), 3);
 assert.deepEqual(longer, new BigInt64Array([9n, 2n]));
 
+// The memory grows and moves, or several threads share it and it only grows. What
+// crosses is right before, after and during that, in both directions.
+for (let n = 1; n <= 3e6; n = 2 * n + 1) {
+  const one = Float64Array.from({ length: n }, (_, i) => i), halves = results.halves(one);
+  assert.deepEqual([halves.length, halves[0], halves[n >> 1], halves[n - 1]], [n, 0, (n >> 1) / 2, (n - 1) / 2]);
+  const big = new BigInt64Array(n).fill(3n);
+  assert.deepEqual([names.adds(big), big[0], big[n - 1]], [n + 1, 9n, n === 1 ? 9n : 3n]);
+  assert.equal(names.hello("x".repeat(n)).length, n + 6);
+  assert.equal(results.letters("é").length, 2);
+  const stop = new BigInt64Array(n).fill(-1n);
+  stop[n - 1] = 7n;
+  assert.throws(() => turns.first(3000, stop), /turn 7 at /);
+}
+{
+  // One call makes it grow while another one waits for its array.
+  const outer = new BigInt64Array([1n, 2n]);
+  let more = 24e6;
+  errors.default.print = () => {
+    if (more) assert.equal(errors.room(more), more, (more = 0));
+  };
+  assert.equal(errors.writes_and_says(outer, "é".repeat(5000) + "\n"), 3);
+  assert.deepEqual([...outer, more], [3n, 2n, 0]);
+  errors.default.print = console.log;
+}
+
 // What does not fit is refused, with the name of the argument.
 const refused = (f, kind, message) => assert.throws(f, { constructor: kind, message });
 refused(() => results.squares(1.5), TypeError, "`n` must be a whole number, got 1.5");

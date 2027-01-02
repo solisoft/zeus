@@ -9,9 +9,36 @@ class $Error extends Error {
   }
 }
 
-const $decode = (bytes) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes);
-const $bytes = () => new Uint8Array($wasm.memory.buffer);
-const $name = (at) => $decode($bytes().slice(at, $bytes().indexOf(0, at)));
+const $decoder = new TextDecoder("utf-8", { ignoreBOM: true });
+const $encoder = new TextEncoder();
+
+// The memory of the module, as items of each kind. Making such a view takes longer
+// than a short call, so they stay. When the memory grows it moves, and they are
+// empty, or several threads share it, and they are too short.
+class $Kind {
+  constructor(Class) {
+    this.Class = Class;
+    this.size = Class.BYTES_PER_ELEMENT;
+    this.all = new Class(0);
+  }
+}
+const $i8 = new $Kind(Int8Array), $i16 = new $Kind(Int16Array), $i32 = new $Kind(Int32Array);
+const $u8 = new $Kind(Uint8Array), $u32 = new $Kind(Uint32Array), $i64 = new $Kind(BigInt64Array);
+const $f32 = new $Kind(Float32Array), $f64 = new $Kind(Float64Array);
+/** Everything before `end` can be read, and written, until the module runs again. */
+function $see(end) {
+  if (end <= $u8.all.length) return;
+  for (const kind of [$i8, $i16, $i32, $u8, $u32, $i64, $f32, $f64]) kind.all = new kind.Class($wasm.memory.buffer);
+}
+/** The text of some bytes. It is a copy: a browser decodes nothing that threads share. */
+function $decode(at, size) {
+  $see((at >>>= 0) + size);
+  return $decoder.decode($u8.all.slice(at, at + size));
+}
+function $name(at) {
+  $see(at >>>= 0);
+  return $decode(at, $u8.all.indexOf(0, at) - at);
+}
 const $round = (x) => (Math.abs(x % 1) < 0.5 ? Math.trunc(x) : Math.trunc(x) + Math.sign(x));
 
 const $printed = new TextDecoder("utf-8", { ignoreBOM: true });
@@ -38,10 +65,11 @@ const $code = new Uint8Array(await $load());
 const $made = await WebAssembly.instantiate($code, {
   js: {
     fail(message, size, file, line, column) {
-      throw new $Error($decode($bytes().slice(message, message + size)), $name(file), line, column);
+      throw new $Error($decode(message, size), $name(file), line, column);
     },
     print(at, size) {
-      $line += $printed.decode($bytes().slice(at, at + size), { stream: true });
+      $see((at >>>= 0) + size);
+      $line += $printed.decode($u8.all.slice(at, at + size), { stream: true });
       const end = $line.lastIndexOf("\n");
       if (end < 0) return;
       const text = $line.slice(0, end);
@@ -74,6 +102,7 @@ function $number(name, value) {
 }
 function $int(name, value) {
   if (typeof value !== "bigint") {
+    if (Number.isSafeInteger(value)) return BigInt(value);
     if (!Number.isInteger(value)) throw $wrong(name, "a whole number", value);
     value = BigInt(value);
   }
@@ -93,34 +122,63 @@ function $bool(name, value) {
   if (typeof value !== "boolean") throw $wrong(name, "true or false", value);
   return value ? 1 : 0;
 }
-/** A copy of an array in the memory of the call. Its items are the `class` that has the same bytes. */
-function $given(call, name, value, Class, item) {
-  if (value instanceof Uint8ClampedArray && Class === Uint8Array) {
-    value = new Uint8Array(value.buffer, value.byteOffset, value.length);
+/** A copy of an array in the memory of the call, and what the module knows it by. */
+function $given(call, name, value, kind, item) {
+  let plain = false;
+  if (!(value instanceof kind.Class)) {
+    if (item && Array.isArray(value)) plain = true;
+    else if (!(value instanceof Uint8ClampedArray && kind === $u8)) {
+      throw $wrong(name, `a ${kind.Class.name}${item ? " or an array" : ""}`, value);
+    }
   }
-  if (Array.isArray(value) && item) {
-    const at = $wasm.given(call, value.length, Class.BYTES_PER_ELEMENT);
-    const items = $items(at, Class);
-    for (let i = 0; i < items.length; i++) items[i] = item(name, value[i]);
-    return at;
-  }
-  if (!(value instanceof Class)) throw $wrong(name, `a ${Class.name}${item ? " or an array" : ""}`, value);
-  const at = $wasm.given(call, value.length, Class.BYTES_PER_ELEMENT);
-  $items(at, Class).set(value);
-  return at;
+  const size = value.length;
+  const given = $wasm.given(call, size, kind.size) >>> 0;
+  const at = $place(given, size, kind), all = kind.all;
+  // A loop has copied a few numbers before `set` starts.
+  if (plain) for (let i = 0; i < size; i++) all[at + i] = item(name, value[i]);
+  else if (size <= 4 && kind !== $i64) for (let i = 0; i < size; i++) all[at + i] = value[i];
+  else all.set(value, at);
+  return given;
 }
 function $text(call, name, value) {
   if (typeof value !== "string") throw $wrong(name, "a string", value);
-  return $given(call, name, new TextEncoder().encode(value), Uint8Array);
+  return $given(call, name, $encoder.encode(value), $u8);
 }
 
-// The memory moves when it grows, so nothing keeps a view of it.
-const $view = () => new DataView($wasm.memory.buffer);
-/** The items of an array or of a text, whose address and length are at `at`. */
-const $items = (at, Class) =>
-  new Class($wasm.memory.buffer, $view().getUint32(at, true), $view().getUint32(at + 8, true));
+/** Where the items of an array start in the view of their kind. Its address is at `array`. */
+function $place(array, size, kind) {
+  $see(array + 4);
+  const at = $u32.all[array >>> 2];
+  $see(at + size * kind.size);
+  return at / kind.size;
+}
+/** Gives back to an array what the function wrote. */
+function $back(value, at, kind) {
+  $see((at + value.length) * kind.size);
+  value.set(kind.all.subarray(at, at + value.length));
+}
+
+// What a function gives, which is at the start of its call.
+function $one(call, kind) {
+  $see((call >>>= 0) + 16);
+  return kind.all[call / kind.size];
+}
 /** A number, unless it would not be exact. */
-const $whole = (n) => (BigInt.asIntN(54, n) === n ? Number(n) : n);
+function $whole(call) {
+  const low = $one(call, $u32), high = $i32.all[(call >>> 2) + 1];
+  if (high >= -2097152 && high < 2097152) return high * 4294967296 + low;
+  return (BigInt(high) << 32n) | BigInt(low);
+}
+function $said(call) {
+  const at = $one(call, $u32);
+  return $decode(at, $u32.all[(call >>> 2) + 2]);
+}
+function $items(call, kind) {
+  const array = $one(call, $u32);
+  $see(array + 12);
+  const size = $u32.all[(array >>> 2) + 2], at = $place(array, size, kind);
+  return kind.all.slice(at, at + size);
+}
 
 /**
  * export def move(now: Float32[], before: Float32[], width: Int)
@@ -130,13 +188,13 @@ const $whole = (n) => (BigInt.asIntN(54, n) === n ? Number(n) : n);
  * @returns {void}
  */
 export function move(now, before, width) {
-  const $c = $wasm.open(), $s = $wasm.stack.value;
+  const $c = $wasm.open();
   try {
-    const $1 = $given($c, "before", before, Float32Array, null), $at1 = $view().getUint32($1, true);
-    $wasm.zx_move($c + 16, $given($c, "now", now, Float32Array, $number), $1, $int("width", width), $c);
-    before.set(new Float32Array($wasm.memory.buffer, $at1, before.length));
+    const $1 = $given($c, "before", before, $f32), $at1 = $place($1, 0, $f32);
+    $wasm.zx_move($c + 16, $given($c, "now", now, $f32, $number), $1, $int("width", width), $c);
+    $back(before, $at1, $f32);
   } catch ($e) {
-    throw $failed($e, $s);
+    throw $failed($e, $wasm.before($c));
   } finally {
     $wasm.close($c);
   }
@@ -151,13 +209,13 @@ export function move(now, before, width) {
  * @returns {void}
  */
 export function draw(water, picture, pixels, width) {
-  const $c = $wasm.open(), $s = $wasm.stack.value;
+  const $c = $wasm.open();
   try {
-    const $2 = $given($c, "pixels", pixels, Uint8Array, null), $at2 = $view().getUint32($2, true);
-    $wasm.zx_draw($c + 16, $given($c, "water", water, Float32Array, $number), $given($c, "picture", picture, Uint8Array, $byte), $2, $int("width", width), $c);
-    pixels.set(new Uint8Array($wasm.memory.buffer, $at2, pixels.length));
+    const $2 = $given($c, "pixels", pixels, $u8), $at2 = $place($2, 0, $u8);
+    $wasm.zx_draw($c + 16, $given($c, "water", water, $f32, $number), $given($c, "picture", picture, $u8, $byte), $2, $int("width", width), $c);
+    $back(pixels, $at2, $u8);
   } catch ($e) {
-    throw $failed($e, $s);
+    throw $failed($e, $wasm.before($c));
   } finally {
     $wasm.close($c);
   }
@@ -168,12 +226,12 @@ export function draw(water, picture, pixels, width) {
  * @returns {Uint8Array}
  */
 export function sample() {
-  const $c = $wasm.open(), $s = $wasm.stack.value;
+  const $c = $wasm.open();
   try {
     $wasm.zx_sample($c + 16, $c);
-    return $items($view().getUint32($c, true), Uint8Array).slice();
+    return $items($c, $u8);
   } catch ($e) {
-    throw $failed($e, $s);
+    throw $failed($e, $wasm.before($c));
   } finally {
     $wasm.close($c);
   }

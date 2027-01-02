@@ -513,8 +513,11 @@ other:
 /// that starts with `js:` is exported without it.
 pub fn bridge(m: &Module, threads: bool) -> String {
     let mut out = String::from(
-        "\ndeclare ptr @zs_open()\ndeclare void @zs_close(ptr)\ndeclare ptr @zs_given(ptr, i32, i32)\n\
-         define ptr @\"js:open\"() { %c = call ptr @zs_open() ret ptr %c }\n\
+        "\ndeclare ptr @llvm.stacksave.p0()\ndeclare ptr @zs_open(ptr)\ndeclare ptr @zs_before(ptr)\n\
+         declare void @zs_close(ptr)\ndeclare ptr @zs_given(ptr, i32, i32)\n\
+         define ptr @\"js:open\"() {\n  %s = call ptr @llvm.stacksave.p0()\n  \
+         %c = call ptr @zs_open(ptr %s)\n  ret ptr %c\n}\n\
+         define ptr @\"js:before\"(ptr %c) { %s = call ptr @zs_before(ptr %c) ret ptr %s }\n\
          define void @\"js:close\"(ptr %c) { call void @zs_close(ptr %c) ret void }\n\
          define ptr @\"js:given\"(ptr %c, i32 %n, i32 %size) {\n  \
          %a = call ptr @zs_given(ptr %c, i32 %n, i32 %size)\n  ret ptr %a\n}\n\
@@ -588,6 +591,18 @@ fn js_array(t: &Ty) -> (&'static str, &'static str) {
         Ty::Int16 => ("Int16Array", "number[]"),
         Ty::Int32 => ("Int32Array", "number[]"),
         _ => ("Uint8Array", "number[]"),
+    }
+}
+/// The view of the memory with the same items.
+fn js_kind(t: &Ty) -> &'static str {
+    match t {
+        Ty::Float => "$f64",
+        Ty::Float32 => "$f32",
+        Ty::Int => "$i64",
+        Ty::Int8 => "$i8",
+        Ty::Int16 => "$i16",
+        Ty::Int32 => "$i32",
+        _ => "$u8",
     }
 }
 /// What checks that a number fits.
@@ -697,7 +712,7 @@ pub fn module(m: &Module, src: &Sources, name: &str, linked: &Linked) -> Result<
         let me = js_name(&f.name);
         let export = if me == f.name { "export " } else { "" };
         o.push_str(&format!(
-            " * @returns {{{}}}\n */\n{export}function {me}({}) {{\n  const $c = $wasm.open(), $s = $wasm.stack.value;\n  \
+            " * @returns {{{}}}\n */\n{export}function {me}({}) {{\n  const $c = $wasm.open();\n  \
              try {{\n",
             js_type(&f.ret, true, false),
             params.join(", ")
@@ -712,15 +727,13 @@ pub fn module(m: &Module, src: &Sources, name: &str, linked: &Linked) -> Result<
                 Ty::Bool => format!(", $bool(\"{p}\", {p})"),
                 Ty::Str => format!(", $text($c, \"{p}\", {p})"),
                 Ty::Array(t) => {
-                    let (class, _) = js_array(t);
+                    let kind = js_kind(t);
                     if *w {
                         // The function may put its variable in another place.
                         o.push_str(&format!(
-                            "    const ${i} = $given($c, \"{p}\", {p}, {class}, null), $at{i} = $view().getUint32(${i}, true);\n"
+                            "    const ${i} = $given($c, \"{p}\", {p}, {kind}), $at{i} = $place(${i}, 0, {kind});\n"
                         ));
-                        after.push_str(&format!(
-                            "    {p}.set(new {class}($wasm.memory.buffer, $at{i}, {p}.length));\n"
-                        ));
+                        after.push_str(&format!("    $back({p}, $at{i}, {kind});\n"));
                         format!(", ${i}")
                     } else {
                         let one = match **t {
@@ -728,7 +741,7 @@ pub fn module(m: &Module, src: &Sources, name: &str, linked: &Linked) -> Result<
                             Ty::Bool => "$bool",
                             _ => small(t).unwrap_or("$number"),
                         };
-                        format!(", $given($c, \"{p}\", {p}, {class}, {one})")
+                        format!(", $given($c, \"{p}\", {p}, {kind}, {one})")
                     }
                 }
                 _ => String::new(),
@@ -737,31 +750,33 @@ pub fn module(m: &Module, src: &Sources, name: &str, linked: &Linked) -> Result<
         o.push_str(&format!("    $wasm.zx_{}($c + 16{args}, $c);\n{after}", f.name));
         let result = match &f.ret {
             Ty::Void => "",
-            Ty::Int => "$whole($view().getBigInt64($c, true))",
-            Ty::Float => "$view().getFloat64($c, true)",
-            Ty::Float32 => "$view().getFloat32($c, true)",
-            Ty::Byte => "$view().getUint8($c)",
-            Ty::Int8 => "$view().getInt8($c)",
-            Ty::Int16 => "$view().getInt16($c, true)",
-            Ty::Int32 => "$view().getInt32($c, true)",
-            Ty::Bool => "$view().getUint8($c) === 1",
-            Ty::Str => "$decode($items($c, Uint8Array))",
+            Ty::Int => "$whole($c)",
+            Ty::Float => "$one($c, $f64)",
+            Ty::Float32 => "$one($c, $f32)",
+            Ty::Byte => "$one($c, $u8)",
+            Ty::Int8 => "$one($c, $i8)",
+            Ty::Int16 => "$one($c, $i16)",
+            Ty::Int32 => "$one($c, $i32)",
+            Ty::Bool => "$one($c, $u8) === 1",
+            Ty::Str => "$said($c)",
             Ty::Array(t) => match **t {
-                Ty::Bool => "Array.from($items($view().getUint32($c, true), Uint8Array), (b) => b === 1)",
+                Ty::Bool => "Array.from($items($c, $u8), (b) => b === 1)",
                 _ => "$copy",
             },
             _ => "",
         };
         let result = match &f.ret {
             Ty::Array(t) if result == "$copy" => {
-                format!("$items($view().getUint32($c, true), {}).slice()", js_array(t).0)
+                format!("$items($c, {})", js_kind(t))
             }
             _ => result.to_string(),
         };
         if !result.is_empty() {
             o.push_str(&format!("    return {result};\n"));
         }
-        o.push_str("  } catch ($e) {\n    throw $failed($e, $s);\n  } finally {\n    $wasm.close($c);\n  }\n}\n");
+        o.push_str(
+            "  } catch ($e) {\n    throw $failed($e, $wasm.before($c));\n  } finally {\n    $wasm.close($c);\n  }\n}\n",
+        );
         if me != f.name {
             o.push_str(&format!("export {{ {me} as {} }};\n", f.name));
         }

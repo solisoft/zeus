@@ -50,3 +50,10 @@ export def room(n: Int) -> Int
     -1
   end
 end
+
+# The host prints before the function writes.
+export def writes_and_says(xs: Int[], text: String) -> Int
+  print(text)
+  xs[0] += 2
+  xs[0]
+end
